@@ -9,6 +9,8 @@
 
 use std::collections::HashMap;
 
+use std::time::Duration;
+
 use egui::{ColorImage, Context, TextureHandle, TextureOptions};
 use shakmaty::{Color, Role};
 
@@ -42,9 +44,19 @@ pub struct PieceArt {
     /// Sizes are rounded up to this grid so resizing the window does not
     /// rasterise a new texture for every intermediate pixel width.
     step: u32,
+    /// The size bucket currently drawn. During a resize the old bucket stays
+    /// active until the new size has been stable for the debounce window, so
+    /// dragging a window edge never rasterises a burst of intermediate sizes.
+    active_bucket: Option<u32>,
+    /// New bucket waiting for the resize to settle, with the time first seen.
+    pending_bucket: Option<(u32, f64)>,
     /// An imported set, or `None` for the embedded Cburnett artwork.
     sources: Option<PieceSources>,
 }
+
+/// How long the board size must stay unchanged before the next bucket is
+/// rasterised.
+pub const RESIZE_DEBOUNCE_SECS: f64 = 0.12;
 
 impl Default for PieceArt {
     fn default() -> Self {
@@ -57,6 +69,8 @@ impl PieceArt {
         Self {
             textures: HashMap::new(),
             step: 8,
+            active_bucket: None,
+            pending_bucket: None,
             sources: None,
         }
     }
@@ -69,6 +83,65 @@ impl PieceArt {
         }
         self.sources = sources;
         self.textures.clear();
+        self.active_bucket = None;
+        self.pending_bucket = None;
+    }
+
+    /// Keep the artwork in step with the board size.
+    ///
+    /// The first size seen is rasterised in full immediately (startup). Later
+    /// sizes are held back until the size has been stable for
+    /// [`RESIZE_DEBOUNCE_SECS`]; while waiting, the previous bucket keeps
+    /// drawing at its original quality instead of uploading on every frame.
+    /// Returns the bucket that [`texture`](Self::texture) will use.
+    pub fn sync_size(&mut self, ctx: &Context, px: f32, now: f64) -> u32 {
+        let desired = self.bucket(px);
+        let Some(active) = self.active_bucket else {
+            self.prewarm_bucket(ctx, desired);
+            self.active_bucket = Some(desired);
+            self.pending_bucket = None;
+            return desired;
+        };
+        if desired == active {
+            self.pending_bucket = None;
+            return active;
+        }
+        let since = match self.pending_bucket {
+            Some((bucket, since)) if bucket == desired => since,
+            _ => now,
+        };
+        if now - since >= RESIZE_DEBOUNCE_SECS {
+            self.prewarm_bucket(ctx, desired);
+            self.active_bucket = Some(desired);
+            self.pending_bucket = None;
+            desired
+        } else {
+            self.pending_bucket = Some((desired, since));
+            ctx.request_repaint_after(Duration::from_secs_f64(
+                (RESIZE_DEBOUNCE_SECS - (now - since)).max(0.0),
+            ));
+            active
+        }
+    }
+
+    /// Rasterise every piece for one bucket in one pass.
+    fn prewarm_bucket(&mut self, ctx: &Context, size: u32) {
+        for (colour, role, _name, _svg) in FILES {
+            let key = (colour_index(colour), role_index(role), size);
+            if self.textures.contains_key(&key) {
+                continue;
+            }
+            let Some(image) = render(self.sources.as_ref(), colour, role, size) else {
+                continue;
+            };
+            crate::perf::count_texture_upload();
+            let handle = ctx.load_texture(
+                format!("piece-{}-{}-{size}", key.0, key.1),
+                image,
+                TextureOptions::LINEAR,
+            );
+            self.textures.insert(key, handle);
+        }
     }
 
 
@@ -82,7 +155,7 @@ impl PieceArt {
         role: Role,
         px: f32,
     ) -> Option<&TextureHandle> {
-        let size = self.bucket(px);
+        let size = self.active_bucket.unwrap_or_else(|| self.bucket(px));
         let key = (colour_index(colour), role_index(role), size);
         if !self.textures.contains_key(&key) {
             let image = render(self.sources.as_ref(), colour, role, size)?;
@@ -187,6 +260,27 @@ fn render_piece(svg: &str, size: u32) -> Option<ColorImage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_prewarms_every_piece_and_resize_is_debounced() {
+        let ctx = Context::default();
+        let mut art = PieceArt::new();
+        let first = art.sync_size(&ctx, 64.0, 10.0);
+        assert_eq!(art.textures.len(), 12, "startup should prewarm all pieces");
+        assert!(art.textures.keys().all(|k| k.2 == first));
+        // A new size in the same moment keeps the old bucket and schedules a
+        // repaint instead of rasterising immediately.
+        let during = art.sync_size(&ctx, 96.0, 10.02);
+        assert_eq!(during, first);
+        assert_eq!(art.textures.len(), 12);
+        let during = art.sync_size(&ctx, 92.0, 10.05);
+        assert_eq!(during, first);
+        // Once the size has been stable past the debounce the new bucket is
+        // rasterised in one pass.
+        let after = art.sync_size(&ctx, 96.0, 10.05 + RESIZE_DEBOUNCE_SECS);
+        assert_ne!(after, first);
+        assert_eq!(art.textures.len(), 24);
+    }
 
     #[test]
     fn every_piece_has_artwork_and_rasterises() {

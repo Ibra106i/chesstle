@@ -193,6 +193,21 @@ impl Theme {
         self.class[c.index()].c()
     }
 
+    /// Text/icon colour that stays readable on an accent-filled control.
+    ///
+    /// Derived from the theme tokens rather than a fixed dark literal, so a
+    /// custom theme with a dark accent gets the theme's light text instead.
+    pub fn on_accent(&self) -> Color32 {
+        let a = self.accent.c();
+        let luminance =
+            0.2126 * a.r() as f32 + 0.7152 * a.g() as f32 + 0.0722 * a.b() as f32;
+        if luminance > 140.0 {
+            self.bg.c()
+        } else {
+            self.text.c()
+        }
+    }
+
     pub fn royal_black() -> Self {
         let class = |rgb: (u8, u8, u8)| Rgba::rgb(rgb.0, rgb.1, rgb.2);
         Self {

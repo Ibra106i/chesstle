@@ -311,6 +311,7 @@ fn session(
 
     loop {
         // Commands first: a stop must not wait behind a pending bestmove.
+        let _commands_span = tracing::trace_span!("engine_commands").entered();
         loop {
             match commands.try_recv() {
                 Ok(WorkerCommand::Analyze { role, request }) => {
@@ -373,7 +374,9 @@ fn session(
             }
         }
 
+        drop(_commands_span);
         // Then engine output.
+        let _output_span = tracing::trace_span!("engine_output").entered();
         while let Some(line) = process.next_line(Duration::from_millis(0)) {
             if let Some((mv, ponder)) = parse_bestmove(&line) {
                 if let Some((role, id)) = searching.take() {
@@ -429,6 +432,7 @@ fn session(
             }
         }
 
+        drop(_output_span);
         // Idle work that does not need a search to finish.
         if searching.is_none() {
             if let Some(next) = pending_options.take() {

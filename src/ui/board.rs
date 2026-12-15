@@ -190,6 +190,8 @@ pub fn show(
     let painter = ui.painter_at(rect.expand(6.0));
     let grid = chess_core::squares(flip);
     let ppp = ui.ctx().pixels_per_point();
+    let now_secs = ui.input(|i| i.time);
+    pieces.sync_size(ui.ctx(), square * 0.94 * ppp, now_secs);
     let interactive = matches!(mode, Mode::Play { .. });
 
     // Board surround, so the board reads as an object rather than a texture.
@@ -624,6 +626,8 @@ pub fn thumbnail(
     let square = side / 8.0;
     let grid = chess_core::squares(flip);
     let ppp = ctx.pixels_per_point();
+    let now = ctx.input(|i| i.time);
+    pieces.sync_size(ctx, square * 0.94 * ppp, now);
     for row in 0..8 {
         for col in 0..8 {
             let sq = grid[row][col];

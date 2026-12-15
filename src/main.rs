@@ -50,6 +50,17 @@ fn main() -> eframe::Result<()> {
             .with_min_inner_size([1080.0, 700.0])
             .with_title("Chess Trainer"),
         renderer: eframe::Renderer::Glow,
+        // egui already feathers its own 2D shapes; MSAA quadruples the swap
+        // chain cost for no visible gain. The UI uses no depth or stencil.
+        multisampling: 0,
+        depth_buffer: 0,
+        stencil_buffer: 0,
+        glow_options: eframe::egui_glow::GlowConfiguration {
+            // Present paced to the display instead of spinning fixed frames.
+            vsync: true,
+            hardware_acceleration: eframe::egui_glow::HardwareAcceleration::Preferred,
+            ..Default::default()
+        },
         ..Default::default()
     };
 

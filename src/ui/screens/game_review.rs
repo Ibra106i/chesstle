@@ -1901,6 +1901,7 @@ fn board_card(
     retry_again: &mut bool,
     retry_exit: &mut bool,
 ) {
+    let _span = tracing::trace_span!("review_board_card").entered();
     let Some(view) = screen.view.as_ref() else {
         widgets::card(ui, theme, 16.0, |ui| {
             ui.horizontal(|ui| {
@@ -2227,6 +2228,7 @@ fn graph_card(
     screen: &ReviewScreen,
     goto: &mut Option<usize>,
 ) {
+    let _span = tracing::trace_span!("review_graph_card").entered();
     let Some(view) = screen.view.as_ref() else {
         return;
     };

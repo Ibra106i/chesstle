@@ -147,6 +147,7 @@ struct Actions {
 }
 
 pub fn draw(app: &mut App, ui: &mut egui::Ui) {
+    let _span = tracing::trace_span!("catalog_draw").entered();
     let theme = app.theme().clone().with_board_skin(app.board_skin);
     let profile = app.active_profile;
     let mut state = std::mem::take(&mut app.catalog_ui);
@@ -727,6 +728,7 @@ fn visible_row_range(
 }
 
 fn draw_list(ui: &mut Ui, theme: &Theme, state: &mut CatalogUi, actions: &mut Actions) {
+    let _span = tracing::trace_span!("catalog_list").entered();
     let CatalogUi {
         rows,
         replays,
@@ -940,6 +942,7 @@ fn draw_list(ui: &mut Ui, theme: &Theme, state: &mut CatalogUi, actions: &mut Ac
 }
 
 fn draw_grid(ui: &mut Ui, theme: &Theme, state: &mut CatalogUi, actions: &mut Actions) {
+    let _span = tracing::trace_span!("catalog_grid").entered();
     let CatalogUi {
         rows,
         replays,
@@ -1204,7 +1207,7 @@ fn player_line(ui: &mut Ui, theme: &Theme, row: &CatalogRow, colour: PieceColour
         let (sq, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
         let fill = match colour {
             PieceColour::White => theme.board_light.c(),
-            PieceColour::Black => Color32::from_rgb(22, 22, 22),
+            PieceColour::Black => theme.surface.c(),
         };
         ui.painter().rect_filled(sq, CornerRadius::same(2), fill);
         ui.painter().rect_stroke(
@@ -1498,7 +1501,7 @@ fn check_row(ui: &mut Ui, theme: &Theme, checked: bool, label: &str) -> bool {
     if checked {
         ui.painter().rect_filled(box_rect, cr, theme.accent.c());
         let c = box_rect.center();
-        let ink = Color32::from_rgb(26, 20, 4);
+        let ink = theme.on_accent();
         ui.painter().line_segment(
             [pos2(c.x - 3.8, c.y + 0.2), pos2(c.x - 1.2, c.y + 2.8)],
             Stroke::new(2.0, ink),

@@ -519,6 +519,7 @@ impl LiveGameState {
 }
 
 pub fn draw(app: &mut App, ui: &mut egui::Ui, wood: bool) {
+    let _span = tracing::trace_span!("live_screen").entered();
     // Screen 11 is the Wood showcase: it reads the shipped Wood preset, not a
     // hand-tuned copy and not the active theme. Screen 3 follows the active
     // theme. Gameplay code below is identical for both.
@@ -831,6 +832,7 @@ fn board_card(
     side: f32,
     action: &mut Option<BoardAction>,
 ) {
+    let _span = tracing::trace_span!("live_board_card").entered();
     let state = app.live.as_mut().expect("live game state exists");
     let mode = state.mode();
     let mut overlay = coach_overlay(state);
