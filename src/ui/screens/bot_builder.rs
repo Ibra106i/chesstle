@@ -1014,23 +1014,14 @@ fn field_label(ui: &mut egui::Ui, theme: &crate::theme::Theme, text: &str) {
 }
 
 fn text_field(ui: &mut egui::Ui, theme: &crate::theme::Theme, value: &mut String, hint: &str, max: usize) {
-    let response = ui.add(
-        egui::TextEdit::singleline(value)
-            .hint_text(hint)
-            .char_limit(max)
-            .desired_width(ui.available_width())
-            .font(fonts::prose(13.0))
-            .text_color(theme.text.c()),
+    widgets::text_field_sized_limited(
+        ui,
+        theme,
+        value,
+        hint,
+        ui.available_width(),
+        max,
     );
-    // The default text-edit background is tuned for egui's theme, not ours.
-    if !response.has_focus() {
-        ui.painter().rect_stroke(
-            response.rect,
-            egui::CornerRadius::same(8),
-            egui::Stroke::new(1.0, theme.glass_border.c()),
-            egui::StrokeKind::Outside,
-        );
-    }
 }
 
 #[cfg(test)]

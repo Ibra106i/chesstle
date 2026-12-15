@@ -516,6 +516,30 @@ pub fn text_field_sized(
     secret: bool,
     width: f32,
 ) -> Response {
+    text_field_sized_inner(ui, theme, value, hint, secret, width, None)
+}
+
+/// Same as [`text_field_sized`], with a character limit.
+pub fn text_field_sized_limited(
+    ui: &mut Ui,
+    theme: &Theme,
+    value: &mut String,
+    hint: &str,
+    width: f32,
+    max_chars: usize,
+) -> Response {
+    text_field_sized_inner(ui, theme, value, hint, false, width, Some(max_chars))
+}
+
+fn text_field_sized_inner(
+    ui: &mut Ui,
+    theme: &Theme,
+    value: &mut String,
+    hint: &str,
+    secret: bool,
+    width: f32,
+    max_chars: Option<usize>,
+) -> Response {
     let width = width.max(40.0);
     let font = fonts::prose(13.0);
     let margin = egui::Margin::symmetric(10, 8);
@@ -550,6 +574,9 @@ pub fn text_field_sized(
         .margin(egui::Margin::ZERO);
     if secret {
         edit = edit.password(true);
+    }
+    if let Some(limit) = max_chars {
+        edit = edit.char_limit(limit);
     }
     let mut response = ui.put(inner, edit);
     if response.has_focus() {
@@ -828,5 +855,29 @@ mod tests {
         assert_eq!(area_rect.width(), 200.0);
         assert!(area_rect.height() > 40.0, "multi-line field is tall enough");
         assert!(button_rect.width() > 20.0 && button_rect.height() >= 16.0);
+    }
+
+    #[test]
+    fn limited_text_field_enforces_its_character_limit() {
+        let ctx = egui::Context::default();
+        let theme = Theme::royal_black();
+        let mut value = String::new();
+        let mut rect = egui::Rect::NOTHING;
+        let out = ctx.run_ui(Default::default(), |ui| {
+            let resp = text_field_sized_limited(ui, &theme, &mut value, "hint", 180.0, 4);
+            resp.request_focus();
+            rect = resp.rect;
+        });
+        out.drop_without_applying_deltas();
+        assert_eq!(rect.width(), 180.0);
+        let input = egui::RawInput {
+            events: vec![egui::Event::Text("abcdefgh".into())],
+            ..Default::default()
+        };
+        let out = ctx.run_ui(input, |ui| {
+            text_field_sized_limited(ui, &theme, &mut value, "hint", 180.0, 4);
+        });
+        out.drop_without_applying_deltas();
+        assert_eq!(value.chars().count(), 4);
     }
 }
