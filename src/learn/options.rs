@@ -9,7 +9,7 @@
 //! real frequencies and real results, scoped to the active profile. It never
 //! presents an invented masters database.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::chess_core::Game;
 
@@ -332,11 +332,102 @@ impl ExplorerReport {
     }
 }
 
+/// Every sampled game mined once into a position index.
+///
+/// Parsing and replaying the sample PGNs is the expensive part of the explorer,
+/// and a review screen asks about a new position on every arrow step. Building
+/// the index once off the UI thread makes each position lookup a hash-map hit
+/// instead of a full re-walk of hundreds of games.
+#[derive(Default, Clone)]
+pub struct ExplorerIndex {
+    positions: HashMap<u64, ExplorerEntry>,
+}
+
+#[derive(Default, Clone)]
+struct ExplorerEntry {
+    reached: u32,
+    moves: BTreeMap<String, ExplorerMove>,
+}
+
+impl ExplorerIndex {
+    pub fn build(games: &[String]) -> Self {
+        let mut positions: HashMap<u64, ExplorerEntry> = HashMap::new();
+        for pgn in games {
+            let Ok(parsed) = crate::chess_core::parse_pgn(pgn) else {
+                continue;
+            };
+            let Some(first) = parsed.first() else {
+                continue;
+            };
+            let Ok((game, _)) = crate::chess_core::game_from_parsed(first) else {
+                continue;
+            };
+            let result = first.result.as_deref().unwrap_or("*");
+            let mut board = match &first.start_fen {
+                Some(fen) => match Game::from_fen(fen) {
+                    Ok(g) => g,
+                    Err(_) => continue,
+                },
+                None => Game::new(),
+            };
+            // A game that transposes back into a position is counted once at
+            // its first visit, matching `explore`'s per-target behaviour.
+            let mut seen: HashSet<u64> = HashSet::new();
+            for entry in game.entries() {
+                let hash = board.hash();
+                if seen.insert(hash) {
+                    let slot = positions.entry(hash).or_default();
+                    slot.reached += 1;
+                    slot.moves
+                        .entry(entry.uci.clone())
+                        .and_modify(|m| {
+                            m.games += 1;
+                            match result {
+                                "1-0" => m.white_wins += 1,
+                                "0-1" => m.black_wins += 1,
+                                _ => m.draws += 1,
+                            }
+                        })
+                        .or_insert_with(|| ExplorerMove {
+                            uci: entry.uci.clone(),
+                            san: entry.san.clone(),
+                            games: 1,
+                            white_wins: u32::from(result == "1-0"),
+                            black_wins: u32::from(result == "0-1"),
+                            draws: u32::from(!matches!(result, "1-0" | "0-1")),
+                        });
+                }
+                let _ = board.play(entry.mv);
+            }
+            // The final position has no continuation, but still counts as
+            // reached when the game ends there for the first time.
+            let final_hash = board.hash();
+            if seen.insert(final_hash) {
+                positions.entry(final_hash).or_default().reached += 1;
+            }
+        }
+        Self { positions }
+    }
+
+    pub fn report(&self, target: u64) -> ExplorerReport {
+        let Some(entry) = self.positions.get(&target) else {
+            return ExplorerReport::default();
+        };
+        let mut report = ExplorerReport {
+            moves: entry.moves.values().cloned().collect(),
+            games: entry.reached,
+        };
+        report.sorted();
+        report
+    }
+}
+
 /// Walk stored games and report the moves actually played in one position.
 ///
 /// `target` is the Zobrist hash of the position. Each game is replayed from its
 /// own start position, so games that begin from a FEN are handled too. The
 /// result token of each game is credited to the side that won it.
+#[allow(dead_code)] // reference implementation the indexed path is tested against
 pub fn explore(games: &[String], target: u64) -> ExplorerReport {
     let mut counts: BTreeMap<String, ExplorerMove> = BTreeMap::new();
     let mut reached = 0u32;
@@ -519,5 +610,34 @@ mod tests {
         assert_eq!(report.moves.len(), 1);
         assert_eq!(report.moves[0].san, "Nc6");
         assert_eq!(report.moves[0].games, 1);
+    }
+
+    #[test]
+    fn the_index_answers_every_position_like_the_direct_walk() {
+        let win = "[Event \"t\"]\n[Result \"1-0\"]\n\n1. e4 e5 2. Nf3 Nc6 1-0\n";
+        let loss = "[Event \"t\"]\n[Result \"0-1\"]\n\n1. e4 c5 2. Nf3 d6 0-1\n";
+        let draw = "[Event \"t\"]\n[Result \"1/2-1/2\"]\n\n1. d4 d5 1/2-1/2\n";
+        let sample = vec![win.to_string(), loss.to_string(), draw.to_string()];
+        let index = ExplorerIndex::build(&sample);
+
+        let mut positions = vec![Game::new().hash()];
+        for ucis in [
+            vec!["e2e4"],
+            vec!["e2e4", "e7e5"],
+            vec!["e2e4", "e7e5", "g1f3"],
+            vec!["e2e4", "e7e5", "g1f3", "b8c6"],
+            vec!["e2e4", "c7c5"],
+            vec!["d2d4", "d7d5"],
+            vec!["a2a3"],
+        ] {
+            let mut game = Game::new();
+            for uci in ucis {
+                game.play_uci(uci).unwrap();
+            }
+            positions.push(game.hash());
+        }
+        for hash in positions {
+            assert_eq!(index.report(hash), explore(&sample, hash));
+        }
     }
 }

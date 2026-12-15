@@ -56,6 +56,8 @@ pub struct ReviewView {
     pub moves: Vec<ViewMove>,
     /// One entry per searched position on a live pass; empty when reopened.
     pub evals: Vec<Option<PositionEval>>,
+    /// White's expected score after every position, 0.0–1.0, computed once.
+    pub series: Vec<f32>,
     pub accuracy_white: Option<f64>,
     pub accuracy_black: Option<f64>,
     pub engine_label: String,
@@ -146,13 +148,16 @@ impl ViewMove {
 
 impl ReviewView {
     pub fn from_outcome(outcome: &ReviewOutcome) -> Self {
+        let moves: Vec<ViewMove> = outcome.moves.iter().map(ViewMove::from_graded).collect();
+        let series = compute_eval_series(&moves);
         Self {
             title: outcome.title.clone(),
             result: outcome.result.clone(),
             start_fen: outcome.start_fen.clone(),
             fens: outcome.fens.clone(),
-            moves: outcome.moves.iter().map(ViewMove::from_graded).collect(),
+            moves,
             evals: outcome.evals.clone(),
+            series,
             accuracy_white: outcome.accuracy.white,
             accuracy_black: outcome.accuracy.black,
             engine_label: format!("{} {}", outcome.engine_name, outcome.engine_version)
@@ -238,6 +243,7 @@ impl ReviewView {
             fens.push(walk.fen());
         }
 
+        let series = compute_eval_series(&moves);
         Ok(Self {
             title: format!(
                 "{} vs {}",
@@ -252,6 +258,7 @@ impl ReviewView {
             fens,
             moves,
             evals: Vec::new(),
+            series,
             accuracy_white: stored.accuracy_white,
             accuracy_black: stored.accuracy_black,
             engine_label: stored.engine_label(),
@@ -281,6 +288,25 @@ impl ReviewView {
 
     pub fn move_at(&self, ply: usize) -> Option<&ViewMove> {
         self.moves.iter().find(|m| m.ply == ply)
+    }
+
+    /// Move-list rows: each row pairs a White entry with the following Black
+    /// entry when they belong together. Built once per draw for the
+    /// virtualized list so scrolling never lays out the whole game.
+    pub fn move_rows(&self) -> Vec<(usize, Option<usize>)> {
+        let mut rows = Vec::with_capacity(self.moves.len().div_ceil(2));
+        let mut index = 0;
+        while index < self.moves.len() {
+            let first = &self.moves[index];
+            let second = self
+                .moves
+                .get(index + 1)
+                .filter(|m| m.is_white() != first.is_white())
+                .map(|_| index + 1);
+            rows.push((index, second));
+            index += 1 + usize::from(second.is_some());
+        }
+        rows
     }
 
     pub fn counts(&self, white: bool) -> [usize; 10] {
@@ -343,6 +369,13 @@ impl ReviewView {
             }
         }
         game
+    }
+
+    /// The playable position at `ply`, read from the FENs already replayed
+    /// when the view was built, so per-frame drawing does not replay the game.
+    pub fn game_at(&self, ply: usize) -> Game {
+        let fen = self.fens.get(ply).unwrap_or(&self.start_fen);
+        Game::from_fen(fen).unwrap_or_else(|_| Game::new())
     }
 }
 
@@ -471,6 +504,9 @@ pub struct ExplorerState {
     /// PGNs loaded once per screen visit; the sample cannot change mid-pass.
     pub sample: Vec<String>,
     pub loaded: bool,
+    /// The sample mined into a position index on a worker thread.
+    pub index: Option<crate::learn::options::ExplorerIndex>,
+    pub building: Option<std::sync::mpsc::Receiver<crate::learn::options::ExplorerIndex>>,
     pub report: Option<crate::learn::options::ExplorerReport>,
     /// FEN the report belongs to, so a frame never re-walks the sample.
     pub fen: String,
@@ -565,7 +601,19 @@ impl ReviewScreen {
         }
         self.explorer.loaded = true;
         match app.db.recent_pgns(app.active_profile, 500) {
-            Ok(pgns) => self.explorer.sample = pgns,
+            Ok(pgns) => {
+                if pgns.is_empty() {
+                    self.explorer.index = Some(crate::learn::options::ExplorerIndex::default());
+                } else {
+                    let sample = pgns.clone();
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    std::thread::spawn(move || {
+                        let _ = tx.send(crate::learn::options::ExplorerIndex::build(&sample));
+                    });
+                    self.explorer.building = Some(rx);
+                }
+                self.explorer.sample = pgns;
+            }
             Err(e) => {
                 self.explorer.error =
                     Some(format!("could not read the games for the explorer: {e}"))
@@ -575,9 +623,24 @@ impl ReviewScreen {
 
     /// What the sample played from the position at `ply`.
     ///
-    /// Answered once per position: the sample is fixed for the screen's life, so
-    /// walking several hundred games must not happen on every frame.
+    /// Answered once per position from the background-built index: the sample
+    /// is fixed for the screen's life, and a new ply must never re-parse
+    /// hundreds of PGNs on the UI thread.
     fn explorer_at(&mut self, ply: usize) {
+        if let Some(rx) = &self.explorer.building {
+            match rx.try_recv() {
+                Ok(index) => {
+                    self.explorer.index = Some(index);
+                    self.explorer.building = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.explorer.building = None;
+                    self.explorer.error =
+                        Some("the opening explorer index could not be built".into());
+                }
+            }
+        }
         let Some(fen) = self.view.as_ref().and_then(|v| v.fens.get(ply)).cloned() else {
             self.explorer.report = None;
             return;
@@ -589,9 +652,11 @@ impl ReviewScreen {
             self.explorer.report = None;
             return;
         };
-        let mut report = crate::learn::options::explore(&self.explorer.sample, game.hash());
-        report.sorted();
-        self.explorer.report = Some(report);
+        let Some(index) = self.explorer.index.as_ref() else {
+            self.explorer.report = None;
+            return;
+        };
+        self.explorer.report = Some(index.report(game.hash()));
         self.explorer.fen = fen;
     }
 
@@ -1398,6 +1463,9 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, queue: bool) {
     screen.advance_autoplay(now);
     screen.refresh_explorer(app);
     screen.explorer_at(screen.ply);
+    if screen.explorer.building.is_some() {
+        ui.ctx().request_repaint_after(Duration::from_millis(30));
+    }
 
     let title = if queue { "Review Queue" } else { "Game Review" };
     let subtitle = match (&screen.view, &screen.run) {
@@ -1578,14 +1646,20 @@ fn game_list(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, scre
         })
         .collect();
 
+    let total_rows = rows.len();
     egui::ScrollArea::vertical()
         .id_salt("review-games")
         .auto_shrink([false, false])
-        .show(ui, |ui| {
-            for (game, stored) in rows {
+        .show_rows(ui, 104.0, total_rows, |ui, row_range| {
+            for row in row_range {
+                let (game, stored) = &rows[row];
                 let reviewed = stored
                     .as_ref()
                     .and_then(|s| s.accuracy_white.zip(s.accuracy_black));
+                ui.allocate_ui_with_layout(
+                    vec2(ui.available_width(), 96.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
                 widgets::card(ui, theme, 12.0, |ui| {
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
@@ -1658,6 +1732,8 @@ fn game_list(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, scre
                         });
                     });
                 });
+                    },
+                );
                 ui.add_space(widgets::GAP);
             }
         });
@@ -1856,7 +1932,7 @@ fn board_card(
     let game = if let Some(retry) = screen.retry.as_ref() {
         retry.game.clone()
     } else {
-        view.position_at(screen.ply)
+        view.game_at(screen.ply)
     };
     let turn = game.turn();
     let mut overlay = screen.board_overlay();
@@ -2120,17 +2196,16 @@ fn class_colour(class: Classification) -> Color32 {
 /// never disagree about a position. A missing evaluation carries the previous
 /// value forward instead of dropping to zero, which would draw a fake
 /// catastrophe.
-fn eval_series(view: &ReviewView) -> Vec<f32> {
+fn compute_eval_series(moves: &[ViewMove]) -> Vec<f32> {
     let _span = tracing::trace_span!("eval_graph_series").entered();
-    let mut values = Vec::with_capacity(view.moves.len() + 1);
-    let start = view
-        .moves
+    let mut values = Vec::with_capacity(moves.len() + 1);
+    let start = moves
         .first()
         .and_then(ViewMove::white_cp_before)
         .map(|cp| review::expectation(cp) as f32)
         .unwrap_or(0.5);
     values.push(start);
-    for mv in &view.moves {
+    for mv in moves {
         let next = mv
             .white_cp_after()
             .map(|cp| review::expectation(cp) as f32)
@@ -2138,6 +2213,10 @@ fn eval_series(view: &ReviewView) -> Vec<f32> {
         values.push(next);
     }
     values
+}
+
+fn eval_series(view: &ReviewView) -> &[f32] {
+    &view.series
 }
 
 fn graph_card(
@@ -2505,19 +2584,16 @@ fn move_list_card(
             });
         });
         ui.add_space(4.0);
+        let rows = view.move_rows();
         egui::ScrollArea::vertical()
             .id_salt("review-move-list")
             .max_height(210.0)
             .auto_shrink([false, false])
-            .show(ui, |ui| {
-                let mut index = 0;
-                while index < view.moves.len() {
-                    let first = &view.moves[index];
+            .show_rows(ui, 24.0, rows.len(), |ui, row_range| {
+                for row in row_range {
+                    let (first_index, second_index) = rows[row];
+                    let first = &view.moves[first_index];
                     let number = first.ply / 2 + 1;
-                    let second = view
-                        .moves
-                        .get(index + 1)
-                        .filter(|m| m.is_white() != first.is_white());
                     let mut clicked: Option<usize> = None;
                     ui.horizontal(|ui| {
                         ui.label(
@@ -2535,7 +2611,8 @@ fn move_list_card(
                         if move_entry(ui, theme, first, screen.ply == first.ply + 1) {
                             clicked = Some(first.ply);
                         }
-                        if let Some(second) = second {
+                        if let Some(second_index) = second_index {
+                            let second = &view.moves[second_index];
                             if move_entry(ui, theme, second, screen.ply == second.ply + 1) {
                                 clicked = Some(second.ply);
                             }
@@ -2545,7 +2622,6 @@ fn move_list_card(
                         *focus = Some(ply);
                         *goto = Some(ply + 1);
                     }
-                    index += 1 + usize::from(second.is_some());
                 }
             });
     });
@@ -3988,6 +4064,19 @@ mod tests {
         assert_eq!(view.moves[3].best_san.as_deref(), Some("Nf6"));
         // The replayed positions are real, not stored strings to trust blindly.
         assert!(view.position_at(4).position().is_checkmate());
+        // The per-frame FEN lookup agrees with a full replay at every ply.
+        for ply in 0..=view.last_ply() {
+            assert_eq!(view.game_at(ply).fen(), view.position_at(ply).fen());
+        }
+        // Virtualized move-list rows cover every move exactly once.
+        let mut covered: Vec<usize> = Vec::new();
+        for (first, second) in view.move_rows() {
+            covered.push(first);
+            if let Some(second) = second {
+                covered.push(second);
+            }
+        }
+        assert_eq!(covered, (0..view.moves.len()).collect::<Vec<_>>());
         assert_eq!(view.moves[2].move_label(), "2.");
         assert_eq!(view.moves[3].move_label(), "2...");
     }

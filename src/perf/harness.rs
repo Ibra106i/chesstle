@@ -241,6 +241,14 @@ fn scenario_drag(
         let pos = e2.lerp(e3, 0.5 + 0.45 * (t * std::f32::consts::TAU).sin());
         frame(ctx, app, advance_clock(start), vec![pointer_moved(pos)]);
     }
+    // Release the piece so later scenarios do not start mid-drag.
+    let last = e2.lerp(e3, 0.5);
+    frame(
+        ctx,
+        app,
+        advance_clock(start),
+        vec![pointer_moved(last), pointer_button(last, false)],
+    );
     Ok(measure(app))
 }
 
@@ -321,6 +329,13 @@ fn scenario_review_hold(
             vec![key_event(Key::ArrowRight, true)],
         );
     }
+    // Release the key so later scenarios do not inherit a held ArrowRight.
+    frame(
+        ctx,
+        app,
+        advance_clock(start),
+        vec![key_event(Key::ArrowRight, false)],
+    );
     Ok(measure(app))
 }
 
