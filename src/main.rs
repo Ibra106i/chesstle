@@ -26,6 +26,10 @@ fn main() -> eframe::Result<()> {
         .compact()
         .init();
 
+    if perf::harness::maybe_run() {
+        return Ok(());
+    }
+
     // The screenshot harness captures one viewport, so a taller window is how a
     // long column gets checked in one image. Ignored unless a shot run is on.
     let mut size = [1440.0, 920.0];

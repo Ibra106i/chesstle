@@ -67,6 +67,7 @@ pub fn card_sized<R>(
     min_height: Option<f32>,
     add: impl FnOnce(&mut Ui) -> R,
 ) -> R {
+    let _span = tracing::trace_span!("glass_card").entered();
     let radius = theme.radius.max(8.0);
     let frame = egui::Frame::NONE
         .fill(glass_fill(theme))
@@ -101,6 +102,7 @@ pub fn card_sized<R>(
 
 /// Glass button with distinct hover, pressed and focused states.
 pub fn button(ui: &mut Ui, theme: &Theme, label: &str, kind: ButtonKind) -> Response {
+    let _span = tracing::trace_span!("glass_button").entered();
     let font = fonts::heading(13.0);
     let text_colour = match kind {
         ButtonKind::Primary => Color32::from_rgb(26, 20, 4),

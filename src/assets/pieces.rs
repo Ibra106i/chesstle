@@ -86,6 +86,7 @@ impl PieceArt {
         let key = (colour_index(colour), role_index(role), size);
         if !self.textures.contains_key(&key) {
             let image = render(self.sources.as_ref(), colour, role, size)?;
+            crate::perf::count_texture_upload();
             let handle = ctx.load_texture(
                 format!("piece-{}-{}-{size}", key.0, key.1),
                 image,

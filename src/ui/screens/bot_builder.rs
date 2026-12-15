@@ -128,7 +128,10 @@ impl BuilderState {
             Some(handle) => handle.set(colour, egui::TextureOptions::LINEAR),
             None => {
                 self.texture =
-                    Some(ctx.load_texture("bot-avatar", colour, egui::TextureOptions::LINEAR));
+                    Some({
+                        crate::perf::count_texture_upload();
+                        ctx.load_texture("bot-avatar", colour, egui::TextureOptions::LINEAR)
+                    });
             }
         }
         let mut png = Vec::new();

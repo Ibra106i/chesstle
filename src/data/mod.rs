@@ -40,8 +40,9 @@ impl Db {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).context("creating database directory")?;
         }
-        let conn = Connection::open(path).context("opening database")?;
+        let mut conn = Connection::open(path).context("opening database")?;
         Self::configure(&conn)?;
+        Self::install_trace(&mut conn);
         let mut db = Self { conn };
         db.migrate()?;
         Ok(db)
@@ -50,11 +51,38 @@ impl Db {
     /// Test harness only: a migrated in-memory database with the same schema.
     #[cfg(test)]
     pub fn open_in_memory() -> Result<Self> {
-        let conn = Connection::open_in_memory()?;
+        let mut conn = Connection::open_in_memory()?;
         Self::configure(&conn)?;
+        Self::install_trace(&mut conn);
         let mut db = Self { conn };
         db.migrate()?;
         Ok(db)
+    }
+
+    /// Count every statement executed on the UI connection and log it as a
+    /// trace event when verbose tracing is enabled. The counters feed the F3
+    /// overlay and the performance harness; the SQL text stays out of normal
+    /// logs because rows can contain personal data.
+    fn install_trace(conn: &mut Connection) {
+        use rusqlite::trace::{TraceEvent, TraceEventCodes};
+        let _ = conn.trace_v2(
+            TraceEventCodes::SQLITE_TRACE_STMT | TraceEventCodes::SQLITE_TRACE_PROFILE,
+            Some(|evt: TraceEvent<'_>| match evt {
+                TraceEvent::Stmt(_, sql) => {
+                    crate::perf::count_db_query();
+                    if tracing::enabled!(tracing::Level::TRACE) {
+                        let first = sql.split_whitespace().take(6).collect::<Vec<_>>().join(" ");
+                        tracing::trace!(target: "db", statement = %first, "db_stmt");
+                    }
+                }
+                TraceEvent::Profile(_, dur) => {
+                    if tracing::enabled!(tracing::Level::TRACE) {
+                        tracing::trace!(target: "db", elapsed_us = dur.as_micros() as u64, "db_profile");
+                    }
+                }
+                _ => {}
+            }),
+        );
     }
 
     fn configure(conn: &Connection) -> Result<()> {

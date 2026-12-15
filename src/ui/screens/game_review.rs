@@ -1373,6 +1373,7 @@ fn nearest_problem_index(view: &ReviewView, ply: usize) -> Option<usize> {
 }
 
 pub fn draw(app: &mut App, ui: &mut egui::Ui, queue: bool) {
+    let _span = tracing::trace_span!("review_screen").entered();
     let theme = app.theme().clone().with_board_skin(app.board_skin);
     if app.review.is_none() {
         app.review = Some(ReviewScreen::default());
@@ -1547,7 +1548,9 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, queue: bool) {
 
 /// The picker and queue: every stored game, with its real review state.
 fn game_list(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, screen: &mut ReviewScreen) {
+    let _span = tracing::trace_span!("review_game_list").entered();
     let mut open = None;
+    // Rows are read once per refresh below; per-frame work is virtualized later.
     if screen.games.is_empty() {
         widgets::card(ui, theme, 18.0, |ui| {
             ui.label(
@@ -2118,6 +2121,7 @@ fn class_colour(class: Classification) -> Color32 {
 /// value forward instead of dropping to zero, which would draw a fake
 /// catastrophe.
 fn eval_series(view: &ReviewView) -> Vec<f32> {
+    let _span = tracing::trace_span!("eval_graph_series").entered();
     let mut values = Vec::with_capacity(view.moves.len() + 1);
     let start = view
         .moves
@@ -2485,6 +2489,7 @@ fn move_list_card(
     focus: &mut Option<usize>,
     goto: &mut Option<usize>,
 ) {
+    let _span = tracing::trace_span!("review_move_list").entered();
     let Some(view) = screen.view.as_ref() else {
         return;
     };

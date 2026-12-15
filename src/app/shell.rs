@@ -11,6 +11,7 @@ const SIDEBAR_W: f32 = 236.0;
 const FOOTER_H: f32 = 30.0;
 
 pub fn draw(app: &mut App, ui: &mut egui::Ui) {
+    let _span = tracing::trace_span!("shell_draw").entered();
     // Paint the window background first: eframe built this frame's root Ui
     // before the theme visuals were applied, so it would otherwise fall back to
     // egui's default dark panel colour.

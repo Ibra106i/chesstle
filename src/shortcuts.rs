@@ -26,7 +26,8 @@ pub const SHORTCUTS: &[ShortcutSection] = &[
         title: "Navigation",
         rows: &[
             ("F1", "Home"),
-            ("F3", "Live Game"),
+            ("F2", "Live Game"),
+            ("F3", "Frame-time overlay"),
             ("F6", "Bot Ladder"),
             ("F8", "Calibration"),
             ("F", "Flip the active board"),
@@ -180,7 +181,7 @@ pub fn handle(app: &mut App, ctx: &Context) {
     let function_route = ctx.input_mut(|i| {
         if i.consume_key(Modifiers::NONE, Key::F1) {
             Some(Route::Home)
-        } else if i.consume_key(Modifiers::NONE, Key::F3) {
+        } else if i.consume_key(Modifiers::NONE, Key::F2) {
             Some(Route::LiveGame)
         } else if i.consume_key(Modifiers::NONE, Key::F6) {
             Some(Route::BotLadder)
@@ -193,6 +194,20 @@ pub fn handle(app: &mut App, ctx: &Context) {
     if let Some(route) = function_route {
         app.show_shortcuts = false;
         app.navigate(route, ctx);
+    }
+
+    // F3 toggles the frame-time overlay. Live Game moved to F2 so this key is
+    // reserved for diagnostics without losing a route shortcut.
+    if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F3)) {
+        app.show_perf_overlay = !app.show_perf_overlay;
+        app.toast(
+            if app.show_perf_overlay {
+                "Performance overlay on (F3)"
+            } else {
+                "Performance overlay off (F3)"
+            },
+            false,
+        );
     }
 
     // Ctrl+1..8 jump to the first eight sidebar pages.
@@ -841,7 +856,7 @@ mod tests {
             .flat_map(|s| s.rows.iter().map(|(k, _)| *k))
             .collect();
         for expected in [
-            "F1", "F3", "F6", "F8", "F", "N", "?", "Esc", "← / →", "↑ / Home",
+            "F1", "F2", "F3", "F6", "F8", "F", "N", "?", "Esc", "← / →", "↑ / Home",
             "↓ / End", "Shift+← / Shift+→", "Delete", "Space", "H", "B", "R", "A",
             "Ctrl+Z", "Ctrl+C", "Ctrl+Shift+C", "Ctrl+V",
         ] {

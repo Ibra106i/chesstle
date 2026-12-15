@@ -144,6 +144,7 @@ pub fn show(
     overlay: &BoardOverlay,
     mode: Mode,
 ) -> (Response, Option<BoardAction>) {
+    let _span = tracing::trace_span!("board_paint").entered();
     let side = size.max(160.0);
     let (rect, response) = ui.allocate_exact_size(vec2(side, side), Sense::click_and_drag());
     state.last_rect = Some(rect);

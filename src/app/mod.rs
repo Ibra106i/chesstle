@@ -384,6 +384,10 @@ pub struct App {
     pub toasts: Vec<(String, std::time::Instant, bool)>,
     pub show_shortcuts: bool,
     pub show_route_index: bool,
+    /// F3 frame-time overlay.
+    pub show_perf_overlay: bool,
+    /// Rolling frame metrics for the overlay and the perf harness.
+    pub perf_tracker: crate::perf::Tracker,
     /// Own ~30 steps/s hold-repeat state for navigation keys.
     pub key_repeat: crate::shortcuts::RepeatState,
     /// Wheel delta accumulated while the pointer is over the active board.
@@ -401,7 +405,12 @@ pub enum EngineStatus {
 impl App {
     pub fn boot(cc: &eframe::CreationContext<'_>) -> Result<Self> {
         fonts::install(&cc.egui_ctx);
+        Self::build(&cc.egui_ctx)
+    }
 
+    /// Build the full application against a bare egui context. Shared by
+    /// eframe boot and the scripted performance harness.
+    pub fn build(egui_ctx: &egui::Context) -> Result<Self> {
         let db_path = data_dir().join("chess-trainer.sqlite");
         info!("database at {}", db_path.display());
         let db = Db::open(&db_path)?;
@@ -470,6 +479,8 @@ impl App {
             toasts: Vec::new(),
             show_shortcuts: false,
             show_route_index: false,
+            show_perf_overlay: std::env::var("CT_PERF_OVERLAY").is_ok_and(|v| v == "1"),
+            perf_tracker: crate::perf::Tracker::new(),
             key_repeat: crate::shortcuts::RepeatState::default(),
             wheel_accum: 0.0,
             editor: None,
@@ -485,7 +496,7 @@ impl App {
         if let Err(e) = app.db.reset_running_queue(active_profile) {
             warn!("could not reset an interrupted review queue: {e}");
         }
-        app.themes.apply(&cc.egui_ctx);
+        app.themes.apply(egui_ctx);
         Ok(app)
     }
 
@@ -598,6 +609,7 @@ impl App {
     /// other's results.
     fn pump_queue(&mut self) {
         use crate::review::queue::{Phase, QueueAction};
+        let _span = tracing::trace_span!("queue_pump").entered();
 
         if self.queue.phase != Phase::Running {
             return;
@@ -755,8 +767,12 @@ impl App {
     /// Drain engine events once per frame: react to failures, then hand the
     /// batch to the active screen.
     fn poll_engine(&mut self) {
+        let _span = tracing::trace_span!("engine_drain").entered();
         let events = self.engine.poll();
         for event in &events {
+            if matches!(event, EngineEvent::Info { .. }) {
+                self.perf_tracker.record_engine_info();
+            }
             match event {
                 EngineEvent::Ready { info, .. } => {
                     let label = match info.elo_range() {
@@ -838,8 +854,12 @@ impl App {
     }
 }
 
-impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+impl App {
+    /// One complete UI frame. Shared by the native eframe loop and the headless
+    /// performance harness so both measure the same code path.
+    pub fn draw(&mut self, ui: &mut egui::Ui) {
+        let frame_start = std::time::Instant::now();
+        self.perf_tracker.begin_frame();
         let ctx = ui.ctx().clone();
         self.tick_toasts();
         self.themes.apply(&ctx);
@@ -860,6 +880,10 @@ impl eframe::App for App {
         }
 
         shell::draw(self, ui);
+        self.perf_tracker.end_frame(&ctx, frame_start);
+        if self.show_perf_overlay {
+            crate::perf::draw_overlay(&ctx, &mut self.perf_tracker);
+        }
 
         // A running clock and a pending search both need a steady frame rate:
         // a flag must fall on time and a reply must land as soon as it arrives.
@@ -876,6 +900,15 @@ impl eframe::App for App {
         } else {
             ctx.request_repaint_after(Duration::from_millis(150));
         }
+        if self.show_perf_overlay {
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
+    }
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.draw(ui);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -1046,6 +1079,8 @@ pub(crate) mod test_support {
             toasts: Vec::new(),
             show_shortcuts: false,
             show_route_index: false,
+            show_perf_overlay: false,
+            perf_tracker: crate::perf::Tracker::new(),
             key_repeat: crate::shortcuts::RepeatState::default(),
             wheel_accum: 0.0,
             editor: None,
