@@ -663,6 +663,7 @@ impl ReviewScreen {
     /// Stop everything engine-shaped this screen owns.
     pub fn leave(&mut self, app: &mut App) {
         self.autoplay = false;
+        app.review_events.clear();
         if self.run.is_some() {
             app.engine.stop(EngineRole::Coach);
             self.run = None;
@@ -689,6 +690,7 @@ impl ReviewScreen {
 
     /// Open one stored game: a full pass is read back, anything else reviewed.
     pub fn open_game(&mut self, app: &mut App, id: i64) {
+        app.review_events.clear();
         self.selected = Some(id);
         self.view = None;
         self.run = None;
@@ -777,7 +779,7 @@ impl ReviewScreen {
 
     /// Drain engine events, advance the pass, persist it and drive retries.
     pub fn pump(&mut self, app: &mut App) {
-        let events = std::mem::take(&mut app.engine_events);
+        let events = std::mem::take(&mut app.review_events);
 
         if let Some(retry) = self.retry.as_mut() {
             for event in &events {

@@ -512,26 +512,6 @@ fn completed(outcome: &ReviewOutcome) -> CompletedGame {
     }
 }
 
-/// The parts of an engine event the queue cares about.
-trait EventRole {
-    fn role(&self) -> EngineRole;
-}
-
-impl EventRole for EngineEvent {
-    fn role(&self) -> EngineRole {
-        match self {
-            EngineEvent::Ready { role, .. }
-            | EngineEvent::Info { role, .. }
-            | EngineEvent::BestMove { role, .. }
-            | EngineEvent::Warning { role, .. }
-            | EngineEvent::Crashed { role, .. }
-            | EngineEvent::Recovered { role }
-            | EngineEvent::Failed { role, .. }
-            | EngineEvent::Stopped { role }
-            | EngineEvent::Cancelled { role, .. } => *role,
-        }
-    }
-}
 
 /// Search info a test can hand to a run without an engine process.
 #[cfg(test)]

@@ -54,6 +54,23 @@ pub enum EngineEvent {
     Cancelled { role: EngineRole, id: u64 },
 }
 
+impl EngineEvent {
+    /// The engine role whose search produced this event.
+    pub fn role(&self) -> EngineRole {
+        match self {
+            EngineEvent::Ready { role, .. }
+            | EngineEvent::Info { role, .. }
+            | EngineEvent::BestMove { role, .. }
+            | EngineEvent::Warning { role, .. }
+            | EngineEvent::Crashed { role, .. }
+            | EngineEvent::Recovered { role }
+            | EngineEvent::Failed { role, .. }
+            | EngineEvent::Stopped { role }
+            | EngineEvent::Cancelled { role, .. } => *role,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 #[allow(dead_code)] // `SetOptions` is driven by Settings in Step 4.
 pub enum WorkerCommand {

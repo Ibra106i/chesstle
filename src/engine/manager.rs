@@ -226,8 +226,17 @@ impl EngineManager {
 
     /// Collect everything the engines have said since the last frame.
     pub fn poll(&mut self) -> Vec<EngineEvent> {
+        self.poll_bounded(usize::MAX)
+    }
+
+    /// Drain at most `max` events. Used by the UI frame loop so a burst of
+    /// engine output cannot stall one frame; the rest wait for the next frame.
+    pub fn poll_bounded(&mut self, max: usize) -> Vec<EngineEvent> {
         let mut out = Vec::new();
-        while let Ok(event) = self.events.try_recv() {
+        while out.len() < max {
+            let Ok(event) = self.events.try_recv() else {
+                break;
+            };
             match &event {
                 EngineEvent::Ready { info, .. } => {
                     self.info = Some(info.clone());
@@ -254,6 +263,46 @@ impl EngineManager {
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod bounded_tests {
+    use super::*;
+
+    fn info_event(id: u64) -> EngineEvent {
+        EngineEvent::Info {
+            role: EngineRole::Coach,
+            id,
+            info: crate::engine::SearchInfo {
+                depth: 1,
+                seldepth: 1,
+                multipv: 1,
+                score: None,
+                pv: Vec::new(),
+                nodes: 0,
+                nps: 0,
+                time_ms: 0,
+                hashfull: 0,
+                tbhits: 0,
+                is_bound: false,
+            },
+        }
+    }
+
+    #[test]
+    fn poll_bounded_leaves_the_rest_for_later_frames() {
+        let mut manager = EngineManager::start(None, EngineMode::Single, EngineOptions::coach(16, 1));
+        for id in 0..5 {
+            manager.event_tx.send(info_event(id)).unwrap();
+        }
+        let first = manager.poll_bounded(2);
+        assert_eq!(first.len(), 2);
+        let second = manager.poll_bounded(2);
+        assert_eq!(second.len(), 2);
+        let third = manager.poll_bounded(2);
+        assert_eq!(third.len(), 1);
+        assert!(manager.poll_bounded(2).is_empty());
     }
 }
 

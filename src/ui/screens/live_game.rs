@@ -2050,7 +2050,7 @@ fn save_coach_settings(app: &mut App) {
 }
 
 fn handle_engine_events(app: &mut App) {
-    let events = std::mem::take(&mut app.engine_events);
+    let events = std::mem::take(&mut app.live_events);
     let Some(state) = app.live.as_mut() else {
         return;
     };

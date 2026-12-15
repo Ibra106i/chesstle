@@ -269,6 +269,11 @@ impl CoachState {
         if self.request.is_none() {
             return;
         }
+        // Bound scores at a cutoff can carry a truncated PV. Keep the last
+        // complete line, matching the review pipeline.
+        if info.is_bound {
+            return;
+        }
         if let Some(score) = info.score {
             let slot = info.multipv.saturating_sub(1) as usize;
             if slot < self.pending.len() && !info.pv.is_empty() {

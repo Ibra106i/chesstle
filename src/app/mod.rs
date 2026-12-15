@@ -18,6 +18,7 @@ use crate::ui::screens::accounts::AccountsUi;
 use crate::ui::screens::catalog::CatalogUi;
 use crate::ui::screens::live_game::{LiveGameState, LiveStart};
 
+pub mod events;
 pub mod shell;
 pub mod shot;
 
@@ -340,8 +341,15 @@ pub struct App {
     /// Stockfish identification, filled in by the live handshake.
     pub engine_status: EngineStatus,
     pub engine: EngineManager,
-    /// Engine events drained once per frame, for whichever screen is active.
-    pub engine_events: Vec<EngineEvent>,
+    /// Opponent and live-coach events, kept until the live screen consumes
+    /// them even if the player is browsing another route when they arrive.
+    pub live_events: Vec<EngineEvent>,
+    /// Coach events belonging to the open Game Review screen.
+    pub review_events: Vec<EngineEvent>,
+    /// Coach events belonging to the background review queue.
+    pub queue_events: Vec<EngineEvent>,
+    /// Collapses engine info lines and rate-limits UI updates.
+    engine_event_coalescer: crate::app::events::EngineEventCoalescer,
     /// The in-progress game, shared by Screen 3 and Screen 11.
     pub live: Option<LiveGameState>,
     /// Screen 4 and the review queue. Dropped on a profile switch, because
@@ -460,7 +468,10 @@ impl App {
             monitor: Monitor::start(),
             engine_status,
             engine,
-            engine_events: Vec::new(),
+            live_events: Vec::new(),
+            review_events: Vec::new(),
+            queue_events: Vec::new(),
+            engine_event_coalescer: crate::app::events::EngineEventCoalescer::new(),
             live: None,
             review: None,
             opponent: None,
@@ -533,6 +544,8 @@ impl App {
             self.engine.stop(role);
             self.engine.new_game(role);
         }
+        self.live_events.clear();
+        self.engine_event_coalescer.clear();
         self.live = Some(LiveGameState::started(LiveStart {
             colour,
             control: setup.control(),
@@ -612,12 +625,14 @@ impl App {
         let _span = tracing::trace_span!("queue_pump").entered();
 
         if self.queue.phase != Phase::Running {
+            self.queue_events.clear();
             return;
         }
         if matches!(
             self.route,
             Route::LiveGame | Route::LiveGameWood | Route::GameReview
         ) {
+            self.queue_events.clear();
             if self.queue.pause() {
                 self.engine.stop(EngineRole::Coach);
             }
@@ -634,7 +649,7 @@ impl App {
             return;
         }
 
-        let events = std::mem::take(&mut self.engine_events);
+        let events = std::mem::take(&mut self.queue_events);
         let action = self
             .queue
             .tick(&mut self.db, self.active_profile, info.as_ref(), &events);
@@ -720,7 +735,10 @@ impl App {
         self.engine
             .restart(binary.clone(), engine_mode(&self.perf), engine_options(&self.perf));
         self.engine_status = describe_engine(binary);
-        self.engine_events.clear();
+        self.live_events.clear();
+        self.review_events.clear();
+        self.queue_events.clear();
+        self.engine_event_coalescer.clear();
         self.live = None;
         // Reviews are per profile: the open pass and the stored list both go.
         self.review = None;
@@ -764,15 +782,13 @@ impl App {
         Ok(())
     }
 
-    /// Drain engine events once per frame: react to failures, then hand the
-    /// batch to the active screen.
+    /// Drain engine events once per frame: react to failures, coalesce and
+    /// rate-limit info updates, then route each event to its owner.
     fn poll_engine(&mut self) {
+        const MAX_EVENTS_PER_FRAME: usize = 512;
         let _span = tracing::trace_span!("engine_drain").entered();
-        let events = self.engine.poll();
-        for event in &events {
-            if matches!(event, EngineEvent::Info { .. }) {
-                self.perf_tracker.record_engine_info();
-            }
+        let fresh = self.engine.poll_bounded(MAX_EVENTS_PER_FRAME);
+        for event in &fresh {
             match event {
                 EngineEvent::Ready { info, .. } => {
                     let label = match info.elo_range() {
@@ -799,11 +815,37 @@ impl App {
                 _ => {}
             }
         }
-        self.engine_events.extend(events);
-        // Do not let a closed screen accumulate history forever.
-        if self.engine_events.len() > 128 {
-            let drop = self.engine_events.len() - 128;
-            self.engine_events.drain(0..drop);
+        let ready = self
+            .engine_event_coalescer
+            .accept(fresh, std::time::Instant::now());
+        if ready
+            .iter()
+            .any(|event| matches!(event, EngineEvent::Info { .. }))
+        {
+            self.perf_tracker.record_engine_info();
+        }
+        for event in ready {
+            self.route_engine_event(event);
+        }
+    }
+
+    /// Send an event to the screen that owns its engine role. Opponent events
+    /// always belong to the live game, even when another route is showing, so
+    /// a reply that lands while browsing is never lost. Coach events belong to
+    /// whichever screen currently owns the coach engine.
+    fn route_engine_event(&mut self, event: EngineEvent) {
+        match event.role() {
+            EngineRole::Opponent => push_engine_event(&mut self.live_events, event),
+            EngineRole::Coach => match self.route {
+                Route::LiveGame | Route::LiveGameWood => {
+                    push_engine_event(&mut self.live_events, event)
+                }
+                Route::GameReview => push_engine_event(&mut self.review_events, event),
+                _ if self.queue.phase == crate::review::queue::Phase::Running => {
+                    push_engine_event(&mut self.queue_events, event)
+                }
+                _ => {}
+            },
         }
     }
 
@@ -996,6 +1038,17 @@ pub fn persist_theme(db: &Db, profile: i64, store: &ThemeStore) {
 /// Launch the engine threads for a performance configuration and describe the
 /// binary before the handshake completes. The handshake replaces the label
 /// with the engine's real identification.
+fn push_engine_event(buffer: &mut Vec<EngineEvent>, event: EngineEvent) {
+    buffer.push(event);
+    // Do not let a screen that is not drawing accumulate history forever; the
+    // newest events (including the final BestMove) survive the trim.
+    const LIMIT: usize = 128;
+    if buffer.len() > LIMIT {
+        let drop = buffer.len() - LIMIT;
+        buffer.drain(0..drop);
+    }
+}
+
 fn start_engine(perf: &PerfConfig) -> (EngineManager, EngineStatus) {
     let binary = crate::engine::discover();
     let engine = EngineManager::start(binary.clone(), engine_mode(perf), engine_options(perf));
@@ -1033,6 +1086,87 @@ fn describe_engine(binary: Option<crate::engine::EngineBinary>) -> EngineStatus 
 }
 
 #[cfg(test)]
+mod routing_tests {
+    use super::*;
+    use crate::engine::{Score, SearchInfo};
+
+    fn info(role: EngineRole, id: u64) -> EngineEvent {
+        EngineEvent::Info {
+            role,
+            id,
+            info: SearchInfo {
+                depth: 1,
+                seldepth: 1,
+                multipv: 1,
+                score: Some(Score::Cp(10)),
+                pv: vec!["e2e4".into()],
+                nodes: 0,
+                nps: 0,
+                time_ms: 0,
+                hashfull: 0,
+                tbhits: 0,
+                is_bound: false,
+            },
+        }
+    }
+
+    fn bestmove(role: EngineRole, id: u64) -> EngineEvent {
+        EngineEvent::BestMove {
+            role,
+            id,
+            mv: "e2e4".into(),
+            ponder: None,
+        }
+    }
+
+    #[test]
+    fn opponent_events_wait_for_the_live_screen_while_away() {
+        let mut app = test_support::test_app();
+        app.route = Route::GameCatalog;
+        app.route_engine_event(bestmove(EngineRole::Opponent, 9));
+        assert_eq!(app.live_events.len(), 1);
+        assert!(app.review_events.is_empty());
+        assert!(app.queue_events.is_empty());
+    }
+
+    #[test]
+    fn coach_events_go_to_the_route_that_owns_them() {
+        let mut app = test_support::test_app();
+        app.route = Route::GameReview;
+        app.route_engine_event(info(EngineRole::Coach, 3));
+        assert_eq!(app.review_events.len(), 1);
+        assert!(app.live_events.is_empty());
+
+        app.route = Route::LiveGame;
+        app.route_engine_event(bestmove(EngineRole::Coach, 4));
+        assert_eq!(app.live_events.len(), 1);
+        assert_eq!(app.review_events.len(), 1, "review keeps its own event");
+    }
+
+    #[test]
+    fn coach_events_with_no_owner_do_not_pile_up() {
+        let mut app = test_support::test_app();
+        app.route = Route::Home;
+        app.route_engine_event(bestmove(EngineRole::Coach, 5));
+        assert!(app.live_events.is_empty());
+        assert!(app.review_events.is_empty());
+        assert!(app.queue_events.is_empty());
+    }
+
+    #[test]
+    fn engine_event_buffers_keep_the_newest_events() {
+        let mut app = test_support::test_app();
+        app.route = Route::GameCatalog;
+        for id in 0..140 {
+            app.route_engine_event(bestmove(EngineRole::Opponent, id));
+        }
+        assert_eq!(app.live_events.len(), 128);
+        let last = app.live_events.last().unwrap();
+        assert!(matches!(last, EngineEvent::BestMove { id: 139, .. }));
+    }
+}
+
+#[cfg(test)]
 pub(crate) mod test_support {
     use super::*;
 
@@ -1060,7 +1194,10 @@ pub(crate) mod test_support {
                 EngineMode::Single,
                 EngineOptions::coach(64, 1),
             ),
-            engine_events: Vec::new(),
+            live_events: Vec::new(),
+            review_events: Vec::new(),
+            queue_events: Vec::new(),
+            engine_event_coalescer: crate::app::events::EngineEventCoalescer::new(),
             live: None,
             review: None,
             opponent: None,
