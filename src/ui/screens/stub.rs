@@ -27,7 +27,6 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, route: Route) {
 
     match route {
         Route::Puzzles => theme_grid(app, ui),
-        Route::GameReview | Route::ReviewQueue => queue(app, ui),
         Route::Insights => stats(app, ui),
         Route::Training => training(app, ui),
         _ => {}
@@ -70,32 +69,6 @@ struct Spec {
 impl Spec {
     fn for_route(route: Route) -> Self {
         match route {
-            Route::BotLadder => Self {
-                title: "Bot Ladder",
-                subtitle: "Calibrated opponents from 400 to Max, each with three rating equivalents.",
-                status: "no bots yet",
-                feature: "Opponent ladder",
-                step: "F6/F7 arrive in Step 3",
-                detail: "The live handshake reports the real UCI_Elo range; the ladder is built from those values in Step 3.",
-                panels: &[
-                    ("Rating mapping", "Stockfish, Chess.com and FIDE equivalents are stored in rating_map and derived by interpolation."),
-                    ("Calibration", "Gauntlet runs write into calibration_runs and adjust the mapping."),
-                ],
-                action: None,
-            },
-            Route::GameReview => Self {
-                title: "Game Review",
-                subtitle: "Local Stockfish analysis, accuracy and classification for any stored game.",
-                status: "queue empty",
-                feature: "Review engine",
-                step: "F15/F12 arrive in Steps 5–6",
-                detail: "Accuracy, classifications and the evaluation graph are computed from stored engine evaluations. No review exists until the engine layer runs.",
-                panels: &[
-                    ("Accuracy", "Win-percentage loss per move, harmonic and arithmetic blend."),
-                    ("Key moments", "Classification counts and best-move replay."),
-                ],
-                action: None,
-            },
             Route::Insights => Self {
                 title: "Insights",
                 subtitle: "Statistics, repertoire and weaknesses derived from reviewed games.",
@@ -119,19 +92,6 @@ impl Spec {
                 panels: &[
                     ("Theme mastery", "80% over the last 20 attempts unlocks the next band."),
                     ("Daily puzzle", "Deterministic from date and rating band, identical for the same band."),
-                ],
-                action: None,
-            },
-            Route::BotBuilder => Self {
-                title: "Custom Bot Builder",
-                subtitle: "Design an opponent with its own style, strength and signature.",
-                status: "no custom bots",
-                feature: "Bot designer",
-                step: "F9 arrives in Step 4",
-                detail: "Saved bots land in the bots table and their personalities drive the weakening layer, so the builder ships with the strength system.",
-                panels: &[
-                    ("Personality", "Aggression, blunder rate, trade preference, endgame skill."),
-                    ("Export", "Bots round-trip as validated JSON."),
                 ],
                 action: None,
             },
@@ -187,32 +147,6 @@ impl Spec {
                 ],
                 action: None,
             },
-            Route::Calibration => Self {
-                title: "Calibration",
-                subtitle: "Anchored gauntlets that tune bot ratings to your own reference ratings.",
-                status: "no runs",
-                feature: "Calibration runs",
-                step: "F8 arrives in Step 3",
-                detail: "Runs are recorded in calibration_runs with the statistical confidence of the sample, not a fabricated exact rating.",
-                panels: &[
-                    ("Gauntlet", "Bot versus bot games at configurable counts."),
-                    ("Anchoring", "Enter your Chess.com and FIDE ratings to shift the mapping."),
-                ],
-                action: None,
-            },
-            Route::ReviewQueue => Self {
-                title: "Review Queue",
-                subtitle: "Background analysis that survives restarts and can be paused.",
-                status: "idle",
-                feature: "Queue manager",
-                step: "F24/F25 arrive in Step 7",
-                detail: "Queued games persist in the database. Pausing must release the engine within about a second, which needs the engine manager.",
-                panels: &[
-                    ("Progress", "Per-game progress and failure reporting."),
-                    ("Caching", "Reviews are keyed by engine, network and settings hash."),
-                ],
-                action: None,
-            },
             _ => Self {
                 title: route.title(),
                 subtitle: "",
@@ -250,50 +184,6 @@ fn theme_grid(app: &mut App, ui: &mut egui::Ui) {
     });
 }
 
-fn queue(app: &mut App, ui: &mut egui::Ui) {
-    let theme = app.theme().clone();
-    let pending = app.db.unreviewed_count(app.active_profile).unwrap_or(0);
-    let games = app.db.recent_games(app.active_profile, 6).unwrap_or_default();
-
-    widgets::card(ui, &theme, 18.0, |ui| {
-        ui.horizontal(|ui| {
-            widgets::section_label(ui, &theme, "Stored games");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    RichText::new(format!("{pending} unreviewed"))
-                        .font(fonts::mono(11.0))
-                        .color(if pending > 0 { theme.accent.c() } else { theme.text_dim.c() }),
-                );
-            });
-        });
-        ui.add_space(8.0);
-        if games.is_empty() {
-            ui.label(
-                RichText::new("No games stored for this profile.")
-                    .font(FontId::proportional(12.0))
-                    .color(theme.text_dim.c()),
-            );
-            return;
-        }
-        for g in games {
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(format!("{} – {}", g.white, g.black))
-                        .font(FontId::proportional(12.5))
-                        .color(theme.text.c()),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        RichText::new(format!("{} plies", g.ply_count()))
-                            .font(fonts::mono(10.5))
-                            .color(theme.text_dim.c()),
-                    );
-                });
-            });
-        }
-    });
-}
-
 fn stats(app: &mut App, ui: &mut egui::Ui) {
     let theme = app.theme().clone();
     let games = app.db.profile_game_count(app.active_profile).unwrap_or(0);
@@ -322,4 +212,27 @@ fn training(app: &mut App, ui: &mut egui::Ui) {
                 .color(theme.text_dim.c()),
         );
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stub_specs_only_describe_routes_still_waiting_on_a_step() {
+        for route in [Route::Insights, Route::Puzzles, Route::Training] {
+            assert_ne!(Spec::for_route(route).status, "pending");
+        }
+        // Screens that now have dedicated modules must not fall back to stale
+        // "arrives in Step N" copy.
+        for route in [
+            Route::BotLadder,
+            Route::GameReview,
+            Route::ReviewQueue,
+            Route::BotBuilder,
+            Route::Calibration,
+        ] {
+            assert_eq!(Spec::for_route(route).status, "pending");
+        }
+    }
 }
