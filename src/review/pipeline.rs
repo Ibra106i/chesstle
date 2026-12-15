@@ -776,11 +776,14 @@ impl ReviewRun {
                         .map(|l| l.pv.clone())
                 })
                 .unwrap_or_else(|| vec![mv.uci.clone()]);
-            let sacrifice = is_true_sacrifice(position, mv_played, &played_pv, &rules);
             let legal_moves = position.legal_moves().len();
             let is_cap = is_capture(mv_played);
             let to_sq = crate::chess_core::move_to(mv_played);
             let is_recapture = is_cap && to_sq.is_some() && to_sq == prev_to && prev_captured;
+            // A plain recapture is never a sacrifice.
+            let sacrifice = !is_recapture
+                && !captures_equal_or_lesser(mv_played)
+                && is_true_sacrifice(position, mv_played, &played_pv, &rules);
             let judgement = Judgement {
                 played_uci: mv.uci.clone(),
                 best_uci: best_uci.clone(),
@@ -1380,6 +1383,20 @@ mod tests {
                     .next()
                     .unwrap_or("")
                     .replace(['\t', '\n'], " ");
+                if mv.class == Classification::Brilliant {
+                    let trace = crate::chess_core::Game::from_fen(&outcome.fens[mv.ply])
+                        .ok()
+                        .and_then(|g| {
+                            let mv_played = crate::chess_core::parse_uci(g.position(), &mv.uci)?;
+                            Some(crate::review::sacrifice_trace(
+                                g.position(), mv_played, &mv.played_pv,
+                                &crate::review::Rules::load_default()))
+                        });
+                    println!(
+                        "BRILLIANT_TRACE ply={} san={} fen={} trace={:?}",
+                        mv.ply, mv.san, outcome.fens[mv.ply], trace
+                    );
+                }
                 println!(
                     "{}\t{}\t{}\t{}\t{:.3}\t{:.3}\t{:.3}\t{}\t{}\t{}\t{}\t{}\t{}",
                     mv.ply,
@@ -1467,11 +1484,17 @@ mod tests {
         games += 1;
         moves += outcome.moves.len();
         if let Some(m) = outcome.moves.iter().find(|m| m.san == "Be6" && m.ply == 33) {
+            let game = crate::chess_core::Game::from_fen(&outcome.fens[m.ply]).ok();
+            let trace = game.and_then(|g| {
+                let mv = crate::chess_core::parse_uci(g.position(), &m.uci)?;
+                Some(crate::review::sacrifice_trace(
+                    g.position(), mv, &m.played_pv, &crate::review::Rules::load_default()))
+            });
             println!(
-                "CHECK Byrne-Fischer 17...Be6: class={} sacrifice={} cp_before={} win_before={:.3} win_after={:.3} loss={:.4}",
+                "CHECK Byrne-Fischer 17...Be6: class={} sacrifice={} cp_before={} win_before={:.3} win_after={:.3} loss={:.4} trace={:?}",
                 m.class.label(), m.sacrifice, m.cp_before,
                 crate::review::expectation(m.cp_before),
-                1.0 - crate::review::expectation(m.cp_after), m.win_loss
+                1.0 - crate::review::expectation(m.cp_after), m.win_loss, trace
             );
         } else {
             println!("CHECK Byrne-Fischer 17...Be6: move not found at ply 33");
@@ -1492,11 +1515,17 @@ mod tests {
         games += 1;
         moves += outcome.moves.len();
         if let Some(m) = outcome.moves.iter().find(|m| m.san == "Qb8+" && m.ply == 30) {
+            let game = crate::chess_core::Game::from_fen(&outcome.fens[m.ply]).ok();
+            let trace = game.and_then(|g| {
+                let mv = crate::chess_core::parse_uci(g.position(), &m.uci)?;
+                Some(crate::review::sacrifice_trace(
+                    g.position(), mv, &m.played_pv, &crate::review::Rules::load_default()))
+            });
             println!(
-                "CHECK Opera 16.Qb8+: class={} sacrifice={} cp_before={} win_before={:.3} win_after={:.3} loss={:.4} (mate in 2 ends PV before 6 plies; mover already >75% winning)",
+                "CHECK Opera 16.Qb8+: class={} sacrifice={} cp_before={} win_before={:.3} win_after={:.3} loss={:.4} trace={:?}",
                 m.class.label(), m.sacrifice, m.cp_before,
                 crate::review::expectation(m.cp_before),
-                1.0 - crate::review::expectation(m.cp_after), m.win_loss
+                1.0 - crate::review::expectation(m.cp_after), m.win_loss, trace
             );
         } else {
             println!("CHECK Opera 16.Qb8+: move not found at ply 30");

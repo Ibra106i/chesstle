@@ -54,7 +54,8 @@ pub struct Rules {
     pub brilliant_win_before_max: f64,
     pub brilliant_win_after_min: f64,
     pub sacrifice_min_pawns: i32,
-    pub pv_min_plies: usize,
+    pub sacrifice_min_consecutive_plies: usize,
+    pub sacrifice_max_plies: usize,
     pub great_max_loss: f64,
     pub great_second_gap: f64,
     pub great_recapture_swing: f64,
@@ -69,8 +70,9 @@ impl Default for Rules {
             brilliant_max_loss: 0.02,
             brilliant_win_before_max: 0.75,
             brilliant_win_after_min: 0.45,
-            sacrifice_min_pawns: 2,
-            pv_min_plies: 6,
+            sacrifice_min_pawns: 3,
+            sacrifice_min_consecutive_plies: 3,
+            sacrifice_max_plies: 16,
             great_max_loss: 0.02,
             great_second_gap: 0.15,
             great_recapture_swing: 0.20,
@@ -106,7 +108,13 @@ impl Rules {
                 "sacrifice_min_pawns" => {
                     rules.sacrifice_min_pawns = number(value)?.round() as i32
                 }
-                "pv_min_plies" => rules.pv_min_plies = number(value)?.round().max(1.0) as usize,
+                "sacrifice_min_consecutive_plies" => {
+                    rules.sacrifice_min_consecutive_plies =
+                        number(value)?.round().max(1.0) as usize
+                }
+                "sacrifice_max_plies" => {
+                    rules.sacrifice_max_plies = number(value)?.round().max(1.0) as usize
+                }
                 "great_max_loss" => rules.great_max_loss = number(value)?,
                 "great_second_gap" => rules.great_second_gap = number(value)?,
                 "great_recapture_swing" => rules.great_recapture_swing = number(value)?,
@@ -677,75 +685,96 @@ fn has_capture(position: &Chess) -> bool {
         .any(|mv| captured_role(mv).is_some())
 }
 
-/// Optimal capture-only continuation from `pos`, returning the material
-/// balance (for `mover`), the number of capture plies played and whether the
-/// sequence reached a quiet position within `depth`.
+/// Material balance for `mover` after playing through a candidate line.
 ///
-/// Both sides choose the continuation that favours their own material, and
-/// either side may decline a capture ("stop") when taking would be worse. This
-/// keeps a truncated engine PV from manufacturing a false sacrifice: a greedy
-/// MVV-LVA capture chain can end with an artificial material deficit.
-fn capture_extension(
-    pos: &Chess,
-    mover: Color,
-    depth: usize,
-) -> (i32, usize, bool) {
+/// Quiescence extension for the sacrifice trace: when the engine PV stops in a
+/// check or with captures still on the board, continue with the material-best
+/// legal continuation until the position is quiet or `depth` runs out. Both
+/// sides stop voluntarily when taking would be worse; in check there is no
+/// stop option. The returned line is the moves played from `pos`.
+fn quiescence_line(pos: &Chess, mover: Color, depth: usize) -> (Vec<Move>, i32) {
     let current = balance_for(pos.board(), mover);
-    if depth == 0 || !has_capture(pos) {
-        return (current, 0, depth > 0);
+    if depth == 0 || (!pos.is_check() && !has_capture(pos)) {
+        return (Vec::new(), current);
     }
     let side = pos.turn();
-    // Stopping is always available; at a non-quiet node that is not a quiet
-    // end, which the caller sees through `quiet`.
+    let in_check = pos.is_check();
     let mut best_value = current;
-    let mut best_plies = 0usize;
-    let mut best_quiet = false;
+    let mut best_line: Vec<Move> = Vec::new();
+    let mut have_candidate = !in_check;
     for mv in pos.legal_moves() {
-        if captured_role(mv).is_none() {
+        if !in_check && captured_role(mv).is_none() {
             continue;
         }
         let Ok(next) = pos.clone().play(mv) else {
             continue;
         };
-        let (value, plies, quiet) = capture_extension(&next, mover, depth - 1);
-        let better = if side == mover {
+        let (mut line, value) = quiescence_line(&next, mover, depth - 1);
+        line.insert(0, mv);
+        let better = if !have_candidate {
+            true
+        } else if side == mover {
             value > best_value
         } else {
             value < best_value
         };
         if better {
+            have_candidate = true;
             best_value = value;
-            best_plies = plies + 1;
-            best_quiet = quiet;
+            best_line = line;
         }
     }
-    (best_value, best_plies, best_quiet)
+    (best_line, best_value)
 }
 
-/// A true sacrifice: the mover's material at the end of the played move's PV
-/// (extended with optimal capture play to a quiet position) is at least
-/// `rules.sacrifice_min_pawns` worse than before the move, and the move is not
-/// a capture of an equal or lesser piece.
-///
-/// Trades that return material inside the PV are therefore not sacrifices.
-pub fn is_true_sacrifice(
+/// One position along the material trace used to detect a sacrifice.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SacrificeTracePoint {
+    /// 1 for the played move, 2 for the next ply, and so on.
+    pub ply: usize,
+    pub uci: String,
+    /// Mover's material balance in pawns, relative to the mover.
+    pub balance: i32,
+    /// How far below the mover's balance before the move this point is.
+    pub deficit: i32,
+}
+
+/// Material trace along the played move's PV (capped at
+/// `rules.sacrifice_max_plies`), extended past a check or capture at the PV
+/// endpoint until the position is quiet. `mate_for_mover` is true when the
+/// trace ends with the opponent checkmated.
+pub fn sacrifice_trace(
     before: &Chess,
     mv: Move,
     played_pv: &[String],
     rules: &Rules,
-) -> bool {
+) -> (Vec<SacrificeTracePoint>, bool) {
     let mover = before.turn();
     let material_before = balance_for(before.board(), mover);
+    let max_plies = rules.sacrifice_max_plies.max(1);
     let Ok(mut pos) = before.clone().play(mv) else {
-        return false;
+        return (Vec::new(), false);
     };
-    let mut plies = 1usize;
+    let mut trace = Vec::new();
+    let push = |ply: usize, uci: String, position: &Chess, trace: &mut Vec<SacrificeTracePoint>| {
+        let balance = balance_for(position.board(), mover);
+        trace.push(SacrificeTracePoint {
+            ply,
+            uci,
+            balance,
+            deficit: material_before - balance,
+        });
+    };
+    push(1, crate::chess_core::move_to_uci(mv), &pos, &mut trace);
     let played_uci = crate::chess_core::move_to_uci(mv);
     let rest: &[String] = match played_pv.first() {
         Some(first) if first.eq_ignore_ascii_case(&played_uci) => &played_pv[1..],
         _ => played_pv,
     };
     for uci in rest {
+        if trace.len() >= max_plies {
+            break;
+        }
         let Some(next) = crate::chess_core::parse_uci(&pos, uci) else {
             break;
         };
@@ -753,27 +782,66 @@ pub fn is_true_sacrifice(
             break;
         };
         pos = next_pos;
-        plies += 1;
+        push(trace.len() + 1, uci.clone(), &pos, &mut trace);
     }
-    let material_at_pv_end = balance_for(pos.board(), mover);
-    if has_capture(&pos) {
-        // The PV endpoint is not quiet: extend it with optimal capture play
-        // until no capture remains. A long PV must not bypass this check.
-        if plies >= 12 {
-            return false;
+    // Extend past the PV endpoint when it is not quiet (check or captures).
+    while trace.len() < max_plies && (pos.is_check() || has_capture(&pos)) {
+        let remaining = max_plies - trace.len();
+        let (line, _) = quiescence_line(&pos, mover, remaining);
+        if line.is_empty() {
+            break;
         }
-        let remaining = 12usize.saturating_sub(plies);
-        let (value, extra, quiet) = capture_extension(&pos, mover, remaining);
-        let total = plies + extra;
-        if !quiet || total < rules.pv_min_plies {
-            return false;
+        for next in line {
+            if trace.len() >= max_plies {
+                break;
+            }
+            let uci = crate::chess_core::move_to_uci(next);
+            let Ok(next_pos) = pos.clone().play(next) else {
+                break;
+            };
+            pos = next_pos;
+            push(trace.len() + 1, uci, &pos, &mut trace);
         }
-        return material_before - value >= rules.sacrifice_min_pawns;
     }
-    if plies < rules.pv_min_plies {
-        return false;
+    let mate_for_mover = pos.is_checkmate() && pos.turn() != mover;
+    (trace, mate_for_mover)
+}
+
+/// A true sacrifice: along the played move's PV (up to
+/// `rules.sacrifice_max_plies`, extended until quiet), the mover's material
+/// deficit peaks at `rules.sacrifice_min_pawns` or more AND stays at least that
+/// large for `rules.sacrifice_min_consecutive_plies` consecutive plies, OR a
+/// deficit of that size appears at any traced ply and the line ends in forced
+/// mate for the mover.
+///
+/// A trade that returns material within two plies never reaches the
+/// consecutive-ply duration; a plain recapture is excluded by the review
+/// pipeline's `is_recapture` gate and by the Brilliant rule.
+pub fn is_true_sacrifice(
+    before: &Chess,
+    mv: Move,
+    played_pv: &[String],
+    rules: &Rules,
+) -> bool {
+    let (trace, mate_for_mover) = sacrifice_trace(before, mv, played_pv, rules);
+    let min = rules.sacrifice_min_pawns.max(1);
+    let any_deficit = trace.iter().any(|point| point.deficit >= min);
+    if any_deficit && mate_for_mover {
+        return true;
     }
-    material_before - material_at_pv_end >= rules.sacrifice_min_pawns
+    let required = rules.sacrifice_min_consecutive_plies.max(1);
+    let mut run = 0usize;
+    for point in &trace {
+        if point.deficit >= min {
+            run += 1;
+            if run >= required {
+                return true;
+            }
+        } else {
+            run = 0;
+        }
+    }
+    false
 }
 
 /// True when the move captures a piece worth the same as or less than the
@@ -963,6 +1031,14 @@ mod tests {
         alternatives: Vec<FixtureAlt>,
         #[serde(default)]
         pv: Vec<String>,
+        /// Optional SAN moves from the standard start position to reach the
+        /// fixture position. When present, the position is built by replaying
+        /// these SAN moves through shakmaty; an illegal SAN invalidates it.
+        #[serde(default)]
+        moves: Vec<String>,
+        /// Optional SAN of the played move, checked against `mv`.
+        #[serde(default)]
+        san: Option<String>,
         legal_moves: usize,
         is_recapture: bool,
         in_book: bool,
@@ -990,11 +1066,38 @@ mod tests {
         let rules = Rules::load_default();
         let thresholds = Thresholds::default();
         for case in &cases {
-            let game = crate::chess_core::Game::from_fen(&case.fen)
-                .unwrap_or_else(|e| panic!("{}: bad FEN: {e}", case.name));
+            let game = if case.moves.is_empty() {
+                crate::chess_core::Game::from_fen(&case.fen)
+                    .unwrap_or_else(|e| panic!("{}: bad FEN: {e}", case.name))
+            } else {
+                let mut board = Chess::default();
+                for san_text in &case.moves {
+                    let parsed = shakmaty::san::SanPlus::from_ascii(san_text.as_bytes())
+                        .unwrap_or_else(|e| panic!("{}: invalid SAN {san_text}: {e}", case.name));
+                    let played = parsed
+                        .san
+                        .to_move(&board)
+                        .unwrap_or_else(|_| panic!("{}: illegal SAN {san_text}", case.name));
+                    board = board
+                        .clone()
+                        .play(played)
+                        .unwrap_or_else(|e| panic!("{}: unplayable SAN {san_text}: {e}", case.name));
+                }
+                let fen = shakmaty::fen::Fen::from_position(&board, shakmaty::EnPassantMode::Legal)
+                    .to_string();
+                if !case.fen.is_empty() {
+                    assert_eq!(fen, case.fen, "{}: SAN replay FEN differs", case.name);
+                }
+                crate::chess_core::Game::from_fen(&fen)
+                    .unwrap_or_else(|e| panic!("{}: bad replayed FEN: {e}", case.name))
+            };
             let position = game.position();
             let mv = crate::chess_core::parse_uci(position, &case.mv)
                 .unwrap_or_else(|| panic!("{}: illegal move {}", case.name, case.mv));
+            if let Some(expected_san) = &case.san {
+                let got_san = shakmaty::san::SanPlus::from_move(position.clone(), mv).to_string();
+                assert_eq!(&got_san, expected_san, "{}: SAN of played move", case.name);
+            }
             let sacrifice = is_true_sacrifice(position, mv, &case.pv, &rules);
             assert_eq!(
                 sacrifice, case.expected_sacrifice,
@@ -1046,15 +1149,107 @@ mod tests {
         }
     }
 
+    fn play_san_line(sans: &[&str]) -> Chess {
+        let mut board = Chess::default();
+        for san_text in sans {
+            let parsed = shakmaty::san::SanPlus::from_ascii(san_text.as_bytes())
+                .unwrap_or_else(|e| panic!("invalid SAN {san_text}: {e}"));
+            let played = parsed
+                .san
+                .to_move(&board)
+                .unwrap_or_else(|_| panic!("illegal SAN {san_text}"));
+            board = board.play(played).expect("playable SAN");
+        }
+        board
+    }
+
     #[test]
-    fn sacrifice_detection_requires_six_plies_and_quiet_extension() {
-        // A move that drops material immediately, with a PV shorter than six
-        // plies and no captures to extend it, is not confirmed as a sacrifice.
+    fn sacrifice_detection_extends_past_checks_and_captures_until_quiet() {
+        // A move that drops material immediately with a truncated PV is
+        // extended through the available capture; a single deficit ply is not
+        // the required run of three.
         let game = crate::chess_core::Game::from_fen("4k3/8/3p4/8/8/5N2/8/4K3 w - - 0 1")
             .unwrap();
         let mv = crate::chess_core::parse_uci(game.position(), "f3e5").unwrap();
         let rules = Rules::default();
         assert!(!is_true_sacrifice(game.position(), mv, &["f3e5".into()], &rules));
+        let (trace, _) = sacrifice_trace(game.position(), mv, &["f3e5".into()], &rules);
+        assert!(trace.len() >= 2, "PV was not extended through the capture");
+        let mut run = 0usize;
+        let mut longest = 0usize;
+        for point in &trace {
+            if point.deficit >= 3 {
+                run += 1;
+                longest = longest.max(run);
+            } else {
+                run = 0;
+            }
+        }
+        assert!(longest < rules.sacrifice_min_consecutive_plies);
+    }
+
+    #[test]
+    fn sacrifice_trace_catches_byrne_be6_and_opera_qb8() {
+        let rules = Rules::load_default();
+        assert_eq!(rules.sacrifice_min_pawns, 3);
+        assert_eq!(rules.sacrifice_min_consecutive_plies, 3);
+        assert_eq!(rules.sacrifice_max_plies, 16);
+
+        let byrne = play_san_line(&[
+            "Nf3", "Nf6", "c4", "g6", "Nc3", "Bg7", "d4", "O-O", "Bf4", "d5", "Qb3",
+            "dxc4", "Qxc4", "c6", "e4", "Nbd7", "Rd1", "Nb6", "Qc5", "Bg4", "Bg5",
+            "Na4", "Qa3", "Nxc3", "bxc3", "Nxe4", "Bxe7", "Qb6", "Bc4", "Nxc3", "Bc5",
+            "Rfe8+", "Kf1",
+        ]);
+        let mv = crate::chess_core::parse_uci(&byrne, "g4e6").expect("Be6");
+        let pv: Vec<String> = [
+            "g4e6", "c5b6", "e6c4", "f1g1", "c3e2", "g1f1", "e2d4", "f1g1",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let (trace, mate) = sacrifice_trace(&byrne, mv, &pv, &rules);
+        assert!(trace.len() <= rules.sacrifice_max_plies);
+        let peak = trace.iter().map(|p| p.deficit).max().unwrap_or(0);
+        assert!(peak >= 9, "Be6 deficit trace: {trace:?}");
+        assert!(trace.iter().filter(|p| p.deficit >= 3).count() >= 3);
+        assert!(!mate);
+        assert!(is_true_sacrifice(&byrne, mv, &pv, &rules));
+
+        let opera = play_san_line(&[
+            "e4", "e5", "Nf3", "d6", "d4", "Bg4", "dxe5", "Bxf3", "Qxf3", "dxe5",
+            "Bc4", "Nf6", "Qb3", "Qe7", "Nc3", "c6", "Bg5", "b5", "Nxb5", "cxb5",
+            "Bxb5+", "Nbd7", "O-O-O", "Rd8", "Rxd7", "Rxd7", "Rd1", "Qe6", "Bxd7+",
+            "Nxd7",
+        ]);
+        let mv = crate::chess_core::parse_uci(&opera, "b3b8").expect("Qb8+");
+        let pv: Vec<String> = ["b3b8", "d7b8", "d1d8"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let (trace, mate) = sacrifice_trace(&opera, mv, &pv, &rules);
+        let peak = trace.iter().map(|p| p.deficit).max().unwrap_or(0);
+        assert!(peak >= 9, "Qb8+ deficit trace: {trace:?}");
+        assert!(mate, "Qb8+ line must end in mate for the mover");
+        assert!(is_true_sacrifice(&opera, mv, &pv, &rules));
+    }
+
+    #[test]
+    fn sacrifice_rule_rejects_short_temporary_deficit_and_caps_trace_length() {
+        let rules = Rules::load_default();
+        // White queen takes e5 and is captured; the truncated two-ply PV
+        // shows a big deficit for only one ply, so it is not a sacrifice.
+        let board = play_san_line(&["e4", "e5", "Qh5", "Nc6"]);
+        let mv = crate::chess_core::parse_uci(&board, "h5e5").expect("Qxe5+");
+        let short_pv: Vec<String> = ["h5e5", "c6e5"].iter().map(|s| s.to_string()).collect();
+        assert!(!is_true_sacrifice(&board, mv, &short_pv, &rules));
+        let long_pv: Vec<String> = ["h5e5", "c6e5", "d2d4", "e5c6", "b1c3", "d7d6"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let (trace, _) = sacrifice_trace(&board, mv, &long_pv, &rules);
+        assert!(trace.len() <= rules.sacrifice_max_plies);
+        assert!(is_true_sacrifice(&board, mv, &long_pv, &rules));
     }
 
     #[test]

@@ -15,8 +15,9 @@ great_gap = 0.15
 max_loss = 0.02
 win_before_max = 0.75
 win_after_min = 0.45
-sacrifice_min_pawns = 2
-pv_min_plies = 6
+sacrifice_min_pawns = 3
+sacrifice_min_consecutive_plies = 3
+sacrifice_max_plies = 16
 
 [great]
 max_loss = 0.02
