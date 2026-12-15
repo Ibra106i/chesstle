@@ -547,6 +547,7 @@ pub fn fake_info(score_cp: i32, uci: &str, depth: u32) -> crate::engine::SearchI
         time_ms: 10,
         hashfull: 0,
         tbhits: 0,
+        is_bound: false,
     }
 }
 

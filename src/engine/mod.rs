@@ -79,6 +79,10 @@ pub struct SearchInfo {
     pub time_ms: u64,
     pub hashfull: u32,
     pub tbhits: u64,
+    /// True when Stockfish labelled the score `lowerbound` or `upperbound`.
+    /// Such lines can carry a truncated PV at the time cutoff and must not
+    /// replace the last complete principal variation.
+    pub is_bound: bool,
 }
 
 impl SearchInfo {
@@ -397,8 +401,9 @@ pub fn parse_info(line: &str) -> Option<SearchInfo> {
                     }
                     _ => i += 2,
                 }
-                // Skip a bound marker if present.
+                // Mark a bound score; its PV may be truncated at a cutoff.
                 if matches!(rest.get(i), Some(&"lowerbound") | Some(&"upperbound")) {
+                    info.is_bound = true;
                     i += 1;
                 }
             }
@@ -512,6 +517,16 @@ mod tests {
         assert_eq!(info.nps, 4_210_000);
         assert_eq!(info.time_ms, 2008);
         assert_eq!(info.hashfull, 321);
+        assert!(!info.is_bound);
+    }
+
+    #[test]
+    fn bound_lines_are_marked_and_preserve_truncated_pv() {
+        let line = "info depth 21 seldepth 30 multipv 1 score cp -49 lowerbound nodes 1 nps 1 hashfull 1 tbhits 0 time 700 pv f8g7 e2e4";
+        let info = parse_info(line).expect("bound info parses");
+        assert!(info.is_bound);
+        assert_eq!(info.score, Some(Score::Cp(-49)));
+        assert_eq!(info.pv, vec!["f8g7", "e2e4"]);
     }
 
     #[test]

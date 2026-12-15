@@ -589,6 +589,12 @@ impl ReviewRun {
         if !matches!(self.request, Some((rid, _, _)) if rid == id) {
             return false;
         }
+        // Bound scores at a time cutoff can carry a truncated PV that would
+        // make a normal developing move look like a sacrifice. Keep the last
+        // complete line instead; the request still counts as active.
+        if info.is_bound {
+            return true;
+        }
         if let Some(score) = info.score {
             let slot = info.multipv.saturating_sub(1) as usize;
             if slot < self.pending.len() && !info.pv.is_empty() {
@@ -992,6 +998,44 @@ mod tests {
 
     fn pgn() -> &'static str {
         "[Event \"Review\"]\n[White \"Player\"]\n[Black \"Stockfish 19\"]\n[Result \"0-1\"]\n\n1. e4 e5 0-1\n"
+    }
+
+    #[test]
+    fn a_bound_info_line_cannot_replace_a_complete_pv() {
+        let mut run = ReviewRun::from_pgn(7, pgn(), ReviewConfig::default()).unwrap();
+        run.attach_engine(engine());
+        let request = run.next_request().expect("first search");
+        assert!(request.searchmoves.is_empty());
+        run.began(1);
+        let complete = SearchInfo {
+            depth: 18,
+            multipv: 1,
+            score: Some(Score::Cp(20)),
+            pv: vec!["e2e4".into(), "e7e5".into(), "g1f3".into(), "b8c6".into()],
+            ..SearchInfo::default()
+        };
+        assert!(run.feed(1, &complete));
+        // Stockfish's cutoff line is a bound with a two-ply stub PV. It must
+        // not overwrite the last full line or the sacrifice check sees a
+        // truncated game.
+        let bound = SearchInfo {
+            depth: 19,
+            multipv: 1,
+            score: Some(Score::Cp(31)),
+            pv: vec!["e2e4".into(), "e7e5".into()],
+            is_bound: true,
+            ..SearchInfo::default()
+        };
+        assert!(run.feed(1, &bound));
+        assert!(run.finished(1));
+        let stored = run.evals[0].as_ref().expect("stored eval");
+        assert_eq!(stored.lines[0].score, Score::Cp(20));
+        assert_eq!(
+            stored.lines[0].pv,
+            vec!["e2e4", "e7e5", "g1f3", "b8c6"],
+            "complete PV survives the bound info"
+        );
+        assert_eq!(stored.depth, 18);
     }
 
     #[test]

@@ -503,6 +503,7 @@ mod tests {
             time_ms: 100,
             hashfull: 0,
             tbhits: 0,
+            is_bound: false,
         }
     }
 

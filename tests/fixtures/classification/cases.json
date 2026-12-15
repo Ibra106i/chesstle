@@ -495,5 +495,115 @@
     "prev_loss": null,
     "expected_sacrifice": false,
     "expected_class": "Best"
+  },
+  {
+    "name": "long_pv_with_open_captures_is_not_a_sacrifice",
+    "fen": "rnbq1rk1/ppppppbp/5np1/8/2PP1B2/2N2N2/PP2PPPP/R2QKB1R b KQ - 2 5",
+    "move": "d7d5",
+    "before": "cp:-7",
+    "after": "cp:7",
+    "alternatives": [
+      {
+        "uci": "d7d5",
+        "score": "cp:-7",
+        "pv": [
+          "d7d5",
+          "a1c1",
+          "c7c5",
+          "d4c5",
+          "c8e6",
+          "f3d4",
+          "b8c6",
+          "d4e6",
+          "f7e6",
+          "e2e3",
+          "d8a5",
+          "f1e2",
+          "d5d4",
+          "e3d4",
+          "f6e4",
+          "f4e3",
+          "g7d4",
+          "e3d4"
+        ]
+      }
+    ],
+    "pv": [
+      "d7d5",
+      "a1c1",
+      "c7c5",
+      "d4c5",
+      "c8e6",
+      "f3d4",
+      "b8c6",
+      "d4e6",
+      "f7e6",
+      "e2e3",
+      "d8a5",
+      "f1e2",
+      "d5d4",
+      "e3d4",
+      "f6e4",
+      "f4e3",
+      "g7d4",
+      "e3d4"
+    ],
+    "legal_moves": 31,
+    "is_recapture": false,
+    "in_book": false,
+    "prev_loss": null,
+    "expected_sacrifice": false,
+    "expected_class": "Best"
+  },
+  {
+    "name": "long_pv_past_twelve_plies_still_requires_a_quiet_endpoint",
+    "fen": "rnbq1rk1/ppppppbp/5np1/8/2PP1B2/2N2N2/PP2PPPP/R2QKB1R b KQ - 2 5",
+    "move": "d7d5",
+    "before": "cp:-7",
+    "after": "cp:7",
+    "alternatives": [
+      {
+        "uci": "d7d5",
+        "score": "cp:-7",
+        "pv": [
+          "d7d5",
+          "a1c1",
+          "c7c5",
+          "d4c5",
+          "c8e6",
+          "f3d4",
+          "b8c6",
+          "d4e6",
+          "f7e6",
+          "e2e3",
+          "d8a5",
+          "f1e2",
+          "d5d4",
+          "e3d4"
+        ]
+      }
+    ],
+    "pv": [
+      "d7d5",
+      "a1c1",
+      "c7c5",
+      "d4c5",
+      "c8e6",
+      "f3d4",
+      "b8c6",
+      "d4e6",
+      "f7e6",
+      "e2e3",
+      "d8a5",
+      "f1e2",
+      "d5d4",
+      "e3d4"
+    ],
+    "legal_moves": 31,
+    "is_recapture": false,
+    "in_book": false,
+    "prev_loss": null,
+    "expected_sacrifice": false,
+    "expected_class": "Best"
   }
 ]

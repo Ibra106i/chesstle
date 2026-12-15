@@ -756,19 +756,19 @@ pub fn is_true_sacrifice(
         plies += 1;
     }
     let material_at_pv_end = balance_for(pos.board(), mover);
-    if has_capture(&pos) && plies < 12 {
+    if has_capture(&pos) {
+        // The PV endpoint is not quiet: extend it with optimal capture play
+        // until no capture remains. A long PV must not bypass this check.
+        if plies >= 12 {
+            return false;
+        }
         let remaining = 12usize.saturating_sub(plies);
         let (value, extra, quiet) = capture_extension(&pos, mover, remaining);
-        plies += extra;
-        if quiet {
-            if plies < rules.pv_min_plies {
-                return false;
-            }
-            return material_before - value >= rules.sacrifice_min_pawns;
+        let total = plies + extra;
+        if !quiet || total < rules.pv_min_plies {
+            return false;
         }
-        // The capture sequence did not settle inside the bound. Only trust the
-        // PV's own endpoint when it is already deep enough and quiet.
-        return false;
+        return material_before - value >= rules.sacrifice_min_pawns;
     }
     if plies < rules.pv_min_plies {
         return false;
