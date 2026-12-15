@@ -4,7 +4,10 @@
 //! personal data has a `profile_id` foreign key, and all query helpers take a
 //! profile id so a screen can never accidentally read another profile's rows.
 
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -19,10 +22,25 @@ pub mod ratings;
 pub use ratings::RatingCurve;
 
 /// Schema version applied by [`Db::migrate`]. Bump alongside a new step.
-pub const SCHEMA_VERSION: i64 = 5;
+pub const SCHEMA_VERSION: i64 = 6;
+
+/// Bumped on every statement that can modify data, on any connection. Cached
+/// screen reads compare this to their snapshot and clear when it moves, so a
+/// write from the UI or the import worker is visible on the next read.
+static DB_MUTATIONS: AtomicU64 = AtomicU64::new(1);
+
+pub fn mutation_generation() -> u64 {
+    DB_MUTATIONS.load(Ordering::Acquire)
+}
+
+type CacheKey = (&'static str, i64, i64);
 
 pub struct Db {
     conn: Connection,
+    /// Small per-connection cache for read queries that screens ask every
+    /// frame. Cleared whenever any connection commits a mutating statement.
+    query_cache: RefCell<HashMap<CacheKey, Box<dyn std::any::Any>>>,
+    cache_generation: Cell<u64>,
 }
 
 /// A player profile. The identity that owns games, training and settings.
@@ -43,7 +61,11 @@ impl Db {
         let mut conn = Connection::open(path).context("opening database")?;
         Self::configure(&conn)?;
         Self::install_trace(&mut conn);
-        let mut db = Self { conn };
+        let mut db = Self {
+            conn,
+            query_cache: RefCell::new(HashMap::new()),
+            cache_generation: Cell::new(mutation_generation()),
+        };
         db.migrate()?;
         Ok(db)
     }
@@ -54,9 +76,39 @@ impl Db {
         let mut conn = Connection::open_in_memory()?;
         Self::configure(&conn)?;
         Self::install_trace(&mut conn);
-        let mut db = Self { conn };
+        let mut db = Self {
+            conn,
+            query_cache: RefCell::new(HashMap::new()),
+            cache_generation: Cell::new(mutation_generation()),
+        };
         db.migrate()?;
         Ok(db)
+    }
+
+    /// Serve a read from the query cache until any connection writes.
+    fn cached<T: Clone + 'static>(
+        &self,
+        key: CacheKey,
+        load: impl FnOnce(&Connection) -> Result<T>,
+    ) -> Result<T> {
+        let generation = mutation_generation();
+        if self.cache_generation.get() != generation {
+            self.query_cache.borrow_mut().clear();
+            self.cache_generation.set(generation);
+        }
+        if let Some(hit) = self
+            .query_cache
+            .borrow()
+            .get(&key)
+            .and_then(|value| value.downcast_ref::<T>())
+        {
+            return Ok(hit.clone());
+        }
+        let value = load(&self.conn)?;
+        self.query_cache
+            .borrow_mut()
+            .insert(key, Box::new(value.clone()));
+        Ok(value)
     }
 
     /// Count every statement executed on the UI connection and log it as a
@@ -70,6 +122,19 @@ impl Db {
             Some(|evt: TraceEvent<'_>| match evt {
                 TraceEvent::Stmt(_, sql) => {
                     crate::perf::count_db_query();
+                    let keyword = sql
+                        .trim_start()
+                        .split(|c: char| !c.is_ascii_alphabetic())
+                        .next()
+                        .unwrap_or("");
+                    if [
+                        "INSERT", "UPDATE", "DELETE", "REPLACE", "CREATE", "DROP", "ALTER",
+                    ]
+                    .iter()
+                    .any(|w| keyword.eq_ignore_ascii_case(w))
+                    {
+                        DB_MUTATIONS.fetch_add(1, Ordering::Release);
+                    }
                     if tracing::enabled!(tracing::Level::TRACE) {
                         let first = sql.split_whitespace().take(6).collect::<Vec<_>>().join(" ");
                         tracing::trace!(target: "db", statement = %first, "db_stmt");
@@ -124,6 +189,9 @@ impl Db {
         }
         if version < 5 {
             tx.execute_batch(V5)?;
+        }
+        if version < 6 {
+            tx.execute_batch(V6)?;
         }
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;
@@ -227,38 +295,42 @@ impl Db {
 
     /// Rough per-profile footprint used by the Settings data panel.
     pub fn profile_game_count(&self, profile_id: i64) -> Result<i64> {
-        Ok(self.conn.query_row(
-            "SELECT COUNT(*) FROM games WHERE profile_id = ?1",
-            params![profile_id],
-            |r| r.get(0),
-        )?)
+        self.cached(("profile_game_count", profile_id, 0), |conn| {
+            Ok(conn.query_row(
+                "SELECT COUNT(*) FROM games WHERE profile_id = ?1",
+                params![profile_id],
+                |r| r.get(0),
+            )?)
+        })
     }
 
     // ---- read models ----------------------------------------------------
 
     pub fn recent_games(&self, profile_id: i64, limit: u32) -> Result<Vec<GameRow>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT white, black, white_elo, black_elo, result, time_control, opening,
-                    platform, pgn
-             FROM games WHERE profile_id = ?1
-             ORDER BY COALESCE(played_at, imported_at) DESC LIMIT ?2",
-        )?;
-        let rows = stmt
-            .query_map(params![profile_id, limit], |r| {
-                Ok(GameRow {
-                    white: r.get(0)?,
-                    black: r.get(1)?,
-                    white_elo: r.get(2)?,
-                    black_elo: r.get(3)?,
-                    result: r.get(4)?,
-                    time_control: r.get(5)?,
-                    opening: r.get(6)?,
-                    platform: r.get(7)?,
-                    pgn: r.get(8)?,
-                })
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(rows)
+        self.cached(("recent_games", profile_id, limit as i64), |conn| {
+            let mut stmt = conn.prepare(
+                "SELECT white, black, white_elo, black_elo, result, time_control, opening,
+                        platform, pgn
+                 FROM games WHERE profile_id = ?1
+                 ORDER BY COALESCE(played_at, imported_at) DESC LIMIT ?2",
+            )?;
+            let rows = stmt
+                .query_map(params![profile_id, limit], |r| {
+                    Ok(GameRow {
+                        white: r.get(0)?,
+                        black: r.get(1)?,
+                        white_elo: r.get(2)?,
+                        black_elo: r.get(3)?,
+                        result: r.get(4)?,
+                        time_control: r.get(5)?,
+                        opening: r.get(6)?,
+                        platform: r.get(7)?,
+                        pgn: r.get(8)?,
+                    })
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
+        })
     }
 
     /// Store a locally played game. Returns the row id so the caller can
@@ -470,32 +542,33 @@ impl Db {
     /// The most recent completed review of a game, so reopening it shows the
     /// stored pass instead of recalculating.
     pub fn latest_review(&self, game_id: i64) -> Result<Option<StoredReview>> {
-        Ok(self
-            .conn
-            .query_row(
-                "SELECT id, engine_name, engine_version, nnue, settings_hash,
-                        accuracy_white, accuracy_black, depth, created_at,
-                        thresholds, accuracy_config
-                 FROM reviews WHERE game_id = ?1
-                 ORDER BY accuracy_white IS NULL, created_at DESC, id DESC LIMIT 1",
-                params![game_id],
-                |r| {
-                    Ok(StoredReview {
-                        id: r.get(0)?,
-                        engine_name: r.get(1)?,
-                        engine_version: r.get(2)?,
-                        nnue: r.get(3)?,
-                        settings_hash: r.get(4)?,
-                        accuracy_white: r.get(5)?,
-                        accuracy_black: r.get(6)?,
-                        depth: r.get(7)?,
-                        created_at: r.get(8)?,
-                        thresholds: r.get(9)?,
-                        accuracy_config: r.get(10)?,
-                    })
-                },
-            )
-            .optional()?)
+        self.cached(("latest_review", 0, game_id), |conn| {
+            Ok(conn
+                .query_row(
+                    "SELECT id, engine_name, engine_version, nnue, settings_hash,
+                            accuracy_white, accuracy_black, depth, created_at,
+                            thresholds, accuracy_config
+                     FROM reviews WHERE game_id = ?1
+                     ORDER BY accuracy_white IS NULL, created_at DESC, id DESC LIMIT 1",
+                    params![game_id],
+                    |r| {
+                        Ok(StoredReview {
+                            id: r.get(0)?,
+                            engine_name: r.get(1)?,
+                            engine_version: r.get(2)?,
+                            nnue: r.get(3)?,
+                            settings_hash: r.get(4)?,
+                            accuracy_white: r.get(5)?,
+                            accuracy_black: r.get(6)?,
+                            depth: r.get(7)?,
+                            created_at: r.get(8)?,
+                            thresholds: r.get(9)?,
+                            accuracy_config: r.get(10)?,
+                        })
+                    },
+                )
+                .optional()?)
+        })
     }
 
     /// Store the ECO code and opening name a review identified.
@@ -535,38 +608,40 @@ impl Db {
 
     /// Recent games with their ids, for the reopen list.
     pub fn recent_game_ids(&self, profile_id: i64, limit: u32) -> Result<Vec<GameSummary>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, white, black, result, time_control, played_at, imported_at, pgn
-             FROM games WHERE profile_id = ?1
-             ORDER BY COALESCE(played_at, imported_at) DESC LIMIT ?2",
-        )?;
-        let rows = stmt
-            .query_map(params![profile_id, limit], |r| {
-                let pgn: String = r.get(7)?;
-                Ok(GameSummary {
-                    id: r.get(0)?,
-                    white: r.get(1)?,
-                    black: r.get(2)?,
-                    result: r.get(3)?,
-                    time_control: r.get(4)?,
-                    played_at: r.get(5)?,
-                    imported_at: r.get(6)?,
-                    ply_count: crate::data::GameRow {
-                        white: String::new(),
-                        black: String::new(),
-                        white_elo: None,
-                        black_elo: None,
-                        result: None,
-                        time_control: None,
-                        opening: None,
-                        platform: String::new(),
-                        pgn,
-                    }
-                    .ply_count(),
-                })
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(rows)
+        self.cached(("recent_game_ids", profile_id, limit as i64), |conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, white, black, result, time_control, played_at, imported_at, pgn
+                 FROM games WHERE profile_id = ?1
+                 ORDER BY COALESCE(played_at, imported_at) DESC LIMIT ?2",
+            )?;
+            let rows = stmt
+                .query_map(params![profile_id, limit], |r| {
+                    let pgn: String = r.get(7)?;
+                    Ok(GameSummary {
+                        id: r.get(0)?,
+                        white: r.get(1)?,
+                        black: r.get(2)?,
+                        result: r.get(3)?,
+                        time_control: r.get(4)?,
+                        played_at: r.get(5)?,
+                        imported_at: r.get(6)?,
+                        ply_count: crate::data::GameRow {
+                            white: String::new(),
+                            black: String::new(),
+                            white_elo: None,
+                            black_elo: None,
+                            result: None,
+                            time_control: None,
+                            opening: None,
+                            platform: String::new(),
+                            pgn,
+                        }
+                        .ply_count(),
+                    })
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
+        })
     }
 
     /// Games still waiting for a full review.
@@ -574,16 +649,18 @@ impl Db {
     /// A live coach pass stores classifications but no accuracy, so it does not
     /// count here; only a completed review takes a game out of the queue.
     pub fn unreviewed_count(&self, profile_id: i64) -> Result<i64> {
-        Ok(self.conn.query_row(
-            "SELECT COUNT(*) FROM games g
-             WHERE g.profile_id = ?1
-               AND NOT EXISTS (
-                   SELECT 1 FROM reviews r
-                   WHERE r.game_id = g.id AND r.accuracy_white IS NOT NULL
-               )",
-            params![profile_id],
-            |r| r.get(0),
-        )?)
+        self.cached(("unreviewed_count", profile_id, 0), |conn| {
+            Ok(conn.query_row(
+                "SELECT COUNT(*) FROM games g
+                 WHERE g.profile_id = ?1
+                   AND NOT EXISTS (
+                       SELECT 1 FROM reviews r
+                       WHERE r.game_id = g.id AND r.accuracy_white IS NOT NULL
+                   )",
+                params![profile_id],
+                |r| r.get(0),
+            )?)
+        })
     }
 
     /// Games still waiting for a full review, newest first.
@@ -607,28 +684,32 @@ impl Db {
     }
 
     pub fn puzzle_count(&self) -> Result<i64> {
-        Ok(self
-            .conn
-            .query_row("SELECT COUNT(*) FROM puzzles", [], |r| r.get(0))?)
+        self.cached(("puzzle_count", 0, 0), |conn| {
+            Ok(conn.query_row("SELECT COUNT(*) FROM puzzles", [], |r| r.get(0))?)
+        })
     }
 
     pub fn course_count(&self, profile_id: i64) -> Result<i64> {
-        Ok(self.conn.query_row(
-            "SELECT COUNT(*) FROM courses WHERE profile_id = ?1",
-            params![profile_id],
-            |r| r.get(0),
-        )?)
+        self.cached(("course_count", profile_id, 0), |conn| {
+            Ok(conn.query_row(
+                "SELECT COUNT(*) FROM courses WHERE profile_id = ?1",
+                params![profile_id],
+                |r| r.get(0),
+            )?)
+        })
     }
 
     /// (total nodes, completed nodes) for the pathway summary.
     pub fn pathway_counts(&self, profile_id: i64) -> Result<(i64, i64)> {
-        Ok(self.conn.query_row(
-            "SELECT COUNT(*),
-                    COALESCE(SUM(CASE WHEN state = 'completed' THEN 1 ELSE 0 END), 0)
-             FROM pathway_nodes WHERE profile_id = ?1",
-            params![profile_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?)
+        self.cached(("pathway_counts", profile_id, 0), |conn| {
+            Ok(conn.query_row(
+                "SELECT COUNT(*),
+                        COALESCE(SUM(CASE WHEN state = 'completed' THEN 1 ELSE 0 END), 0)
+                 FROM pathway_nodes WHERE profile_id = ?1",
+                params![profile_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?)
+        })
     }
 }
 
@@ -1403,6 +1484,62 @@ mod tests {
         assert!(db.save_review(other, game, &pass).is_err());
         assert!(db.review_id_for(game, pass.settings_hash).unwrap().is_none());
     }
+
+    #[test]
+    fn schema_v6_adds_recent_game_and_review_indexes() {
+        let db = db();
+        let mut stmt = db
+            .conn()
+            .prepare("SELECT name FROM sqlite_master WHERE type='index' ORDER BY name")
+            .unwrap();
+        let names: Vec<String> = stmt
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        for expected in [
+            "idx_games_profile_effective_time",
+            "idx_games_profile_effective_time_asc",
+            "idx_reviews_game_complete",
+        ] {
+            assert!(names.contains(&expected.to_string()), "missing {expected}");
+        }
+    }
+
+    #[test]
+    fn cached_reads_are_revalidated_when_data_changes() {
+        let db = db();
+        let owner = db.create_profile("Player", "").unwrap();
+        assert_eq!(db.profile_game_count(owner).unwrap(), 0);
+        // A hit returns the same answer without needing a fresh statement.
+        assert_eq!(db.profile_game_count(owner).unwrap(), 0);
+        save_one_game(&db, owner);
+        // A write on this connection must make the next read see the new row.
+        assert_eq!(db.profile_game_count(owner).unwrap(), 1);
+    }
+
+    #[test]
+    fn cache_invalidates_across_two_connections() {
+        let path = std::env::temp_dir().join(format!(
+            "chesstle-cache-test-{}-{}.sqlite",
+            std::process::id(),
+            crate::data::now()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let ui = Db::open(&path).unwrap();
+        let worker = Db::open(&path).unwrap();
+        let owner = ui.create_profile("Player", "").unwrap();
+        assert_eq!(ui.profile_game_count(owner).unwrap(), 0);
+        // The import worker has its own connection; its writes must still
+        // invalidate the UI connection's cached count.
+        save_one_game(&worker, owner);
+        assert_eq!(ui.profile_game_count(owner).unwrap(), 1);
+        drop(ui);
+        drop(worker);
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));
+        }
+    }
 }
 
 /// Step 3 schema: per-bot measurement and the player's own calibration anchor.
@@ -1553,6 +1690,19 @@ CREATE TABLE review_queue (
 /// earliest row is kept, games imported through a duplicate are reattached to
 /// the survivor so they stay accounted for, then the duplicates go and the
 /// rule becomes a unique index the database itself enforces.
+/// V6: indexes for the lists and counts the screens read every frame.
+const V6: &str = r#"
+-- Recent-game lists order by the effective timestamp; without this index
+-- SQLite reads and sorts every PGN row on the profile before applying LIMIT.
+CREATE INDEX IF NOT EXISTS idx_games_profile_effective_time
+    ON games(profile_id, COALESCE(played_at, imported_at) DESC, id DESC);
+-- Unreviewed counts probe the review predicate per game.
+CREATE INDEX IF NOT EXISTS idx_games_profile_effective_time_asc
+    ON games(profile_id, COALESCE(played_at, imported_at), id);
+CREATE INDEX IF NOT EXISTS idx_reviews_game_complete
+    ON reviews(game_id, accuracy_white IS NOT NULL);
+"#;
+
 const V5: &str = r#"
 UPDATE games
 SET account_id = (

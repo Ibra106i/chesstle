@@ -143,10 +143,6 @@ impl Tracker {
         }
     }
 
-    pub fn frames(&self) -> u64 {
-        self.frames
-    }
-
     /// Recompute the percentile summary if it is at least 50 ms stale.
     pub fn summary(&mut self) -> FrameSummary {
         let now = Instant::now();
