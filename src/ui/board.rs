@@ -57,6 +57,43 @@ pub struct BoardState {
     /// Screen rect of the last board drawn, so shortcuts can tell when the
     /// pointer is over the board (wheel navigation).
     pub last_rect: Option<Rect>,
+    /// The move currently sliding into place, and the position key it belongs
+    /// to so a repeated frame never restarts it.
+    slide: Option<SlideAnim>,
+    slide_key: Option<(Option<(Square, Square)>, usize, u64)>,
+}
+
+/// Piece slide-in animation: the moving piece eases from its old square to its
+/// new one over `SLIDE_SECONDS`. Dragging is never delayed by this.
+#[derive(Clone, Copy, Debug)]
+struct SlideAnim {
+    from: Square,
+    to: Square,
+    colour: Color,
+    role: Role,
+    started: f64,
+}
+
+/// Piece slide duration in seconds (spec: 120–150 ms ease-out).
+pub(crate) const SLIDE_SECONDS: f64 = 0.135;
+
+/// Cubic ease-out: fast start, soft landing. `t` is clamped to 0..=1.
+pub(crate) fn slide_ease(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    1.0 - (1.0 - t).powi(3)
+}
+
+impl SlideAnim {
+    /// 0..=1 progress at `now` (egui time, seconds).
+    fn progress(&self, now: f64) -> f32 {
+        (((now - self.started).max(0.0)) / SLIDE_SECONDS).clamp(0.0, 1.0) as f32
+    }
+
+    /// Interpolated centre between the two square centres.
+    fn centre(&self, from: Pos2, to: Pos2, now: f64) -> Pos2 {
+        let t = slide_ease(self.progress(now));
+        from + (to - from) * t
+    }
 }
 
 impl BoardState {
@@ -68,6 +105,7 @@ impl BoardState {
         self.drag_piece = None;
         // A played move consumes the queued premove.
         self.premove = None;
+        self.slide = None;
     }
 
     pub fn clear(&mut self) {
@@ -163,6 +201,53 @@ pub fn show(
 
     let pointer = ui.ctx().pointer_interact_pos();
     let hovered_square = pointer.and_then(|p| square_at(rect, grid, square, flip, p));
+    let now = ui.input(|i| i.time);
+
+    // Start a slide when the position key changes. The key includes the ply and
+    // Zobrist hash so browsing, takeback and new moves all animate once, while a
+    // repaint of the same position never restarts the animation.
+    let move_key = (state.last_move, game.ply(), game.hash());
+    if state.slide_key != Some(move_key) {
+        state.slide_key = Some(move_key);
+        state.slide = None;
+        if overlay.animate {
+            if let Some((from, to)) = state.last_move {
+                if let Some((colour, role)) = chess_core::piece_at(game.board(), to) {
+                    if cell_of(rect, square, grid, from).is_some()
+                        && cell_of(rect, square, grid, to).is_some()
+                    {
+                        state.slide = Some(SlideAnim {
+                            from,
+                            to,
+                            colour,
+                            role,
+                            started: now,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    let mut slide_draw: Option<(Color, Role, Pos2)> = None;
+    let mut sliding_from_to: Option<Square> = None;
+    if let Some(slide) = state.slide {
+        if slide.progress(now) >= 1.0 {
+            state.slide = None;
+        } else if let (Some(a), Some(b)) = (
+            cell_of(rect, square, grid, slide.from),
+            cell_of(rect, square, grid, slide.to),
+        ) {
+            sliding_from_to = Some(slide.to);
+            slide_draw = Some((
+                slide.colour,
+                slide.role,
+                slide.centre(a.center(), b.center(), now),
+            ));
+            ui.ctx().request_repaint();
+        } else {
+            state.slide = None;
+        }
+    }
 
     let king_square = if game.is_check() {
         Some(game.turn())
@@ -304,12 +389,19 @@ pub fn show(
             if state.drag_piece.is_some() && state.drag_from == Some(sq) && response.dragged() {
                 continue;
             }
+            if sliding_from_to == Some(sq) {
+                continue;
+            }
             let cell = Rect::from_min_size(
                 pos2(rect.left() + col as f32 * square, rect.top() + row as f32 * square),
                 vec2(square, square),
             );
             draw_piece(&painter, pieces, ui.ctx(), colour, role, cell, square, ppp);
         }
+    }
+    if let Some((colour, role, centre)) = slide_draw {
+        let cell = Rect::from_center_size(centre, vec2(square, square));
+        draw_piece(&painter, pieces, ui.ctx(), colour, role, cell, square, ppp);
     }
 
     // Coach overlays. The arrow is drawn first so a badge on its destination
@@ -355,7 +447,6 @@ pub fn show(
             mark.class.key().hash(&mut hasher);
         }
         let key = hasher.finish();
-        let now = ui.input(|i| i.time);
         if state.badge_anim.map(|(k, _)| k) != Some(key) {
             state.badge_anim = Some((key, now));
         }
@@ -769,6 +860,38 @@ mod tests {
         assert!((FILL_TO_ALPHA as f32 / 255.0 - 0.55).abs() < 0.01);
         assert_eq!(BADGE_POP_SECONDS, 0.12);
         assert_eq!(BADGE_INSET, 0.14);
+    }
+
+    #[test]
+    fn piece_slide_eases_out_over_120_to_150_ms() {
+        assert!((0.12..=0.15).contains(&SLIDE_SECONDS));
+        assert_eq!(slide_ease(0.0), 0.0);
+        assert_eq!(slide_ease(1.0), 1.0);
+        // Ease-out means most of the distance is covered early.
+        assert!(slide_ease(0.5) > 0.5);
+        assert!(slide_ease(0.25) > 0.25);
+        let slide = SlideAnim {
+            from: Square::E2,
+            to: Square::E4,
+            colour: Color::White,
+            role: Role::Pawn,
+            started: 10.0,
+        };
+        assert_eq!(slide.progress(10.0), 0.0);
+        assert_eq!(slide.progress(10.0 + SLIDE_SECONDS), 1.0);
+        assert_eq!(slide.progress(10.0 + SLIDE_SECONDS + 1.0), 1.0);
+        let from = pos2(0.0, 0.0);
+        let to = pos2(100.0, 0.0);
+        assert_eq!(slide.centre(from, to, 10.0), from);
+        assert_eq!(slide.centre(from, to, 10.0 + SLIDE_SECONDS), to);
+        let mid = slide.centre(from, to, 10.0 + SLIDE_SECONDS * 0.5);
+        assert!(mid.x > 50.0 && mid.x < 100.0);
+        // A fresh move clears any previous slide; clear() resets all state.
+        let mut state = BoardState::default();
+        state.note_move(Square::E2, Square::E4);
+        assert!(state.slide.is_none());
+        state.clear();
+        assert!(state.last_move.is_none());
     }
 
     #[test]

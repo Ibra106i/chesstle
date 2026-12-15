@@ -305,6 +305,68 @@ pub fn choose(
     Some(weights.len() - 1)
 }
 
+/// Artificial pause before the bot starts its search, so the opponent feels
+/// like it is considering the position rather than replying mechanically.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ThinkDelay {
+    /// Send `go` immediately.
+    Off,
+    /// Short human-like pause derived from the planned think time.
+    #[default]
+    Natural,
+    /// Longer pause, still capped so the bot never feels stuck.
+    Slow,
+}
+
+/// The pause is never longer than this, whatever the setting.
+pub const THINK_DELAY_CAP_MS: u64 = 1_500;
+/// Obvious recaptures (and forced moves) reply almost immediately.
+pub const RECAPTURE_DELAY_MS: u64 = 60;
+
+impl ThinkDelay {
+    pub const ALL: [ThinkDelay; 3] = [ThinkDelay::Off, ThinkDelay::Natural, ThinkDelay::Slow];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            ThinkDelay::Off => "off",
+            ThinkDelay::Natural => "natural",
+            ThinkDelay::Slow => "slow",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ThinkDelay::Off => "Off",
+            ThinkDelay::Natural => "Natural",
+            ThinkDelay::Slow => "Slow",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|d| d.key() == key)
+    }
+
+    /// Pause in milliseconds before the engine is asked for its move.
+    ///
+    /// `think_ms` is the move budget the plan sampled; `obvious_recapture` is
+    /// true when the bot is simply taking back or has one legal move, which
+    /// should not feel like deep thought.
+    pub fn delay_ms(self, think_ms: u64, obvious_recapture: bool) -> u64 {
+        if self == ThinkDelay::Off {
+            return 0;
+        }
+        if obvious_recapture {
+            return RECAPTURE_DELAY_MS;
+        }
+        let raw = match self {
+            ThinkDelay::Off => 0,
+            ThinkDelay::Natural => (think_ms / 2).clamp(300, THINK_DELAY_CAP_MS),
+            ThinkDelay::Slow => think_ms.clamp(600, THINK_DELAY_CAP_MS),
+        };
+        raw.min(THINK_DELAY_CAP_MS)
+    }
+}
+
 /// Everything needed to play one opponent move at a chosen strength.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StrengthPlan {
@@ -888,6 +950,35 @@ mod tests {
 
         set.clear();
         assert!(set.candidates().is_empty());
+    }
+
+    #[test]
+    fn think_delay_defaults_to_natural_and_is_capped_for_recaptures() {
+        assert_eq!(ThinkDelay::default(), ThinkDelay::Natural);
+        assert_eq!(ThinkDelay::from_key("off"), Some(ThinkDelay::Off));
+        assert_eq!(ThinkDelay::from_key("slow"), Some(ThinkDelay::Slow));
+        assert_eq!(ThinkDelay::from_key("nope"), None);
+        // Off never pauses.
+        assert_eq!(ThinkDelay::Off.delay_ms(3000, false), 0);
+        // Natural takes a fraction of the think time, with a small floor.
+        assert_eq!(ThinkDelay::Natural.delay_ms(1200, false), 600);
+        assert_eq!(ThinkDelay::Natural.delay_ms(100, false), 300);
+        // Slow takes the full budget but is capped.
+        assert_eq!(ThinkDelay::Slow.delay_ms(1200, false), 1200);
+        assert_eq!(ThinkDelay::Slow.delay_ms(600, false), 600);
+        assert_eq!(ThinkDelay::Slow.delay_ms(10_000, false), THINK_DELAY_CAP_MS);
+        assert_eq!(
+            ThinkDelay::Natural.delay_ms(10_000, false),
+            THINK_DELAY_CAP_MS
+        );
+        // Obvious recaptures and forced moves are near-instant.
+        for mode in ThinkDelay::ALL {
+            if mode == ThinkDelay::Off {
+                continue;
+            }
+            let d = mode.delay_ms(1200, true);
+            assert!(d <= 100, "{mode:?} recapture delay {d}");
+        }
     }
 
     #[test]

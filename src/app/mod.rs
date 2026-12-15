@@ -240,6 +240,15 @@ fn flag(b: bool) -> String {
     if b { "1" } else { "0" }.to_string()
 }
 
+/// The profile's bot think-delay choice, defaulting to Natural.
+fn load_think_delay(db: &Db, profile: i64) -> crate::engine::ThinkDelay {
+    db.get_setting(profile, "game.think_delay")
+        .ok()
+        .flatten()
+        .and_then(|v| crate::engine::ThinkDelay::from_key(&v))
+        .unwrap_or_default()
+}
+
 /// Where the app keeps its data. Falls back to a local directory if the OS
 /// config path is unavailable, so the app still runs from a portable folder.
 pub fn data_dir() -> PathBuf {
@@ -336,6 +345,8 @@ pub struct App {
     pub route: Route,
     pub themes: ThemeStore,
     pub perf: PerfConfig,
+    /// Artificial pause before the bot searches: Off / Natural / Slow.
+    pub bot_think_delay: crate::engine::ThinkDelay,
     pub monitor: Monitor,
 
     /// Stockfish identification, filled in by the live handshake.
@@ -442,6 +453,7 @@ impl App {
 
         let themes = load_themes(&db, active_profile);
         let perf = PerfConfig::from_settings(&db, active_profile);
+        let bot_think_delay = load_think_delay(&db, active_profile);
         let board_skin = db
             .get_setting(active_profile, "board.skin")
             .ok()
@@ -465,6 +477,7 @@ impl App {
             route,
             themes,
             perf,
+            bot_think_delay,
             monitor: Monitor::start(),
             engine_status,
             engine,
@@ -716,6 +729,7 @@ impl App {
         }
         self.active_profile = id;
         self.perf = PerfConfig::from_settings(&self.db, id);
+        self.bot_think_delay = load_think_delay(&self.db, id);
         self.themes = load_themes(&self.db, id);
         self.board_skin = self
             .db
@@ -1187,6 +1201,7 @@ pub(crate) mod test_support {
             route: Route::Home,
             themes: ThemeStore::new(),
             perf: PerfConfig::default(),
+            bot_think_delay: crate::engine::ThinkDelay::default(),
             monitor: Monitor::start(),
             engine_status: EngineStatus::NotFound("test".into()),
             engine: EngineManager::start(

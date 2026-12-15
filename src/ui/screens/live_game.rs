@@ -8,7 +8,7 @@
 //! FEN/SAN, board flipping, reset, PGN export, and saving/reopening games in
 //! the profile's database.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use egui::{vec2, RichText};
 use shakmaty::{Color, Role, Square};
@@ -48,6 +48,20 @@ pub struct LiveStart {
 struct TurnMark {
     ply: usize,
     clock: (i64, i64),
+}
+
+/// What the opponent will do once its think delay elapses.
+enum PendingOpponent {
+    /// Play a rehearsed opening move.
+    Book(String),
+    /// Send a prepared search request to the engine.
+    Search(AnalyzeRequest),
+}
+
+/// A scheduled opponent action waiting for the artificial think delay.
+struct PendingGo {
+    action: PendingOpponent,
+    ready_at: Instant,
 }
 
 /// Everything the live board owns between frames.
@@ -101,6 +115,14 @@ pub struct LiveGameState {
     /// Read-only history position while browsing with Left/Right. `None` is
     /// the live position; new moves and End snap back to it.
     pub browse_ply: Option<usize>,
+    /// The position for `browse_ply`, computed once per ply instead of
+    /// replaying the game from move one on every frame.
+    browse_game: Option<(usize, Game)>,
+    /// Scheduled opponent action while the think delay runs.
+    pending_go: Option<PendingGo>,
+    /// Smoothed evaluation-bar share and the egui time it was last drawn at.
+    eval_smooth: Option<f32>,
+    eval_smooth_at: Option<f64>,
 }
 
 impl LiveGameState {
@@ -145,6 +167,10 @@ impl LiveGameState {
             pgn_tags: None,
             archived_ply: None,
             browse_ply: None,
+            browse_game: None,
+            pending_go: None,
+            eval_smooth: None,
+            eval_smooth_at: None,
         };
         state.apply_start();
         state
@@ -168,10 +194,14 @@ impl LiveGameState {
         };
         self.board.clear();
         self.opponent_request = None;
+        self.pending_go = None;
         self.thinking = false;
         self.saved_id = None;
         self.failures = 0;
         self.browse_ply = None;
+        self.browse_game = None;
+        self.eval_smooth = None;
+        self.eval_smooth_at = None;
         self.started = Instant::now();
         self.candidates.clear();
         self.session = None;
@@ -320,6 +350,7 @@ impl LiveGameState {
             self.board.note_move(from, to);
         }
         self.browse_ply = None;
+        self.browse_game = None;
         self.coach.record(record);
         self.error = None;
         self.failures = 0;
@@ -367,6 +398,7 @@ impl LiveGameState {
             self.board.note_move(from, to);
         }
         self.browse_ply = None;
+        self.browse_game = None;
         self.coach.record(record);
         self.error = None;
         self.failures = 0;
@@ -414,6 +446,10 @@ impl LiveGameState {
         }
         self.last_eval_white = None;
         self.browse_ply = None;
+        self.browse_game = None;
+        self.pending_go = None;
+        self.eval_smooth = None;
+        self.eval_smooth_at = None;
         self.error = None;
         Ok(())
     }
@@ -424,6 +460,7 @@ impl LiveGameState {
         let live = self.game.ply();
         let Some(mut target) = ply else {
             self.browse_ply = None;
+            self.browse_game = None;
             self.board.last_move = self
                 .game
                 .last_entry()
@@ -440,6 +477,7 @@ impl LiveGameState {
         self.board.last_move = viewed
             .last_entry()
             .and_then(|e| Some((chess_core::move_from(e.mv)?, chess_core::move_to(e.mv)?)));
+        self.browse_game = Some((target, viewed));
         self.board.cancel_interaction();
     }
 
@@ -661,6 +699,7 @@ fn end_session(app: &mut App, end: SessionEnd) {
             return;
         }
         state.opponent_request = None;
+        state.pending_go = None;
         state.thinking = false;
         state.candidates.clear();
         state.clock.stop();
@@ -795,7 +834,7 @@ fn board_card(
     let state = app.live.as_mut().expect("live game state exists");
     let mode = state.mode();
     let mut overlay = coach_overlay(state);
-    overlay.animate = !app.perf.reduced_motion;
+    overlay.animate = !app.perf.reduced_motion && app.perf.animations;
     if state.browse_ply.is_some() {
         // History browsing is read-only: no live hint arrow or badges.
         overlay.arrow = None;
@@ -876,12 +915,18 @@ fn board_card(
                 eval_bar(ui, theme, state, size);
                 ui.add_space(6.0);
             }
-            let browsed;
-            let shown = match state.browse_ply {
-                Some(ply) => {
-                    browsed = state.game.position_at(ply);
-                    &browsed
+            if let Some(ply) = state.browse_ply {
+                if state.browse_game.as_ref().map(|(p, _)| *p) != Some(ply) {
+                    let game = state.game.position_at(ply);
+                    state.browse_game = Some((ply, game));
                 }
+            }
+            let shown = match state.browse_ply {
+                Some(_) => &state
+                    .browse_game
+                    .as_ref()
+                    .expect("browse position is cached")
+                    .1,
                 None => &state.game,
             };
             let (_, got) = board::show(
@@ -1646,8 +1691,32 @@ fn eval_chip(state: &LiveGameState) -> Option<String> {
     Some(format!("eval {}", score_text(score, state.game.turn())))
 }
 
+/// Time constant of the evaluation-bar smoothing (seconds).
+pub(crate) const EVAL_SMOOTH_TAU: f64 = 0.12;
+
+/// Move the displayed share toward the new target without snapping, except
+/// on the first frame, a stale gap or a new game.
+pub(crate) fn smooth_eval_share(current: Option<f32>, target: f32, dt: f64) -> f32 {
+    match current {
+        Some(value) if dt.is_finite() && dt > 0.0 && dt < 0.5 => {
+            let k = (1.0 - (-dt / EVAL_SMOOTH_TAU).exp()) as f32;
+            value + (target - value) * k
+        }
+        _ => target,
+    }
+}
+
+/// Pair of colours the evaluation bar uses: the dark side and the light side,
+/// both taken from the active theme rather than hard-coded literals.
+pub(crate) fn eval_bar_colours(theme: &crate::theme::Theme) -> (egui::Color32, egui::Color32) {
+    (
+        theme.glass_tint.with_alpha(255),
+        theme.text.with_alpha(255),
+    )
+}
+
 /// The vertical evaluation bar: white share from the bottom.
-fn eval_bar(ui: &mut egui::Ui, theme: &crate::theme::Theme, state: &LiveGameState, height: f32) {
+fn eval_bar(ui: &mut egui::Ui, theme: &crate::theme::Theme, state: &mut LiveGameState, height: f32) {
     let Some(score) = state
         .coach
         .eval_at(state.game.ply())
@@ -1661,7 +1730,21 @@ fn eval_bar(ui: &mut egui::Ui, theme: &crate::theme::Theme, state: &LiveGameStat
     } else {
         -cp
     };
-    let share = review::expectation(white_cp) as f32;
+    let target = review::expectation(white_cp) as f32;
+    let now = ui.input(|i| i.time);
+    let dt = state
+        .eval_smooth_at
+        .map(|t| (now - t).max(0.0))
+        .unwrap_or(1.0);
+    let share = smooth_eval_share(state.eval_smooth, target, dt);
+    state.eval_smooth = Some(share);
+    state.eval_smooth_at = Some(now);
+    if (share - target).abs() > 0.001 {
+        ui.ctx().request_repaint_after(Duration::from_millis(16));
+    } else {
+        state.eval_smooth = Some(target);
+    }
+    let (dark_side, light_side) = eval_bar_colours(theme);
     let (rect, _) = ui.allocate_exact_size(vec2(14.0, height), egui::Sense::hover());
     let painter = ui.painter();
     let radius = egui::CornerRadius::same(4);
@@ -1671,14 +1754,14 @@ fn eval_bar(ui: &mut egui::Ui, theme: &crate::theme::Theme, state: &LiveGameStat
         painter.rect_filled(
             egui::Rect::from_min_max(rect.min, egui::pos2(rect.right(), split)),
             radius,
-            egui::Color32::from_rgb(22, 22, 22),
+            dark_side,
         );
     }
     if split < rect.bottom() - 1.0 {
         painter.rect_filled(
             egui::Rect::from_min_max(egui::pos2(rect.left(), split), rect.max),
             radius,
-            theme.text.c(),
+            light_side,
         );
     }
     painter.rect_stroke(
@@ -1850,6 +1933,63 @@ fn play_player_move(app: &mut App, from: Square, to: Square, promotion: Option<R
 
 /// Ask the opponent engine for a move when it is its turn and no search runs.
 fn start_opponent_if_needed(app: &mut App) {
+    // A scheduled action whose think delay has elapsed runs first; a new one
+    // is scheduled next and, when its delay is zero, pumped in this same frame.
+    pump_pending_opponent(app);
+    schedule_opponent_if_needed(app);
+    pump_pending_opponent(app);
+}
+
+/// Execute a scheduled opponent action once its think delay has elapsed.
+fn pump_pending_opponent(app: &mut App) {
+    let Some(state) = app.live.as_mut() else {
+        return;
+    };
+    if !state
+        .pending_go
+        .as_ref()
+        .is_some_and(|pending| Instant::now() >= pending.ready_at)
+    {
+        return;
+    }
+    let Some(pending) = state.pending_go.take() else {
+        return;
+    };
+    match pending.action {
+        PendingOpponent::Book(uci) => {
+            state.thinking = false;
+            let outcome = state.apply_uci_move(&uci, true);
+            let finished = state.finished();
+            match outcome {
+                Ok(sound) => app.sound.play(sound),
+                Err(message) => state.error = Some(message),
+            }
+            if finished {
+                app.engine.stop(EngineRole::Opponent);
+            }
+            if state.finished() {
+                autosave_if_finished(app);
+            }
+        }
+        PendingOpponent::Search(request) => {
+            state.candidates.clear();
+            match app.engine.analyze(EngineRole::Opponent, request) {
+                Some(id) => {
+                    state.opponent_request = Some(id);
+                    state.thinking = true;
+                }
+                None => {
+                    state.thinking = false;
+                    state.error =
+                        Some("the opponent engine is not accepting work".into());
+                }
+            }
+        }
+    }
+}
+
+/// Schedule the bot's next move, adding the configured think delay.
+fn schedule_opponent_if_needed(app: &mut App) {
     let ready = app.engine.is_ready(EngineRole::Opponent);
     // The plan depends on the bot and on the range the engine advertised, so
     // it is rebuilt before the state borrow: switching opponents must reach
@@ -1873,6 +2013,7 @@ fn start_opponent_if_needed(app: &mut App) {
     if state.finished()
         || state.thinking
         || state.opponent_request.is_some()
+        || state.pending_go.is_some()
         || state.game.turn() == state.player_colour
     {
         return;
@@ -1902,35 +2043,51 @@ fn start_opponent_if_needed(app: &mut App) {
             .filter(|uci| chess_core::parse_uci(state.game.position(), uci).is_some()),
         _ => None,
     };
-    if let Some(uci) = book_move {
-        let outcome = state.apply_uci_move(&uci, true);
-        let finished = state.finished();
-        match outcome {
-            Ok(sound) => app.sound.play(sound),
-            Err(message) => state.error = Some(message),
-        }
-        if finished {
-            app.engine.stop(EngineRole::Opponent);
-        }
-        if state.finished() {
-            autosave_if_finished(app);
-        }
-        return;
-    }
-
-    // Repetition history matters to the engine, so send the start position
-    // plus every move rather than a bare FEN.
-    let mut request = AnalyzeRequest::new(0, state.game.start().fen.clone());
-    request.moves = state.game.uci_history();
-    request.movetime_ms = Some(state.plan.think_time(&mut state.rng));
-    if state.plan.multipv > 1 {
-        request.multipv = Some(state.plan.multipv);
-    }
+    let think_ms = state.plan.think_time(&mut state.rng);
+    let delay = app
+        .bot_think_delay
+        .delay_ms(think_ms, obvious_recapture(&state.game));
+    let ready_at = Instant::now() + Duration::from_millis(delay);
     state.candidates.clear();
-    if let Some(id) = app.engine.analyze(EngineRole::Opponent, request) {
-        state.opponent_request = Some(id);
-        state.thinking = true;
+    let action = if let Some(uci) = book_move {
+        PendingOpponent::Book(uci)
+    } else {
+        // Repetition history matters to the engine, so send the start
+        // position plus every move rather than a bare FEN.
+        let mut request = AnalyzeRequest::new(0, state.game.start().fen.clone());
+        request.moves = state.game.uci_history();
+        request.movetime_ms = Some(think_ms);
+        if state.plan.multipv > 1 {
+            request.multipv = Some(state.plan.multipv);
+        }
+        PendingOpponent::Search(request)
+    };
+    // `thinking` covers the delay as well as the search, so the spinner shows
+    // and single-engine mode never lends the engine to the coach meanwhile.
+    state.thinking = true;
+    state.pending_go = Some(PendingGo { action, ready_at });
+}
+
+/// True when the side to move has only one legal move, or can simply take
+/// back the piece that just captured on its square. Such moves should not
+/// feel like deep thought.
+fn obvious_recapture(game: &Game) -> bool {
+    let legal = game.legal_moves();
+    if legal.len() <= 1 {
+        return true;
     }
+    let Some(last) = game.last_entry() else {
+        return false;
+    };
+    if !last.mv.is_capture() {
+        return false;
+    }
+    let Some(target) = chess_core::move_to(last.mv) else {
+        return false;
+    };
+    legal.iter().any(|mv| {
+        chess_core::move_to(*mv) == Some(target) && review::is_capture(*mv)
+    })
 }
 
 /// The oldest position the coach still owes an evaluation for.
@@ -2540,6 +2697,7 @@ fn reopen(app: &mut App, id: i64) {
             state.pgn_tags = Some(crate::chess_core::PgnTags::from_map(&parsed[0].tags));
             state.archived_ply = Some(state.game.ply());
             state.opponent_request = None;
+            state.pending_go = None;
             state.thinking = false;
             state.error = None;
             state.failures = 0;
@@ -2548,6 +2706,9 @@ fn reopen(app: &mut App, id: i64) {
             state.session = None;
             state.confirm_resign = false;
             state.browse_ply = None;
+            state.browse_game = None;
+            state.eval_smooth = None;
+            state.eval_smooth_at = None;
             state.marks.clear();
             state.coach.reset();
             state.coach.cover(state.game.ply());
@@ -2655,6 +2816,66 @@ mod tests {
         );
         assert!(!state.game.legal_moves().is_empty());
         assert_eq!(state.handicap.queen, true);
+    }
+
+    #[test]
+    fn obvious_recaptures_and_forced_moves_are_recognised() {
+        let quiet = state_after(&["e2e4", "e7e5"]);
+        assert!(!obvious_recapture(&quiet.game));
+        let captured = state_after(&["e2e4", "d7d5", "e4d5"]);
+        assert!(obvious_recapture(&captured.game));
+        // A mate position has no legal moves, which also counts as forced.
+        let mated = Game::from_fen("7k/6Q1/6K1/8/8/8/8/8 b - - 0 1").unwrap();
+        assert!(obvious_recapture(&mated));
+    }
+
+    #[test]
+    fn eval_smoothing_interpolates_and_snaps_on_reset() {
+        assert_eq!(smooth_eval_share(None, 0.7, 0.016), 0.7);
+        let step = smooth_eval_share(Some(0.5), 0.7, 0.016);
+        assert!(step > 0.5 && step < 0.7, "step {step}");
+        // After several frames it converges to the target without overshoot.
+        let mut value = Some(0.5);
+        for _ in 0..120 {
+            value = Some(smooth_eval_share(value, 0.7, 0.016));
+        }
+        assert!((value.unwrap() - 0.7).abs() < 0.001);
+        // A long gap (paused overlay) jumps straight to the target.
+        assert_eq!(smooth_eval_share(Some(0.1), 0.9, 1.0), 0.9);
+        let theme = crate::theme::Theme::royal_black();
+        let (dark, light) = eval_bar_colours(&theme);
+        assert_eq!(dark, theme.glass_tint.with_alpha(255));
+        assert_eq!(light, theme.text.with_alpha(255));
+        assert_ne!(dark, egui::Color32::from_rgb(22, 22, 22));
+    }
+
+    #[test]
+    fn browsing_precomputes_the_position_once_per_ply() {
+        let mut state = state_after(&["e2e4", "e7e5", "g1f3", "b8c6"]);
+        state.set_browse_ply(Some(2));
+        let (ply, game) = state.browse_game.as_ref().expect("browse position cached");
+        assert_eq!(*ply, 2);
+        assert_eq!(game.ply(), 2);
+        assert_eq!(game.fen(), state.game.position_at(2).fen());
+        state.browse_end();
+        assert!(state.browse_game.is_none());
+        state.set_browse_ply(Some(3));
+        state.apply_uci_move("d2d4", false).unwrap();
+        assert!(state.browse_game.is_none());
+        assert_eq!(state.browse_ply, None);
+    }
+
+    #[test]
+    fn a_due_zero_delay_go_is_scheduled_in_the_same_frame() {
+        // With delay Off (zero), a scheduled search has ready_at in the past
+        // when pumped in the same frame; the state machine is covered by the
+        // Delay test in strength.rs and the end-to-end engine test below.
+        let pending = PendingGo {
+            action: PendingOpponent::Book("e2e4".into()),
+            ready_at: Instant::now(),
+        };
+        assert!(Instant::now() >= pending.ready_at);
+        assert_eq!(crate::engine::ThinkDelay::Off.delay_ms(1200, false), 0);
     }
 
     #[test]

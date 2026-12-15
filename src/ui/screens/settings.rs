@@ -115,6 +115,47 @@ fn general(app: &mut App, ui: &mut egui::Ui) {
                 .color(theme.text_dim.c()),
         );
     });
+
+    ui.add_space(widgets::GAP);
+
+    widgets::card(ui, &theme, 20.0, |ui| {
+        widgets::section_label(ui, &theme, "Gameplay");
+        ui.add_space(8.0);
+        ui.label(
+            RichText::new("Bot think delay")
+                .font(FontId::proportional(12.0))
+                .color(theme.text_dim.c()),
+        );
+        ui.add_space(4.0);
+        let mut index = crate::engine::ThinkDelay::ALL
+            .iter()
+            .position(|d| *d == app.bot_think_delay)
+            .unwrap_or(1);
+        let labels: Vec<&str> =
+            crate::engine::ThinkDelay::ALL.iter().map(|d| d.label()).collect();
+        if widgets::segmented(
+            ui,
+            &theme,
+            egui::Id::unique("bot-think-delay"),
+            &labels,
+            &mut index,
+        ) {
+            app.bot_think_delay = crate::engine::ThinkDelay::ALL[index];
+            let _ = app.db.set_setting(
+                app.active_profile,
+                "game.think_delay",
+                app.bot_think_delay.key(),
+            );
+        }
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new(
+                "A short human-like pause before the bot starts thinking, capped at 1.5 s. Obvious recaptures still reply almost immediately.",
+            )
+            .font(FontId::proportional(11.0))
+            .color(theme.text_dim.c()),
+        );
+    });
 }
 
 fn engine(app: &mut App, ui: &mut egui::Ui) {

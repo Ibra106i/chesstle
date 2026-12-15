@@ -1761,7 +1761,7 @@ fn review_body(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, sc
     let mut retry_exit = false;
     let mut open_free: Option<Game> = None;
     let mut flip = screen.flip;
-    let animate_badges = !app.perf.reduced_motion;
+    let animate_badges = !app.perf.reduced_motion && app.perf.animations;
 
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {

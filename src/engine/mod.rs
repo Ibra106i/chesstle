@@ -26,7 +26,7 @@ pub use calibration::{
 pub use book::{lines_for as book_lines_for, BookChoice, OpeningBook};
 pub use manager::{EngineManager, EngineMode, EngineRole};
 pub use personality::{OpeningStyle, Personality, SignatureTrait};
-pub use strength::{CandidateSet, Rng, StrengthBand, StrengthPlan};
+pub use strength::{CandidateSet, Rng, StrengthBand, StrengthPlan, ThinkDelay};
 pub use worker::EngineEvent;
 
 use std::path::{Path, PathBuf};
