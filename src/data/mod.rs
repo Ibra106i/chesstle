@@ -253,15 +253,21 @@ impl Db {
 
     // ---- settings -------------------------------------------------------
 
+    fn settings_map(&self, profile_id: i64) -> Result<HashMap<String, String>> {
+        self.cached(("settings_map", profile_id, 0), |conn| {
+            let mut stmt = conn
+                .prepare("SELECT key, value FROM settings WHERE profile_id = ?1")?;
+            let rows = stmt
+                .query_map(params![profile_id], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                })?
+                .collect::<rusqlite::Result<HashMap<_, _>>>()?;
+            Ok(rows)
+        })
+    }
+
     pub fn get_setting(&self, profile_id: i64, key: &str) -> Result<Option<String>> {
-        Ok(self
-            .conn
-            .query_row(
-                "SELECT value FROM settings WHERE profile_id = ?1 AND key = ?2",
-                params![profile_id, key],
-                |r| r.get(0),
-            )
-            .optional()?)
+        Ok(self.settings_map(profile_id)?.get(key).cloned())
     }
 
     pub fn set_setting(&self, profile_id: i64, key: &str, value: &str) -> Result<()> {
@@ -1516,6 +1522,19 @@ mod tests {
         save_one_game(&db, owner);
         // A write on this connection must make the next read see the new row.
         assert_eq!(db.profile_game_count(owner).unwrap(), 1);
+    }
+
+    #[test]
+    fn cached_settings_see_writes_immediately() {
+        let db = db();
+        let owner = db.create_profile("Player", "").unwrap();
+        assert_eq!(db.get_setting(owner, "game.think_delay").unwrap(), None);
+        assert_eq!(db.get_setting(owner, "game.think_delay").unwrap(), None);
+        db.set_setting(owner, "game.think_delay", "slow").unwrap();
+        assert_eq!(
+            db.get_setting(owner, "game.think_delay").unwrap().as_deref(),
+            Some("slow")
+        );
     }
 
     #[test]
