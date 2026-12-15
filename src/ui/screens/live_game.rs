@@ -2057,6 +2057,7 @@ fn play_player_move(app: &mut App, from: Square, to: Square, promotion: Option<R
         autosave_if_finished(app);
         return;
     }
+    crate::perf::latency::start_from_frame_input(crate::perf::latency::Kind::BotReply);
     start_opponent_if_needed(app);
 }
 
@@ -2090,7 +2091,11 @@ fn pump_pending_opponent(app: &mut App) {
             let outcome = state.apply_uci_move(&uci, true);
             let finished = state.finished();
             match outcome {
-                Ok(sound) => app.sound.play(sound),
+                Ok(sound) => {
+                    app.sound.play(sound);
+                    crate::perf::latency::reflect(crate::perf::latency::Kind::BotReply);
+                    crate::perf::latency::reflect(crate::perf::latency::Kind::BotReplyDraw);
+                }
                 Err(message) => state.error = Some(message),
             }
             if finished {
@@ -2390,6 +2395,7 @@ fn handle_engine_events(app: &mut App) {
                 state.candidates.observe(&info);
             }
             EngineEvent::BestMove { id, mv, .. } if Some(id) == state.opponent_request => {
+                crate::perf::latency::start_frame(crate::perf::latency::Kind::BotReplyDraw);
                 state.opponent_request = None;
                 state.thinking = false;
                 if state.finished() {
@@ -2438,7 +2444,11 @@ fn handle_engine_events(app: &mut App) {
                     continue;
                 }
                 match state.apply_uci_move(&mv, false) {
-                    Ok(sound) => played = Some(sound),
+                    Ok(sound) => {
+                        played = Some(sound);
+                        crate::perf::latency::reflect(crate::perf::latency::Kind::BotReply);
+                        crate::perf::latency::reflect(crate::perf::latency::Kind::BotReplyDraw);
+                    }
                     Err(message) => {
                         state.failures += 1;
                         state.error = Some(message);

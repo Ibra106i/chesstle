@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use sysinfo::System;
 
 pub mod harness;
+pub mod latency;
 
 /// Number of frames kept in the overlay's rolling window.
 pub const WINDOW: usize = 600;
@@ -241,9 +242,22 @@ pub fn draw_overlay(ctx: &egui::Context, tracker: &mut Tracker) {
                             texture_upload_total(),
                             db_query_total()
                         ))
-                        .font(font)
+                        .font(font.clone())
                         .color(dim),
                     );
+                    let latency = latency::all_summaries();
+                    let measured: Vec<String> = latency
+                        .into_iter()
+                        .filter(|(_, l)| l.samples > 0)
+                        .map(|(kind, l)| format!("{} {:.1}", kind.key(), l.p95_ms))
+                        .collect();
+                    if !measured.is_empty() {
+                        ui.label(
+                            egui::RichText::new(format!("in→present p95 ms · {}", measured.join(" · ")))
+                                .font(font.clone())
+                                .color(dim),
+                        );
+                    }
                 });
         });
 }

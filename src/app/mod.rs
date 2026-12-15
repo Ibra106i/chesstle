@@ -538,7 +538,7 @@ impl App {
             .unwrap_or(BoardSkin::Theme);
         let sound = SoundPlayer::new(SoundConfig::load(&db, active_profile));
         let pieces_custom = load_piece_set(&db, active_profile);
-        let (engine, engine_status) = start_engine(&perf);
+        let (engine, engine_status) = start_engine(&perf, &egui_ctx);
         let queue = crate::review::queue::QueueRunner::new(perf.low_end_mode, perf.depth_cap);
 
         let app = Self {
@@ -1609,7 +1609,17 @@ impl eframe::App for App {
         self.draw(ui);
     }
 
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        crate::perf::latency::capture_input(raw_input);
+    }
+
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if let Ok(path) = std::env::var("CT_LATENCY_OUT") {
+            let path = std::path::PathBuf::from(path);
+            if let Err(e) = crate::perf::latency::dump(&path) {
+                warn!("could not write latency dump: {e}");
+            }
+        }
         if let Err(e) = self.db.set_setting(self.active_profile, "profile.active", &self.active_profile.to_string()) {
             warn!("persist active profile on exit: {e}");
         }
@@ -1754,9 +1764,19 @@ fn push_engine_event(buffer: &mut Vec<EngineEvent>, event: EngineEvent) {
     }
 }
 
-fn start_engine(perf: &PerfConfig) -> (EngineManager, EngineStatus) {
+fn start_engine(
+    perf: &PerfConfig,
+    ctx: &egui::Context,
+) -> (EngineManager, EngineStatus) {
     let binary = crate::engine::discover();
-    let engine = EngineManager::start(binary.clone(), engine_mode(perf), engine_options(perf));
+    let wake_ctx = ctx.clone();
+    let wake = std::sync::Arc::new(move || wake_ctx.request_repaint());
+    let engine = EngineManager::start_with_wake(
+        binary.clone(),
+        engine_mode(perf),
+        engine_options(perf),
+        Some(wake),
+    );
     (engine, describe_engine(binary))
 }
 

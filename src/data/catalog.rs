@@ -38,7 +38,6 @@ pub struct CatalogRow {
     pub opening: String,
     pub played_at: Option<i64>,
     pub imported_at: i64,
-    pub pgn: String,
     /// The linked account this game was imported through, if still linked.
     pub account_username: Option<String>,
     /// Accuracy of the most recent completed review, per side.
@@ -151,7 +150,6 @@ impl CatalogRow {
             opening,
             played_at: raw.played_at,
             imported_at: raw.imported_at,
-            pgn: raw.pgn,
             account_username: raw.account_username,
             accuracy_white: raw.accuracy_white,
             accuracy_black: raw.accuracy_black,
@@ -194,9 +192,11 @@ impl Db {
     ///
     /// Local games have no URL and are not part of the catalog: it lists what
     /// came from a linked account.
+    /// This read is loaded once per catalog visit on a worker and kept by the
+    /// screen; it is not cached here, because a cache would hold a second full
+    /// copy of a large library for the life of the connection.
     pub fn catalog_rows(&self, profile_id: i64) -> Result<Vec<CatalogRow>> {
-        self.cached(("catalog_rows", profile_id, 0), |conn| {
-        let mut stmt = conn.prepare(
+        let mut stmt = self.conn.prepare(
             "SELECT g.id, g.platform, COALESCE(g.url, ''), g.white, g.black,
                     g.white_elo, g.black_elo, COALESCE(g.result, ''),
                     g.time_control, g.time_class, g.player_colour, g.rated,
@@ -245,7 +245,6 @@ impl Db {
             .collect::<rusqlite::Result<Vec<_>>>()?;
 
         Ok(raw.into_iter().map(CatalogRow::from_parts).collect())
-        })
     }
 }
 
@@ -663,7 +662,6 @@ mod tests {
             opening: opening.into(),
             played_at: Some(day),
             imported_at: day,
-            pgn: String::new(),
             account_username: Some("me".into()),
             accuracy_white: None,
             accuracy_black: None,

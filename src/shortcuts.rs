@@ -479,40 +479,40 @@ fn handle_nav(app: &mut App, ctx: &Context, now: f64) {
 
     let action = app.key_repeat.step(now, chosen.map(|k| (k, shift)));
     if let Some((key, shift)) = action {
-        apply_nav(app, key, shift);
+        // A fresh press already stamped the latency start in raw input capture;
+        // a hold-repeat tick starts at this frame's own scheduled time.
+        if !crate::perf::latency::frame_has_input(crate::perf::latency::Kind::ArrowStep) {
+            crate::perf::latency::start_frame(crate::perf::latency::Kind::ArrowStep);
+        }
+        if apply_nav(app, key, shift) {
+            crate::perf::latency::reflect(crate::perf::latency::Kind::ArrowStep);
+        }
     }
     if app.key_repeat.is_held() {
         ctx.request_repaint_after(Duration::from_millis(16));
     }
 }
 
-fn apply_nav(app: &mut App, key: Key, shift: bool) {
+fn apply_nav(app: &mut App, key: Key, shift: bool) -> bool {
     match app.route {
         Route::LiveGame | Route::LiveGameWood => {
             let Some(state) = app.live.as_mut() else {
-                return;
+                return false;
             };
             match key {
-                Key::ArrowLeft => {
-                    state.browse_step(-1);
-                }
-                Key::ArrowRight => {
-                    state.browse_step(1);
-                }
-                Key::ArrowUp | Key::Home => {
-                    state.browse_home();
-                }
-                Key::ArrowDown | Key::End => {
-                    state.browse_end();
-                }
-                _ => {}
+                Key::ArrowLeft => state.browse_step(-1),
+                Key::ArrowRight => state.browse_step(1),
+                Key::ArrowUp | Key::Home => state.browse_home(),
+                Key::ArrowDown | Key::End => state.browse_end(),
+                _ => false,
             }
         }
         Route::GameReview => {
             let Some(mut screen) = app.review.take() else {
-                return;
+                return false;
             };
-            if screen.tab == 0 {
+            let changed = if screen.tab == 0 {
+                let before = screen.ply;
                 let last = screen
                     .view
                     .as_ref()
@@ -527,6 +527,7 @@ fn apply_nav(app: &mut App, key: Key, shift: bool) {
                     Key::ArrowDown | Key::End => screen.goto(last),
                     _ => {}
                 }
+                screen.ply != before
             } else {
                 let step = match key {
                     Key::ArrowLeft if !shift => Some(FreeStep::Back),
@@ -539,11 +540,15 @@ fn apply_nav(app: &mut App, key: Key, shift: bool) {
                 };
                 if let Some(step) = step {
                     screen.free_step(app, step);
+                    true
+                } else {
+                    false
                 }
-            }
+            };
             app.review = Some(screen);
+            changed
         }
-        _ => {}
+        _ => false,
     }
 }
 

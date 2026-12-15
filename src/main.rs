@@ -22,10 +22,12 @@ use tracing_subscriber::EnvFilter;
 fn main() -> eframe::Result<()> {
     let filter = EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| EnvFilter::new("info,chess_trainer=debug"));
-    tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_target(false)
-        .compact()
+    use tracing_subscriber::layer::SubscriberExt;
+    use tracing_subscriber::util::SubscriberInitExt;
+    tracing_subscriber::registry()
+        .with(perf::latency::SwapLayer)
+        .with(filter)
+        .with(tracing_subscriber::fmt::layer().with_target(false).compact())
         .init();
 
     if perf::harness::maybe_run() {

@@ -8,6 +8,7 @@
 //! GPU upload/present step. `CT_PERF_SCENARIOS=home,live_idle` narrows the run
 //! and `CT_PERF_FRAMES` overrides the 600-frame sample size.
 
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use egui::{
@@ -17,6 +18,8 @@ use egui::{
 
 use crate::app::{App, Route};
 use crate::assets::fonts;
+use crate::engine::{EngineRole, ThinkDelay};
+use crate::perf::latency::{self, Kind};
 use crate::ui::screens::game_review::ReviewScreen;
 use crate::ui::screens::live_game::LiveGameState;
 
@@ -66,21 +69,40 @@ fn run(out_path: std::ffi::OsString) -> anyhow::Result<()> {
     let mut out = String::new();
     out.push_str("scenario frames last_ms p50_ms p95_ms p99_ms fps ui_ms db_per_frame textures_per_frame repaints_per_frame engine_info_per_s\n");
 
+    let mut latency_results: Vec<(Kind, latency::LatencySummary)> = Vec::new();
     for name in wanted {
+        if name.starts_with("latency_") {
+            latency::reset();
+        }
         let result = match name.as_str() {
             "home_idle" => scenario_home(&ctx, &mut app, frames),
             "live_idle" => scenario_live(&ctx, &mut app, frames),
             "drag_piece" => scenario_drag(&ctx, &mut app, frames),
             "review_hold_right" => scenario_review_hold(&ctx, &mut app),
             "review_open" => scenario_review_open(&ctx, &mut app, frames),
+            "catalog_open" => scenario_catalog_open(&ctx, &mut app, frames),
             "scroll_catalog" => scenario_scroll_catalog(&ctx, &mut app, frames),
             "scroll_moves" => scenario_scroll_moves(&ctx, &mut app, frames),
+            "latency_arrow_step" => scenario_latency_arrow(&ctx, &mut app),
+            "latency_drag_start" => scenario_latency_drag_start(&ctx, &mut app),
+            "latency_drop_placed" => scenario_latency_drop(&ctx, &mut app),
+            "latency_bot_reply" => scenario_latency_bot_reply(&ctx, &mut app),
+            "latency_sidebar_click" => scenario_latency_sidebar(&ctx, &mut app),
+            "latency_window_resize" => scenario_latency_resize(&ctx, &mut app),
             other => {
                 eprintln!("unknown perf scenario: {other}");
                 continue;
             }
         };
         let s = result?;
+        for &kind in latency_kinds_for(&name) {
+            let summary = latency::all_summaries()
+                .into_iter()
+                .find(|(k, _)| *k == kind)
+                .map(|(_, s)| s)
+                .unwrap_or_default();
+            latency_results.push((kind, summary));
+        }
         out.push_str(&format!(
             "{name} {} {:.3} {:.3} {:.3} {:.3} {:.1} {:.3} {:.2} {:.3} {:.1} {}\n",
             s.samples,
@@ -112,23 +134,119 @@ fn run(out_path: std::ffi::OsString) -> anyhow::Result<()> {
     }
 
     std::fs::write(&out_path, out)?;
+
+    let mut any = false;
+    let mut latency_text = String::from("kind samples p50_ms p95_ms p99_ms max_ms\n");
+    for (kind, s) in &latency_results {
+        if s.samples == 0 {
+            continue;
+        }
+        any = true;
+        eprintln!(
+            "latency {}: n={} p50={:.3} p95={:.3} p99={:.3} max={:.3} ms",
+            kind.key(),
+            s.samples,
+            s.p50_ms,
+            s.p95_ms,
+            s.p99_ms,
+            s.max_ms
+        );
+        latency_text.push_str(&format!(
+            "{} {} {:.3} {:.3} {:.3} {:.3}\n",
+            kind.key(),
+            s.samples,
+            s.p50_ms,
+            s.p95_ms,
+            s.p99_ms,
+            s.max_ms
+        ));
+    }
+    if let Some(path) = std::env::var_os("CT_LATENCY_OUT") {
+        std::fs::write(path, latency_text)?;
+    } else if any {
+        let path = std::path::PathBuf::from(format!("{}.latency", out_path.to_string_lossy()));
+        std::fs::write(path, latency_text)?;
+    }
     Ok(())
 }
 
+/// Which interaction kinds a latency scenario is responsible for reporting.
+/// Each scenario resets the probe before it starts, and scenes such as the
+/// drop or bot-reply paths also perform drags, so only the scenario's target
+/// kinds are merged into the final report.
+fn latency_kinds_for(scenario: &str) -> &'static [Kind] {
+    match scenario {
+        "latency_arrow_step" => &[Kind::ArrowStep],
+        "latency_drag_start" => &[Kind::DragStart],
+        "latency_drop_placed" => &[Kind::DropPlaced],
+        "latency_bot_reply" => &[Kind::BotReply, Kind::BotReplyDraw],
+        "latency_sidebar_click" => &[Kind::SidebarClick],
+        "latency_window_resize" => &[Kind::WindowResize],
+        _ => &[],
+    }
+}
+
 fn frame(ctx: &egui::Context, app: &mut App, time: f64, events: Vec<Event>) {
+    frame_sized(ctx, app, time, events, WIDTH, HEIGHT);
+}
+
+fn frame_sized(
+    ctx: &egui::Context,
+    app: &mut App,
+    time: f64,
+    events: Vec<Event>,
+    width: f32,
+    height: f32,
+) {
     let raw = RawInput {
-        screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(WIDTH, HEIGHT))),
+        screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(width, height))),
         time: Some(time),
         predicted_dt: 1.0 / 60.0,
         focused: true,
         events,
         ..Default::default()
     };
+    // Timestamp input at the same boundary as eframe's `raw_input_hook`.
+    latency::capture_input(&raw);
     let mut output = ctx.run_ui(raw, |ui| app.draw(ui));
     // Include tessellation in the frame cost, like eframe does. Texture deltas
     // are generated once per cached texture and dropped (no GPU in headless).
     let _ = ctx.tessellate(std::mem::take(&mut output.shapes), 1.0);
     output.drop_without_applying_deltas();
+    latency::present_at(Instant::now());
+}
+
+fn latency_samples(kind: Kind) -> usize {
+    latency::all_summaries()
+        .into_iter()
+        .find(|(k, _)| *k == kind)
+        .map(|(_, s)| s.samples)
+        .unwrap_or(0)
+}
+
+fn latency_iterations() -> usize {
+    std::env::var("CT_PERF_LATENCY_SAMPLES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(120)
+}
+
+fn board_corners(app: &mut App) -> anyhow::Result<(Pos2, Pos2, Pos2)> {
+    let state = app
+        .live
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("live game is not open"))?;
+    let rect = state
+        .board
+        .last_rect
+        .ok_or_else(|| anyhow::anyhow!("live board has no rect"))?;
+    let sq = rect.width() / 8.0;
+    // White to move, white at the bottom: e2 is file e (index 4), rank 2
+    // (row 6 from the top); e4 is two rows higher, e3 one row higher.
+    let e2 = rect.min + vec2((4.0 + 0.5) * sq, (6.0 + 0.5) * sq);
+    let e3 = rect.min + vec2((4.0 + 0.5) * sq, (5.0 + 0.5) * sq);
+    let e4 = rect.min + vec2((4.0 + 0.5) * sq, (4.0 + 0.5) * sq);
+    Ok((e2, e3, e4))
 }
 
 fn key_event(key: Key, pressed: bool) -> Event {
@@ -172,6 +290,13 @@ fn reset_tracker(app: &mut App) {
     app.perf_tracker = crate::perf::Tracker::new();
 }
 
+/// One monotonic origin for every scenario so egui's animation history never
+/// sees time jump backwards between scenarios.
+fn clock_origin() -> Instant {
+    static ORIGIN: OnceLock<Instant> = OnceLock::new();
+    *ORIGIN.get_or_init(Instant::now)
+}
+
 fn advance_clock(start: Instant) -> f64 {
     start.elapsed().as_secs_f64()
 }
@@ -182,7 +307,7 @@ fn scenario_home(
     frames: usize,
 ) -> anyhow::Result<crate::perf::FrameSummary> {
     app.route = Route::Home;
-    let start = Instant::now();
+    let start = clock_origin();
     for _ in 0..30 {
         frame(ctx, app, advance_clock(start), Vec::new());
     }
@@ -200,7 +325,7 @@ fn scenario_live(
 ) -> anyhow::Result<crate::perf::FrameSummary> {
     app.route = Route::LiveGame;
     app.live = Some(LiveGameState::new());
-    let start = Instant::now();
+    let start = clock_origin();
     for _ in 0..60 {
         frame(ctx, app, advance_clock(start), Vec::new());
     }
@@ -218,7 +343,7 @@ fn scenario_drag(
 ) -> anyhow::Result<crate::perf::FrameSummary> {
     app.route = Route::LiveGame;
     app.live = Some(LiveGameState::new());
-    let start = Instant::now();
+    let start = clock_origin();
     for _ in 0..3 {
         frame(ctx, app, advance_clock(start), Vec::new());
     }
@@ -300,7 +425,7 @@ fn scenario_review_open(
 ) -> anyhow::Result<crate::perf::FrameSummary> {
     let id = load_review(app)?;
     open_review_screen(app, id)?;
-    let start = Instant::now();
+    let start = clock_origin();
     for _ in 0..20 {
         frame(ctx, app, advance_clock(start), Vec::new());
     }
@@ -320,7 +445,7 @@ fn scenario_review_hold(
     if let Some(screen) = app.review.as_mut() {
         screen.ply = 0;
     }
-    let start = Instant::now();
+    let start = clock_origin();
     for _ in 0..10 {
         frame(ctx, app, advance_clock(start), Vec::new());
     }
@@ -346,6 +471,46 @@ fn scenario_review_hold(
     Ok(measure(app))
 }
 
+fn scenario_catalog_open(
+    ctx: &egui::Context,
+    app: &mut App,
+    frames: usize,
+) -> anyhow::Result<crate::perf::FrameSummary> {
+    app.route = Route::GameCatalog;
+    app.catalog_ui.loaded = false;
+    let start = clock_origin();
+    let pos = pos2(900.0, 620.0);
+    let opened = Instant::now();
+    let mut open_frames = 0usize;
+    loop {
+        frame(ctx, app, advance_clock(start), vec![pointer_moved(pos)]);
+        open_frames += 1;
+        let ready = app.catalog_ui.error.is_some() || !app.catalog_ui.rows.is_empty();
+        if ready || opened.elapsed() > Duration::from_secs(30) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    eprintln!(
+        "catalog open: ms={:.1} frames={} rows={} error={}",
+        opened.elapsed().as_secs_f64() * 1000.0,
+        open_frames,
+        app.catalog_ui.rows.len(),
+        app.catalog_ui.error.is_some()
+    );
+    reset_tracker(app);
+    for i in 0..=frames {
+        let dy = if i % 120 < 100 { -90.0 } else { 90.0 };
+        frame(
+            ctx,
+            app,
+            advance_clock(start),
+            vec![pointer_moved(pos), wheel_event(dy)],
+        );
+    }
+    Ok(measure(app))
+}
+
 fn scenario_scroll_catalog(
     ctx: &egui::Context,
     app: &mut App,
@@ -353,8 +518,19 @@ fn scenario_scroll_catalog(
 ) -> anyhow::Result<crate::perf::FrameSummary> {
     app.route = Route::GameCatalog;
     app.catalog_ui.loaded = false;
-    let start = Instant::now();
+    let start = clock_origin();
     let pos = pos2(900.0, 620.0);
+    // Wait for the lazy worker load so scroll timings measure the table, not
+    // the loading card.
+    let opened = Instant::now();
+    loop {
+        frame(ctx, app, advance_clock(start), vec![pointer_moved(pos)]);
+        let ready = app.catalog_ui.error.is_some() || !app.catalog_ui.rows.is_empty();
+        if ready || opened.elapsed() > Duration::from_secs(30) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
     for _ in 0..20 {
         frame(ctx, app, advance_clock(start), vec![pointer_moved(pos)]);
     }
@@ -380,7 +556,7 @@ fn scenario_scroll_moves(
 ) -> anyhow::Result<crate::perf::FrameSummary> {
     let id = load_review(app)?;
     open_review_screen(app, id)?;
-    let start = Instant::now();
+    let start = clock_origin();
     // The right-hand rail holds the move list inside its own ScrollArea.
     let pos = pos2(1650.0, 640.0);
     for _ in 0..20 {
@@ -398,6 +574,295 @@ fn scenario_scroll_moves(
             advance_clock(start),
             vec![pointer_moved(pos), wheel_event(dy)],
         );
+    }
+    Ok(measure(app))
+}
+
+
+fn scenario_latency_arrow(
+    ctx: &egui::Context,
+    app: &mut App,
+) -> anyhow::Result<crate::perf::FrameSummary> {
+    let id = load_review(app)?;
+    open_review_screen(app, id)?;
+    if let Some(screen) = app.review.as_mut() {
+        screen.goto(0);
+    }
+    let start = clock_origin();
+    for _ in 0..5 {
+        frame(ctx, app, advance_clock(start), Vec::new());
+    }
+    reset_tracker(app);
+    let iterations = latency_iterations().max(4);
+    for i in 0..iterations {
+        let key = if i % 2 == 0 {
+            Key::ArrowRight
+        } else {
+            Key::ArrowLeft
+        };
+        frame(
+            ctx,
+            app,
+            advance_clock(start),
+            vec![key_event(key, true)],
+        );
+        frame(
+            ctx,
+            app,
+            advance_clock(start),
+            vec![key_event(key, false)],
+        );
+    }
+    let got = latency_samples(Kind::ArrowStep);
+    if got != iterations {
+        anyhow::bail!("arrow step recorded {got}/{iterations} samples");
+    }
+    Ok(measure(app))
+}
+
+fn scenario_latency_drag_start(
+    ctx: &egui::Context,
+    app: &mut App,
+) -> anyhow::Result<crate::perf::FrameSummary> {
+    app.route = Route::LiveGame;
+    app.live = Some(LiveGameState::new());
+    let start = clock_origin();
+    for _ in 0..4 {
+        frame(ctx, app, advance_clock(start), Vec::new());
+    }
+    let (e2, e3, _) = board_corners(app)?;
+    let drag_to = e2 + (e3 - e2) * 0.45;
+    reset_tracker(app);
+    let iterations = latency_iterations().max(4);
+    for _ in 0..iterations {
+        frame(
+            ctx,
+            app,
+            advance_clock(start),
+            vec![pointer_moved(e2), pointer_button(e2, true)],
+        );
+        frame(
+            ctx,
+            app,
+            advance_clock(start),
+            vec![pointer_moved(drag_to)],
+        );
+        // Release over the origin so no move is played and the drag resets.
+        frame(
+            ctx,
+            app,
+            advance_clock(start),
+            vec![pointer_moved(e2), pointer_button(e2, false)],
+        );
+    }
+    let got = latency_samples(Kind::DragStart);
+    if got != iterations {
+        anyhow::bail!("drag start recorded {got}/{iterations} samples");
+    }
+    Ok(measure(app))
+}
+
+fn scenario_latency_drop(
+    ctx: &egui::Context,
+    app: &mut App,
+) -> anyhow::Result<crate::perf::FrameSummary> {
+    app.route = Route::LiveGame;
+    app.bot_think_delay = ThinkDelay::Off;
+    let start = clock_origin();
+    let iterations = latency_iterations().max(4);
+    app.live = Some(LiveGameState::new());
+    for _ in 0..4 {
+        frame(ctx, app, advance_clock(start), Vec::new());
+    }
+    let (e2, e3, e4) = board_corners(app)?;
+    reset_tracker(app);
+    for _ in 0..iterations {
+        // Fresh game so each drop is the same legal white move e2-e4.
+        app.live = Some(LiveGameState::new());
+        frame(ctx, app, advance_clock(start), Vec::new());
+        frame(ctx, app, advance_clock(start), Vec::new());
+        frame(
+            ctx,
+            app,
+            advance_clock(start),
+            vec![pointer_moved(e2), pointer_button(e2, true)],
+        );
+        frame(
+            ctx,
+            app,
+            advance_clock(start),
+            vec![pointer_moved(e3)],
+        );
+        frame(
+            ctx,
+            app,
+            advance_clock(start),
+            vec![pointer_moved(e4), pointer_button(e4, false)],
+        );
+        // Cancel the opponent search this test move started.
+        app.engine.stop(EngineRole::Opponent);
+    }
+    let got = latency_samples(Kind::DropPlaced);
+    if got != iterations {
+        anyhow::bail!("drop placed recorded {got}/{iterations} samples");
+    }
+    Ok(measure(app))
+}
+
+fn wait_engine_ready(ctx: &egui::Context, app: &mut App, start: Instant) -> anyhow::Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        frame(ctx, app, advance_clock(start), Vec::new());
+        if app.engine.is_ready(EngineRole::Opponent) {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            anyhow::bail!("opponent engine did not become ready");
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn scenario_latency_bot_reply(
+    ctx: &egui::Context,
+    app: &mut App,
+) -> anyhow::Result<crate::perf::FrameSummary> {
+    app.bot_think_delay = ThinkDelay::Off;
+    app.route = Route::LiveGame;
+    app.live = Some(LiveGameState::new());
+    let start = clock_origin();
+    wait_engine_ready(ctx, app, start)?;
+    for _ in 0..4 {
+        frame(ctx, app, advance_clock(start), Vec::new());
+    }
+    let iterations: usize = std::env::var("CT_PERF_BOT_SAMPLES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(8);
+    reset_tracker(app);
+    for _ in 0..iterations {
+        app.live = Some(LiveGameState::new());
+        for _ in 0..3 {
+            frame(ctx, app, advance_clock(start), Vec::new());
+        }
+        // e2-e4 with the drag path the board expects.
+        let (e2, e3, e4) = board_corners(app)?;
+        frame(
+            ctx,
+            app,
+            advance_clock(start),
+            vec![pointer_moved(e2), pointer_button(e2, true)],
+        );
+        frame(
+            ctx,
+            app,
+            advance_clock(start),
+            vec![pointer_moved(e3)],
+        );
+        frame(
+            ctx,
+            app,
+            advance_clock(start),
+            vec![pointer_moved(e4), pointer_button(e4, false)],
+        );
+        // Wait for the opponent's reply to be applied and drawn.
+        let before = latency_samples(Kind::BotReply);
+        let deadline = Instant::now() + Duration::from_secs(8);
+        loop {
+            frame(ctx, app, advance_clock(start), Vec::new());
+            if latency_samples(Kind::BotReply) > before {
+                break;
+            }
+            if Instant::now() >= deadline {
+                anyhow::bail!(
+                    "bot did not reply; engine ready={} error={:?}",
+                    app.engine.is_ready(EngineRole::Opponent),
+                    app.live.as_ref().and_then(|s| s.error.clone())
+                );
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        app.live = Some(LiveGameState::new());
+    }
+    for kind in [Kind::BotReply, Kind::BotReplyDraw] {
+        let got = latency_samples(kind);
+        if got != iterations {
+            anyhow::bail!("{} recorded {got}/{iterations} samples", kind.key());
+        }
+    }
+    Ok(measure(app))
+}
+
+fn scenario_latency_sidebar(
+    ctx: &egui::Context,
+    app: &mut App,
+) -> anyhow::Result<crate::perf::FrameSummary> {
+    app.route = Route::Home;
+    let start = clock_origin();
+    for _ in 0..4 {
+        frame(ctx, app, advance_clock(start), Vec::new());
+    }
+    reset_tracker(app);
+    let iterations = latency_iterations().max(4);
+    for i in 0..iterations {
+        let target = if i % 2 == 0 {
+            Route::BotLadder
+        } else {
+            Route::Home
+        };
+        let rect: Rect = ctx
+            .data(|d| d.get_temp(egui::Id::unique(("nav-item-rect", target))))
+            .ok_or_else(|| anyhow::anyhow!("sidebar item {target:?} has no rect"))?;
+        let c = rect.center();
+        frame(
+            ctx,
+            app,
+            advance_clock(start),
+            vec![pointer_moved(c)],
+        );
+        frame(
+            ctx,
+            app,
+            advance_clock(start),
+            vec![pointer_moved(c), pointer_button(c, true)],
+        );
+        frame(
+            ctx,
+            app,
+            advance_clock(start),
+            vec![pointer_moved(c), pointer_button(c, false)],
+        );
+        if app.route != target {
+            anyhow::bail!("sidebar click did not navigate to {target:?}");
+        }
+    }
+    let got = latency_samples(Kind::SidebarClick);
+    if got != iterations {
+        anyhow::bail!("sidebar click recorded {got}/{iterations} samples");
+    }
+    Ok(measure(app))
+}
+
+fn scenario_latency_resize(
+    ctx: &egui::Context,
+    app: &mut App,
+) -> anyhow::Result<crate::perf::FrameSummary> {
+    app.route = Route::Home;
+    let start = clock_origin();
+    frame(ctx, app, advance_clock(start), Vec::new());
+    reset_tracker(app);
+    let iterations = latency_iterations().max(4);
+    for i in 0..iterations {
+        let (w, h) = if i % 2 == 0 {
+            (WIDTH - 120.0, HEIGHT - 60.0)
+        } else {
+            (WIDTH - 240.0, HEIGHT - 100.0)
+        };
+        frame_sized(ctx, app, advance_clock(start), Vec::new(), w, h);
+    }
+    let got = latency_samples(Kind::WindowResize);
+    if got != iterations {
+        anyhow::bail!("window resize recorded {got}/{iterations} samples");
     }
     Ok(measure(app))
 }

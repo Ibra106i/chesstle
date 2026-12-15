@@ -202,6 +202,11 @@ pub fn show(
     );
 
     let pointer = ui.ctx().pointer_interact_pos();
+    // A fast drag can cross into a neighbouring square before egui crosses
+    // its drag threshold; the piece to pick up is always under the press.
+    let press_at = ui
+        .input(|i| i.pointer.press_origin())
+        .or(pointer);
     let hovered_square = pointer.and_then(|p| square_at(rect, grid, square, flip, p));
     let now = ui.input(|i| i.time);
 
@@ -474,12 +479,13 @@ pub fn show(
     match mode {
         Mode::Play { .. } => {
             if response.drag_started() {
-                if let Some(from) = pointer.and_then(|p| square_at(rect, grid, square, flip, p)) {
+                if let Some(from) = press_at.and_then(|p| square_at(rect, grid, square, flip, p)) {
                     if let Some((colour, role)) = chess_core::piece_at(game.board(), from) {
                         if colour == game.turn() {
                             state.selected = Some(from);
                             state.drag_from = Some(from);
                             state.drag_piece = Some((colour, role));
+                            crate::perf::latency::reflect(crate::perf::latency::Kind::DragStart);
                         }
                     }
                 }
@@ -515,6 +521,11 @@ pub fn show(
                     if let Some(target) = square_at(rect, grid, square, flip, p) {
                         if target != from {
                             action = resolve(game, from, target, state);
+                            if matches!(action, Some(BoardAction::Move { .. })) {
+                                crate::perf::latency::reflect(
+                                    crate::perf::latency::Kind::DropPlaced,
+                                );
+                            }
                         }
                     }
                 }
@@ -524,7 +535,7 @@ pub fn show(
         }
         Mode::Premove { player } => {
             if response.drag_started() {
-                if let Some(from) = pointer.and_then(|p| square_at(rect, grid, square, flip, p)) {
+                if let Some(from) = press_at.and_then(|p| square_at(rect, grid, square, flip, p)) {
                     if let Some((colour, role)) = chess_core::piece_at(game.board(), from) {
                         if colour == player {
                             state.selected = Some(from);

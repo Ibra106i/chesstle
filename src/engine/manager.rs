@@ -60,12 +60,25 @@ pub struct EngineManager {
     ready: [bool; 2],
     last_error: Option<String>,
     next_id: u64,
+    wake: Option<crate::engine::worker::Wake>,
 }
 
 impl EngineManager {
     /// Start the engine threads. Returns a manager even when no binary was
     /// found, so the UI can show that state without special-casing startup.
     pub fn start(binary: Option<EngineBinary>, mode: EngineMode, options: EngineOptions) -> Self {
+        Self::start_with_wake(binary, mode, options, None)
+    }
+
+    /// Start the engine threads with an optional callback invoked when a
+    /// terminal event (ready, bestmove, crash, …) is sent, so the frame loop
+    /// wakes immediately instead of waiting for its idle repaint timer.
+    pub fn start_with_wake(
+        binary: Option<EngineBinary>,
+        mode: EngineMode,
+        options: EngineOptions,
+        wake: Option<crate::engine::worker::Wake>,
+    ) -> Self {
         let (event_tx, events) = std::sync::mpsc::channel();
         let mut manager = Self {
             opponent: None,
@@ -78,6 +91,7 @@ impl EngineManager {
             ready: [false; 2],
             last_error: None,
             next_id: 1,
+            wake,
         };
         if let Some(binary) = binary {
             manager.binary = Some(binary);
@@ -97,6 +111,7 @@ impl EngineManager {
             EngineRole::Opponent,
             options.clone(),
             self.event_tx.clone(),
+            self.wake.clone(),
         ) {
             Ok((tx, _handle)) => self.opponent = Some(tx),
             Err(e) => {
@@ -117,6 +132,7 @@ impl EngineManager {
                     EngineRole::Coach,
                     coach_options,
                     self.event_tx.clone(),
+                    self.wake.clone(),
                 ) {
                     Ok((tx, _handle)) => self.coach = Some(tx),
                     Err(e) => {

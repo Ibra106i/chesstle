@@ -59,9 +59,11 @@ pub struct CatalogUi {
     pub favourites: HashSet<i64>,
     pub fav_loaded: bool,
     pub replays: HashMap<i64, Option<Replay>>,
-    /// In-flight PGN replay parses (one per visible row without a cached final
-    /// position); finished results land in `replays`.
-    replay_jobs: Vec<(i64, Job<Option<Replay>>)>,
+    /// Catalog rows being read on a worker for the first load or a reload.
+    rows_job: Option<Job<Result<Vec<CatalogRow>, String>>>,
+    /// In-flight PGN replay parses, batched per frame for the visible rows
+    /// without a cached final position; finished results land in `replays`.
+    replay_jobs: Vec<(Vec<i64>, Job<Result<Vec<(i64, Option<Replay>)>, String>>)>,
     replay_pending: HashSet<i64>,
     replay_requests: Vec<i64>,
     /// Saved favourites loaded off the interface thread (JSON parse).
@@ -133,6 +135,7 @@ impl Default for CatalogUi {
             favourites: HashSet::new(),
             fav_loaded: false,
             replays: HashMap::new(),
+            rows_job: None,
             replay_jobs: Vec::new(),
             replay_pending: HashSet::new(),
             replay_requests: Vec::new(),
@@ -172,25 +175,16 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     let profile = app.active_profile;
     let mut state = std::mem::take(&mut app.catalog_ui);
 
-    if !state.loaded {
-        match app.db.catalog_rows(profile) {
-            Ok(rows) => {
-                state.rows = rows;
-                state.rows_rev = state.rows_rev.wrapping_add(1);
-                state.error = None;
-                state.loaded = true;
-                let ids: HashSet<i64> = state.rows.iter().map(|r| r.id).collect();
-                state.selected.retain(|id| ids.contains(id));
-                state.replays.retain(|id, _| ids.contains(id));
-            }
-            Err(e) => {
-                state.error = Some(format!("Could not read the catalog: {e}"));
-                state.loaded = true;
-            }
-        }
+    if !state.loaded && state.rows_job.is_none() {
+        state.loaded = true;
+        state.error = None;
+        state.rows_job = Some(app.db_job(move |db| {
+            db.catalog_rows(profile)
+                .map_err(|e| format!("Could not read the catalog: {e}"))
+        }));
     }
     // Pump finished worker results before the view cache is refreshed so new
-    // favourites and replays appear in the same frame they arrive.
+    // rows, favourites and replays appear in the same frame they arrive.
     pump_catalog_jobs(app, &mut state);
     if !state.fav_loaded {
         state.fav_loaded = true;
@@ -254,6 +248,20 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     if state.error.is_some() && state.rows.is_empty() {
         let message = state.error.clone().unwrap_or_default();
         error_banner(ui, &theme, &message, &mut actions);
+    } else if state.rows.is_empty() && state.rows_job.is_some() {
+        widgets::card(ui, &theme, 24.0, |ui| {
+            ui.set_min_height(140.0);
+            ui.vertical_centered(|ui| {
+                ui.add_space(26.0);
+                ui.spinner();
+                ui.add_space(10.0);
+                ui.label(
+                    RichText::new("Loading your games…")
+                        .font(fonts::heading(14.0))
+                        .color(theme.text_dim.c()),
+                );
+            });
+        });
     } else if state.rows.is_empty() {
         widgets::card(ui, &theme, 24.0, |ui| {
             ui.set_min_height(190.0);
@@ -342,6 +350,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         state.notice = None;
     }
     if actions.retry {
+        state.rows_job = None;
         state.loaded = false;
         state.error = None;
     }
@@ -358,27 +367,43 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     }
     pump_catalog_jobs(app, &mut state);
 
-    // Start PGN replay parses for rows that asked for one this frame.
+    // Start PGN replay parses for rows that asked for one this frame. One
+    // worker job opens the database once for the whole batch instead of once
+    // per visible row.
     let requests = std::mem::take(&mut state.replay_requests);
     if !requests.is_empty() {
-        let mut started = Vec::new();
+        let mut batch = Vec::new();
         for id in requests {
             if state.replay_pending.contains(&id) || state.replays.contains_key(&id) {
                 continue;
             }
-            let Some(pgn) = state
-                .rows
-                .iter()
-                .find(|r| r.id == id)
-                .map(|r| r.pgn.clone())
-            else {
+            if !state.rows.iter().any(|r| r.id == id) {
                 continue;
-            };
-            state.replay_pending.insert(id);
-            let job = app.io_job(move || replay_final(&pgn));
-            started.push((id, job));
+            }
+            if !batch.contains(&id) {
+                batch.push(id);
+            }
         }
-        state.replay_jobs.extend(started);
+        if !batch.is_empty() {
+            for id in &batch {
+                state.replay_pending.insert(*id);
+            }
+            let work_ids = batch.clone();
+            let job = app.db_job(move |db| {
+                Ok(work_ids
+                    .into_iter()
+                    .map(|id| {
+                        let replay = db
+                            .game_pgn(profile, id)
+                            .ok()
+                            .flatten()
+                            .and_then(|pgn| replay_final(&pgn));
+                        (id, replay)
+                    })
+                    .collect())
+            });
+            state.replay_jobs.push((batch, job));
+        }
     }
 
     let review = actions.review;
@@ -414,6 +439,22 @@ fn start_favourites_save(app: &mut App, state: &mut CatalogUi, favourites: HashS
 
 /// Apply finished favourites, queue and replay results.
 fn pump_catalog_jobs(app: &mut App, state: &mut CatalogUi) {
+    if let Some(job) = state.rows_job.as_mut() {
+        if let Some(result) = job.poll() {
+            state.rows_job = None;
+            match result {
+                Ok(rows) => {
+                    state.rows = rows;
+                    state.rows_rev = state.rows_rev.wrapping_add(1);
+                    state.error = None;
+                    let ids: HashSet<i64> = state.rows.iter().map(|r| r.id).collect();
+                    state.selected.retain(|id| ids.contains(id));
+                    state.replays.retain(|id, _| ids.contains(id));
+                }
+                Err(e) => state.error = Some(e),
+            }
+        }
+    }
     if let Some(job) = state.fav_save_job.as_mut() {
         if let Some(result) = job.poll() {
             state.fav_save_job = None;
@@ -438,6 +479,7 @@ fn pump_catalog_jobs(app: &mut App, state: &mut CatalogUi) {
                     app.toast(msg.clone(), false);
                     state.notice = Some(msg);
                     state.selected.clear();
+                    state.rows_job = None;
                     state.loaded = false;
                 }
                 Err(e) => {
@@ -450,9 +492,22 @@ fn pump_catalog_jobs(app: &mut App, state: &mut CatalogUi) {
     let mut i = 0;
     while i < state.replay_jobs.len() {
         if let Some(result) = state.replay_jobs[i].1.poll() {
-            let (id, _) = state.replay_jobs.remove(i);
-            state.replay_pending.remove(&id);
-            state.replays.insert(id, result);
+            let (ids, _) = state.replay_jobs.remove(i);
+            for id in &ids {
+                state.replay_pending.remove(id);
+            }
+            match result {
+                Ok(done) => {
+                    for (id, replay) in done {
+                        state.replays.insert(id, replay);
+                    }
+                }
+                Err(_) => {
+                    for id in ids {
+                        state.replays.insert(id, None);
+                    }
+                }
+            }
         } else {
             i += 1;
         }
@@ -1711,7 +1766,6 @@ mod tests {
             opening: opening.into(),
             played_at: Some(day),
             imported_at: day,
-            pgn: String::new(),
             account_username: Some("me".into()),
             accuracy_white: None,
             accuracy_black: None,

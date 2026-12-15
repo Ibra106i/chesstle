@@ -402,6 +402,91 @@ with visible loading states, and proved by a debug guard.
   - D32 is superseded by D38–D41; the README now documents
     `cargo run --release` and the debug guard workflow.
 
+## Phase 6 — input→presented latency and 10,000-game catalog (brief item 4)
+
+**Latency probe.** `src/perf/latency.rs` timestamps each interaction from the
+input batch reaching the app (`App::raw_input_hook` natively; `capture_input`
+in the headless harness) to the end of the frame that reflects it and its
+present. Headless "present" is marked after tessellation; natively it is the
+exit of eframe's `swap_buffers` profiling span, captured by `SwapLayer`. OS
+input-queue time before winit delivers the event is outside the process and
+not measurable here; native swap spans measure the CPU swap/frame-callback
+wait, not physical monitor light-up (D42–D43).
+
+**Native X11 run** (debug build, `env -u WAYLAND_DISPLAY DISPLAY=:0`, 1440×920
+window, XTest synthetic input through `/tmp/xlat.py`: sidebar navigation,
+cancelled drags, 1.e4 + bot reply, arrow browsing, reset+1.e4 ×4, 12 sidebar
+clicks, 12 window resizes, clean `WM_DELETE_WINDOW` close; ThinkDelay Off;
+`/tmp/ct-native.txt`):
+
+| Path | Samples | p50 ms | p95 ms | p99 ms | ≤2 frames @60 Hz (33.3 ms) |
+|---|---:|---:|---:|---:|---|
+| arrow key → board step | 20 | 2.055 | 5.516 | 6.862 | pass |
+| mouse press → drag start drawn | 12 | 19.099 | 20.967 | 20.967 | pass (p95) |
+| drop → piece placed | 6 | 3.198 | 7.004 | 7.004 | pass |
+| click → bot reply drawn (total) | 6 | 1221.644 | 1225.154 | 1225.154 | engine-bound |
+| click → bot reply drawn (draw step) | 6 | 4.302 | 7.168 | 7.168 | pass |
+| sidebar click → screen drawn | 13 | 4.228 | 22.162 | 22.162 | pass |
+| window resize → frame drawn | 12 | 3.539 | 7.834 | 7.834 | pass |
+| `swap_buffers` span | 600 | 0.324 | 3.156 | 10.604 | max 12.586 ms |
+
+**Headless release harness** (`CT_PERF_SCENARIOS=latency_*`,
+`CT_PERF_LATENCY_SAMPLES=30`, `CT_PERF_BOT_SAMPLES=5`; `/tmp/ct-lat-rel.txt`):
+
+| Path | Samples | p50 ms | p95 ms | p99 ms |
+|---|---:|---:|---:|---:|
+| arrow_step | 30 | 2.106 | 20.044 | 53.739 |
+| drag_start | 30 | 1.043 | 7.105 | 7.257 |
+| drop_placed | 30 | 1.187 | 10.951 | 15.776 |
+| click_bot_reply | 5 | 1212.916 | 1217.031 | 1217.031 |
+| bot_reply_draw | 5 | 0.823 | 1.710 | 1.710 |
+| sidebar_click | 30 | 5.067 | 13.069 | 20.506 |
+| window_resize | 30 | 0.654 | 3.742 | 5.779 |
+
+Headless debug numbers (`/tmp/ct-lat.txt`): arrow 30 p50 6.129/p99 64.876,
+drag 30 p50 1.882/p99 5.485, drop 30 p50 3.493/p99 21.083, bot draw 5 p50
+1.296/p95 7.223, sidebar 30 p50 9.871/p99 161.637, resize 30 p50 1.248/p99
+6.214. The headless p99 outliers are poll/tick scheduling artefacts of the
+unpaced harness (it feeds frames as fast as possible); the native paced run is
+the reference. Every UI-driven path is inside 2 frames at 60 Hz on the native
+run; the bot reply is dominated by Stockfish's ~1.22 s search (ThinkDelay Off),
+and its draw step is 4.3 ms p50 once the event arrives (the engine wake
+callback makes the event draw on the next frame).
+
+**Fast-drag fix.** Board drag start now resolves the pressed square from
+`press_origin()` with fallback to the pointer (D45); a fast drag that crosses
+egui's threshold after leaving the square starts from the pressed piece.
+
+**Vsync / present / repaint ordering findings.** `main.rs` already runs Glow
+with `vsync: true` and `multisampling: 0`; X11 uses `SwapInterval::Wait(1)`,
+Wayland uses `DontWait` + `pre_present_notify` frame callbacks. Repaint
+scheduling: input events wake the loop directly; engine terminal events now
+call `ctx.request_repaint()`; `Info` lines stay frame-paced (`poll_bounded`);
+idle screens stay at the periodic timer (idle Home paint cost p50 0.4 ms). A
+quiet `RUST_LOG=warn,chess_trainer=info` disables eframe's INFO `swap_buffers`
+span, so native latency runs keep the default filter.
+
+**10,000-game fixture.** `tools/make_catalog_fixture.py` produced a
+deterministic 10,591-row DB (592 real + 10,000 synthetic games, 18 MB, ids
+593..10592). Same-fixture release measurements (`catalog_open`,
+`scroll_catalog`, 300 frames, `/usr/bin/time -v`):
+
+| Metric | BEFORE (`45cc7f9` + scenario) | AFTER |
+|---|---:|---:|
+| Catalog open (wait loop) | 1632.2 ms | 170.3 ms |
+| Painted frames during open | 1 (frozen) | 86 |
+| Peak RSS | 67,380 kB | 54,624 kB |
+| `catalog_open` frame p50 / p95 / p99 | 1.360 / 5.329 / 6.597 ms | 1.122 / 2.803 / 3.874 ms |
+| `catalog_open` UI ms / DB queries per frame | 1.196 / 0.00 | 0.393 / 0.29 |
+| `scroll_catalog` frame p50 / p95 / p99 | 1.086 / 4.935 / 5.988 ms | 1.042 / 2.264 / 3.000 ms |
+| `scroll_catalog` UI ms / DB queries per frame | 0.685 / 0.00 | 0.715 / 0.10 |
+
+The open figure includes the harness's 1 ms poll sleep per wait iteration;
+the 86 painted frames and the lower p99 are the responsiveness evidence.
+`CatalogRow` no longer holds PGN text, rows load on the worker pool behind a
+spinner, and visible-row PGN replays are fetched in one batched DB job per
+frame (D46–D47).
+
 ## P3 backlog / remaining broken or unverified
 
 1. **Resolved in Phase 3 (item 3)**: file/PNG/JSON/PGN and DB work has been

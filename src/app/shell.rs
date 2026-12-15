@@ -474,8 +474,13 @@ fn nav_item(app: &mut App, ui: &mut egui::Ui, route: Route, compact: bool) {    
         );
     }
 
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(egui::Id::unique(("nav-item-rect", route)), rect);
+    });
     if resp.clicked() {
+        crate::perf::latency::start_from_frame_input(crate::perf::latency::Kind::SidebarClick);
         app.navigate(route, ui.ctx());
+        crate::perf::latency::reflect(crate::perf::latency::Kind::SidebarClick);
     }
     if resp.has_focus() {
         ui.painter().rect_stroke(

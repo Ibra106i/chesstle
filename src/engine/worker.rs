@@ -4,6 +4,7 @@
 //! changes, starting searches, cancelling them, and noticing that the process
 //! died. The UI only ever posts commands and drains events.
 
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -88,13 +89,38 @@ pub enum WorkerCommand {
 ///
 /// `role` is the worker's primary role; in single-engine mode the other role's
 /// jobs are routed here too and still report their own role in events.
+pub type Wake = Arc<dyn Fn() + Send + Sync>;
+
+/// Wraps the engine event channel so terminal events wake the interface
+/// immediately instead of waiting for the next periodic repaint. Info lines
+/// are progress updates and stay on the frame-paced path.
+#[derive(Clone)]
+struct EventSink {
+    tx: Sender<EngineEvent>,
+    wake: Option<Wake>,
+}
+
+impl EventSink {
+    fn send(&self, event: EngineEvent) {
+        let terminal = !matches!(event, EngineEvent::Info { .. });
+        let _ = self.tx.send(event);
+        if terminal {
+            if let Some(wake) = &self.wake {
+                wake();
+            }
+        }
+    }
+}
+
 pub fn spawn(
     binary: EngineBinary,
     role: EngineRole,
     options: EngineOptions,
     events: Sender<EngineEvent>,
+    wake: Option<Wake>,
 ) -> std::io::Result<(Sender<WorkerCommand>, JoinHandle<()>)> {
     let (tx, rx) = std::sync::mpsc::channel();
+    let events = EventSink { tx: events, wake };
     let handle = std::thread::Builder::new()
         .name(format!("stockfish-{:?}", role))
         .spawn(move || run(binary, role, options, rx, events))?;
@@ -135,7 +161,7 @@ fn run(
     role: EngineRole,
     mut options: EngineOptions,
     commands: Receiver<WorkerCommand>,
-    events: Sender<EngineEvent>,
+    events: EventSink,
 ) {
     let mut recovery = Recovery::new();
 
@@ -297,7 +323,7 @@ fn session(
     process: &mut EngineProcess,
     info: &EngineInfo,
     commands: &Receiver<WorkerCommand>,
-    events: &Sender<EngineEvent>,
+    events: &EventSink,
     options: &mut EngineOptions,
 ) -> SessionEnd {
     let mut searching: Option<(EngineRole, u64)> = None;
@@ -473,7 +499,7 @@ fn start_with_width(
     request: &AnalyzeRequest,
     options: &mut EngineOptions,
     searching: &mut Option<(EngineRole, u64)>,
-    events: &Sender<EngineEvent>,
+    events: &EventSink,
 ) -> Option<()> {
     if let Some(width) = request.multipv {
         if width != options.multipv {
@@ -490,7 +516,7 @@ fn start(
     role: EngineRole,
     request: &AnalyzeRequest,
     searching: &mut Option<(EngineRole, u64)>,
-    events: &Sender<EngineEvent>,
+    events: &EventSink,
 ) {
     if let Err(e) = process.send(&request.position_command()) {
         let _ = events.send(EngineEvent::Warning {

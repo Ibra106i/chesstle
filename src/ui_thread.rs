@@ -16,7 +16,9 @@
 //! directly; file-backed runs always execute the guarded code on workers or
 //! outside a frame.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
+#[cfg(debug_assertions)]
+use std::cell::RefCell;
 
 thread_local! {
     static UI_DEPTH: Cell<u32> = const { Cell::new(0) };

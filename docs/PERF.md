@@ -113,3 +113,54 @@ Every measured scenario is well below the 16.7 ms p99 (1080p, 60 fps) target in
 the UI-thread harness. Drag pick-up and drops, move display, review opening and
 screen switches no longer make blocking DB/engine/explorer calls on the UI
 thread; all per-frame DB counts are 0.00 in the fixture run.
+
+
+## Input → presented latency (brief item 4)
+
+Instrumentation: `src/perf/latency.rs` (D42–D43). Start = input batch reaches
+the app (OS/winit queue before this is outside the process). End = end of the
+frame reflecting the interaction + present: natively the exit of eframe's
+`swap_buffers` span (CPU swap/frame-callback wait, not monitor light-up);
+headless the mark after tessellation. `CT_LATENCY_OUT` dumps summaries.
+Native run: X11 debug build, 1440×920, XTest input, clean WM_DELETE close.
+
+| Path | Native p50 | Native p95 | Native p99 | Release harness p50 | Release p99 |
+|---|---:|---:|---:|---:|---:|
+| arrow key → board step | 2.055 | 5.516 | 6.862 | 2.106 | 53.739 |
+| press → drag start drawn | 19.099 | 20.967 | 20.967 | 1.043 | 7.257 |
+| drop → piece placed | 3.198 | 7.004 | 7.004 | 1.187 | 15.776 |
+| click → bot reply drawn (total) | 1221.644 | 1225.154 | 1225.154 | 1212.916 | 1217.031 |
+| click → bot reply drawn (draw step) | 4.302 | 7.168 | 7.168 | 0.823 | 1.710 |
+| sidebar click → screen drawn | 4.228 | 22.162 | 22.162 | 5.067 | 20.506 |
+| window resize → frame drawn | 3.539 | 7.834 | 7.834 | 0.654 | 5.779 |
+| `swap_buffers` span | 0.324 | 3.156 | 10.604 (max 12.586) | n/a | n/a |
+
+All UI-driven paths are ≤2 frames at 60 Hz (33.3 ms) on the paced native run;
+the bot reply total is Stockfish's ~1.22 s search with ThinkDelay Off, and the
+draw step after the engine event arrives is 4.3 ms p50 (terminal engine events
+wake the loop via `ctx.request_repaint()`). Headless p99 outliers are unpaced
+harness scheduling artefacts; headless debug numbers are in `docs/AUDIT.md`.
+Present mode: Glow + `vsync: true`, `multisampling: 0`; X11 `SwapInterval::Wait(1)`,
+Wayland `DontWait` + `pre_present_notify`. Honest limits: physical display
+presentation and OS input-queue latency are not observable from inside eframe
+0.38.
+
+## 10,000-game catalog fixture (brief item 4)
+
+Fixture: `tools/make_catalog_fixture.py` (deterministic; 592 real + 10,000
+synthetic games = 10,591 rows, 18 MB). Same fixture, release binary, 300
+frames:
+
+| Metric | BEFORE | AFTER |
+|---|---:|---:|
+| Catalog open | 1632.2 ms, 1 painted frame (frozen) | 170.3 ms, 86 painted frames |
+| Peak RSS | 67,380 kB | 54,624 kB |
+| `catalog_open` p50/p95/p99 | 1.360 / 5.329 / 6.597 ms | 1.122 / 2.803 / 3.874 ms |
+| `scroll_catalog` p50/p95/p99 | 1.086 / 4.935 / 5.988 ms | 1.042 / 2.264 / 3.000 ms |
+| `scroll_catalog` UI / DB per frame | 0.685 ms / 0.00 | 0.715 ms / 0.10 |
+
+BEFORE = detached `45cc7f9` worktree with only `catalog_open`/scroll-wait
+scenario edits. `CatalogRow` dropped `pgn`, `catalog_rows` is uncached, rows
+load on the worker pool, and visible-row PGN replays are one batched DB job
+per frame. Open time includes the harness's 1 ms poll sleep per wait
+iteration; the painted-frame count and p99 are the responsiveness evidence.
