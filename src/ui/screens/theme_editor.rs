@@ -23,6 +23,10 @@ pub struct EditorState {
     pub export_open: bool,
     pub export_text: String,
     pub last_error: Option<String>,
+    /// Off-thread JSON export/import work plus its visible loading label.
+    export_job: Option<crate::jobs::Job<Result<String, String>>>,
+    import_job: Option<crate::jobs::Job<Result<Theme, String>>>,
+    pub busy: Option<&'static str>,
 }
 
 /// Accessors so the token grid stays declarative and every token named in the
@@ -53,6 +57,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     let theme = app.theme().clone();
     let mut state = app
         .take_editor_state();
+    pump_editor_jobs(app, &mut state, ui.ctx());
 
     page_header(
         ui,
@@ -89,9 +94,13 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                 state.rename_buffer = Some(app.themes.current().name.clone());
             }
             if widgets::button(ui, &theme, "Export JSON", ButtonKind::Ghost).clicked() {
-                state.export_text = serde_json::to_string_pretty(app.themes.current())
-                    .unwrap_or_else(|e| format!("serialisation failed: {e}"));
-                state.export_open = true;
+                let current = app.themes.current().clone();
+                state.busy = Some("Exporting theme JSON…");
+                state.export_job = Some(app.io_job(move || {
+                    serde_json::to_string_pretty(&current)
+                        .map_err(|e| format!("serialisation failed: {e}"))
+                }));
+                pump_editor_jobs(app, &mut state, ui.ctx());
             }
             if widgets::button(ui, &theme, "Import JSON", ButtonKind::Ghost).clicked() {
                 state.import_open = true;
@@ -120,6 +129,14 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         if let Some(err) = &state.last_error {
             ui.add_space(6.0);
             ui.label(RichText::new(err).font(FontId::proportional(11.5)).color(theme.bad.c()));
+        }
+        if let Some(label) = state.busy {
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(label)
+                    .font(FontId::proportional(11.5))
+                    .color(theme.accent.c()),
+            );
         }
     });
 
@@ -318,25 +335,15 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                 widgets::text_area(ui, &theme, &mut import, 14, fonts::mono(11.0), width);
                 ui.horizontal(|ui| {
                     if widgets::button(ui, &theme, "Validate and import", ButtonKind::Primary).clicked() {
-                        match serde_json::from_str::<Theme>(&import) {
-                            Ok(mut t) => match t.validate() {
-                                Ok(()) => {
-                                    t.builtin = false;
-                                    app.themes.themes.push(t);
-                                    app.themes.active = app.themes.themes.len() - 1;
-                                    apply_and_save(app, ui.ctx());
-                                    app.toast("Theme imported", false);
-                                    state.import_open = false;
-                                    state.import_text.clear();
-                                }
-                                Err(e) => {
-                                    state.last_error = Some(e);
-                                }
-                            },
-                            Err(e) => {
-                                state.last_error = Some(format!("Invalid theme JSON: {e}"));
-                            }
-                        }
+                        let text = import.clone();
+                        state.busy = Some("Validating theme JSON…");
+                        state.import_job = Some(app.io_job(move || {
+                            let mut t = serde_json::from_str::<Theme>(&text)
+                                .map_err(|e| format!("Invalid theme JSON: {e}"))?;
+                            t.validate()?;
+                            t.builtin = false;
+                            Ok(t)
+                        }));
                     }
                 });
             });
@@ -346,6 +353,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         state.import_text = import;
     }
 
+    pump_editor_jobs(app, &mut state, ui.ctx());
     app.store_editor_state(state);
 }
 
@@ -419,8 +427,43 @@ fn from_color32(c: Color32) -> Rgba {
 
 fn apply_and_save(app: &mut App, ctx: &egui::Context) {
     app.themes.apply(ctx);
-    crate::app::persist_theme(&app.db, app.active_profile, &app.themes);
+    app.persist_theme_async();
     ctx.request_repaint();
+}
+
+/// Apply finished off-thread JSON export/import work.
+fn pump_editor_jobs(app: &mut App, state: &mut EditorState, ctx: &egui::Context) {
+    if let Some(job) = state.export_job.as_mut() {
+        if let Some(result) = job.poll() {
+            state.export_job = None;
+            state.busy = None;
+            match result {
+                Ok(text) => {
+                    state.export_text = text;
+                    state.export_open = true;
+                }
+                Err(e) => state.last_error = Some(e),
+            }
+        }
+    }
+    if let Some(job) = state.import_job.as_mut() {
+        if let Some(result) = job.poll() {
+            state.import_job = None;
+            state.busy = None;
+            match result {
+                Ok(t) => {
+                    app.themes.themes.push(t);
+                    app.themes.active = app.themes.themes.len() - 1;
+                    apply_and_save(app, ctx);
+                    app.toast("Theme imported", false);
+                    state.import_open = false;
+                    state.import_text.clear();
+                    state.last_error = None;
+                }
+                Err(e) => state.last_error = Some(e),
+            }
+        }
+    }
 }
 
 /// Re-exported so the editor can be opened directly from other screens later.

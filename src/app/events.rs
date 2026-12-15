@@ -31,6 +31,7 @@ impl EngineEventCoalescer {
         self.last_info_flush = None;
     }
 
+    #[cfg(test)]
     pub fn pending_len(&self) -> usize {
         self.pending_info.len()
     }

@@ -490,6 +490,7 @@ impl AnalysisTree {
 
     /// Load a PGN document: the first game's tree, plus any moves that failed.
     pub fn from_pgn(pgn: &str) -> Result<(Self, Vec<String>), String> {
+        crate::ui_thread_guard!("AnalysisTree::from_pgn");
         let games = super::pgn_tree::parse_annotated(pgn).map_err(|e| e.to_string())?;
         let first = games.first().ok_or("the PGN contains no game")?;
         Ok(Self::from_annotated(first))

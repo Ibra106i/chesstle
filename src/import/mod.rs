@@ -388,6 +388,7 @@ impl ImportFilters {
 
     /// The stored form, so a profile's filters survive a restart.
     pub fn to_json(&self) -> String {
+        crate::ui_thread_guard!("filters JSON encode");
         let colour = match self.colour {
             Some(Color::White) => "white",
             Some(Color::Black) => "black",
@@ -416,6 +417,7 @@ impl ImportFilters {
 
     /// Read a stored set, falling back to "no filters" for anything unreadable.
     pub fn from_json(text: &str) -> Self {
+        crate::ui_thread_guard!("filters JSON parse");
         let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
             return Self::default();
         };

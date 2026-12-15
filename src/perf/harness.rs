@@ -279,6 +279,13 @@ fn open_review_screen(app: &mut App, id: i64) -> anyhow::Result<()> {
     let mut screen = ReviewScreen::default();
     screen.refresh_games(app);
     screen.open_game(app, id);
+    for _ in 0..400 {
+        screen.poll_io(app);
+        if screen.open_job.is_none() && !screen.opening {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     if screen.view.is_none() {
         anyhow::bail!("review game {id} did not open a stored view: {:?}", screen.error);
     }

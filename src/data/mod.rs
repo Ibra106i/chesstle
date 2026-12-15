@@ -55,6 +55,7 @@ pub struct Profile {
 
 impl Db {
     pub fn open(path: &Path) -> Result<Self> {
+        crate::ui_thread_guard!("Db::open (filesystem and schema)");
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).context("creating database directory")?;
         }
@@ -104,7 +105,14 @@ impl Db {
         {
             return Ok(hit.clone());
         }
-        let value = load(&self.conn)?;
+        // A cache miss is a cheap read-model query, not a screen write or
+        // one-off parse. It is allowed on the interface thread (and warms the
+        // cache for every following frame); deliberate writes and uncached
+        // reads still trip the guard through the SQLite trace hook.
+        let value = {
+            let _suspend = crate::ui_thread::suspend_ui_thread();
+            load(&self.conn)?
+        };
         self.query_cache
             .borrow_mut()
             .insert(key, Box::new(value.clone()));
@@ -121,6 +129,7 @@ impl Db {
             TraceEventCodes::SQLITE_TRACE_STMT | TraceEventCodes::SQLITE_TRACE_PROFILE,
             Some(|evt: TraceEvent<'_>| match evt {
                 TraceEvent::Stmt(_, sql) => {
+                    crate::ui_thread_guard!("SQL statement on the interface thread");
                     crate::perf::count_db_query();
                     let keyword = sql
                         .trim_start()
@@ -168,6 +177,7 @@ impl Db {
     }
 
     fn migrate(&mut self) -> Result<()> {
+        crate::ui_thread_guard!("Db::migrate (schema)");
         let version: i64 =
             self.conn
                 .query_row("PRAGMA user_version", [], |r| r.get(0))?;

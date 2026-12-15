@@ -150,6 +150,7 @@ impl BotFile {
     /// Parse and validate an imported file. Nothing is written until the
     /// caller has a valid draft.
     pub fn parse(json: &str) -> Result<BotFile, String> {
+        crate::ui_thread_guard!("bot file JSON parse");
         let file: BotFile =
             serde_json::from_str(json).map_err(|e| format!("Not a bot file: {e}"))?;
         if file.format != BOT_FILE_FORMAT {

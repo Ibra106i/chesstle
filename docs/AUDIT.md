@@ -359,15 +359,59 @@ paint and tessellation; GPU upload/present excluded):
 `docs/PERF.md`. BEFORE Home issued 5.00 DB queries/frame; AFTER is 0.00
 queries/frame and 0.000 texture uploads/frame in every scenario.
 
+## Phase 3 — UI-thread I/O removed (brief item 3)
+
+The follow-up brief required every remaining file, PGN, JSON, avatar, image
+and database operation on the interface thread to move to worker threads,
+with visible loading states, and proved by a debug guard.
+
+- **Worker layer.** `src/jobs.rs` adds a lazy fixed `WorkerPool` (`ct-io-N`,
+  1–4 threads), a single-thread ordered pool used for settings writes and as
+  the queue I/O executor, and `Job<T>` with a typed mpsc result channel polled
+  without blocking. `App::db_job`/`io_job`/`queue_db_job` open their own `Db`
+  connection on the worker for file-backed databases; `:memory:` (used by
+  unit tests) falls back synchronously under `suspend_ui_thread()`.
+- **Conversions.** Live game (save, reopen, export, coach/ladder payloads,
+  recent saved-games list, clipboard PGN paste), game review (stored-review
+  open and PGN parse, pending start, free-board PGN/FEN import, explorer
+  refresh, saved `ReviewConfig`), review queue (filters read/parse and every
+  command: start, start-one, stop, enqueue, clear finished, remove; stale
+  commands discarded by epoch), calibration (start run, report apply, anchor
+  write/clear, history read + report JSON parse, map export/import), bot
+  builder (load, import, upload, export, save; avatar decode/crop/resize/PNG
+  encode on workers with coalesced generation-tagged rebakes), accounts
+  (profile switch preparation/create/rename/delete), settings piece-set
+  import/reset, theme-editor JSON import/export, navigation route persistence,
+  audio synthesis/playback (`ct-sound`), piece SVG rasterisation
+  (`ct-pieces`). Every converted path renders a loading chip or line and
+  disables the triggering button while in flight.
+- **UI-thread guard.** `src/ui_thread.rs` marks the interface thread during
+  `App::draw`; `ui_thread_guard!` is called from `Db::open`/`migrate`, the
+  SQLite trace hook, PGN/JSON parsers, resvg, settings/theme/piece/bot file
+  I/O, audio/engine discovery, image decode/encode and network GET. Debug
+  builds log a backtrace on the first trip per frame and (with
+  `CT_UI_GUARD_PANIC=1`) panic at frame end. Exemptions and deliberate
+  `suspend_ui_thread()` sites (in-memory `Db::cached` misses, bootstrap
+  profile lookup, test/screenshot harness) are recorded in D39.
+- **Evidence.**
+  - `cargo test --bin chess-trainer`: 386 passed, 0 failed, 5 ignored
+    (3.91 s), after every screen conversion.
+  - `cargo build`: 0 warnings.
+  - Full unfiltered debug screen sweep with `CT_UI_GUARD_PANIC=1` against a
+    copy of the 592-game audit DB: exit 0, 22 screenshots, 0 guard trips.
+  - D32 is superseded by D38–D41; the README now documents
+    `cargo run --release` and the debug guard workflow.
+
 ## P3 backlog / remaining broken or unverified
 
-1. **Not fixed (P2)**: move explicit file/PNG/JSON/PGN import-export and review
-   PGN parse off the UI thread (see list above). Bounded and user-triggered,
-   but strict spec wording "no file/PGN work on UI thread" is not fully met.
+1. **Resolved in Phase 3 (item 3)**: file/PNG/JSON/PGN and DB work has been
+   moved off the interface thread; the debug guard sweep is clean. Remaining
+   guard exemptions are deliberate and listed in D39.
 2. **Not fixed (P3)**: language preference only English; duplicate
    `class_colour`; profile-scope parameter for review helper queries;
    `selectable_label` styling inside ComboBox popups; crate-wide clippy
-   `-D warnings` cleanup; `pending_len` dead-code warning.
+   `-D warnings` cleanup. (`pending_len` dead-code warning was removed in
+   item 3 by making it test-only.)
 3. **Unverified**: display-presented FPS/latency on a real GPU with vsync
    (headless harness cannot measure present/compositor); multi-monitor HiDPI
    visual inspection; native dialog behaviour on Windows/macOS; tablebase

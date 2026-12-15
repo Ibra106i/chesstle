@@ -170,6 +170,7 @@ fn write_line(out: &mut String, moves: &[AnnotatedMove], start_ply: usize, varia
 
 /// Read every game in a PGN file with its comments, NAGs and variations.
 pub fn parse_annotated(pgn: &str) -> Result<Vec<AnnotatedGame>, CoreError> {
+        crate::ui_thread_guard!("parse_annotated (PGN parse)");
     /// One open line. The first frame is the mainline; each `(` pushes another.
     #[derive(Default)]
     struct Frame {

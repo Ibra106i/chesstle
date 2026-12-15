@@ -25,6 +25,7 @@ use crate::import::lichess::StreamFormat;
 use crate::import::sync::AccountTarget;
 use crate::import::worker::{SyncJob, SyncRequest};
 use crate::import::{ImportFilters, Platform, PlayerResult, TimeClass, validate_username};
+use crate::jobs::Job;
 use crate::ui::widgets::{self, ButtonKind};
 
 /// The Lichess token, stored per profile and never written to a log or a run.
@@ -57,6 +58,37 @@ pub struct AccountsUi {
     pub max_games_text: String,
     pub opening_text: String,
     pub notice: Option<String>,
+    /// Saved filters/format/token loaded on a worker (DB + JSON parse).
+    seed_job: Option<Job<Result<SeedData, String>>>,
+    /// The one blocking action in flight (link, unlink, token, filters, queue).
+    action_job: Option<Job<Result<AccountsDone, String>>>,
+    action_kind: Option<ActionKind>,
+    busy: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+enum ActionKind {
+    Link,
+    Unlink,
+    Token,
+    Format,
+    Filters,
+    Queue,
+}
+
+struct SeedData {
+    filters: ImportFilters,
+    format: StreamFormat,
+    token: String,
+}
+
+enum AccountsDone {
+    Linked(String),
+    Unlinked { label: String },
+    TokenSaved { cleared: bool },
+    FormatSaved,
+    FiltersSaved,
+    Queued(usize),
 }
 
 impl AccountsUi {
@@ -68,22 +100,113 @@ impl AccountsUi {
         }
     }
 
-    /// Read the stored filters and token once, then keep the text fields in
-    /// step with the structured filters.
-    fn seed(&mut self, app: &App) {
+    /// Read the stored filters and token once, off the interface thread: the
+    /// JSON parse is blocking work.
+    fn seed(&mut self, app: &mut App) {
         if self.seeded {
             return;
         }
         self.seeded = true;
-        if let Ok(Some(text)) = app.db.get_setting(app.active_profile, FILTERS_KEY) {
-            self.filters = ImportFilters::from_json(&text);
-        }
-        if let Ok(Some(text)) = app.db.get_setting(app.active_profile, FORMAT_KEY) {
-            if text == StreamFormat::Pgn.accept() {
-                self.format = StreamFormat::Pgn;
+        let profile = app.active_profile;
+        self.seed_job = Some(app.db_job(move |db| {
+            let filters = db
+                .get_setting(profile, FILTERS_KEY)
+                .ok()
+                .flatten()
+                .map(|text| ImportFilters::from_json(&text))
+                .unwrap_or_default();
+            let format = match db.get_setting(profile, FORMAT_KEY).ok().flatten() {
+                Some(text) if text == StreamFormat::Pgn.accept() => StreamFormat::Pgn,
+                _ => StreamFormat::NdJson,
+            };
+            let token = db
+                .get_setting(profile, TOKEN_KEY)
+                .ok()
+                .flatten()
+                .unwrap_or_default();
+            Ok(SeedData {
+                filters,
+                format,
+                token,
+            })
+        }));
+    }
+
+    /// Apply finished worker results once per frame.
+    fn pump(&mut self, app: &mut App) {
+        if let Some(job) = self.seed_job.as_mut() {
+            if let Some(result) = job.poll() {
+                self.seed_job = None;
+                if let Ok(seed) = result {
+                    self.filters = seed.filters;
+                    self.format = seed.format;
+                    if !self.token_seeded || self.token.is_empty() {
+                        self.token = seed.token;
+                    }
+                    self.token_seeded = true;
+                    self.sync_text_from_filters();
+                }
             }
         }
-        self.sync_text_from_filters();
+        let Some(job) = self.action_job.as_mut() else {
+            return;
+        };
+        let Some(result) = job.poll() else {
+            return;
+        };
+        self.action_job = None;
+        self.busy = None;
+        let kind = self.action_kind.take();
+        match result {
+            Ok(AccountsDone::Linked(name)) => {
+                app.toast(format!("{name} linked."), false);
+                if self.username.trim() == name {
+                    self.username.clear();
+                }
+                self.error = None;
+            }
+            Ok(AccountsDone::Unlinked { label }) => {
+                app.toast(
+                    format!("{label} unlinked. Its imported games are kept."),
+                    false,
+                );
+                self.notice = Some(format!(
+                    "{label} was removed. Games already imported stay in your library."
+                ));
+            }
+            Ok(AccountsDone::TokenSaved { cleared }) => app.toast(
+                if cleared {
+                    "Lichess token cleared."
+                } else {
+                    "Lichess token saved for this profile."
+                },
+                false,
+            ),
+            Ok(AccountsDone::FormatSaved) | Ok(AccountsDone::FiltersSaved) => {}
+            Ok(AccountsDone::Queued(0)) => app.toast(
+                "No unreviewed game matches those filters. Import first, or relax them.",
+                true,
+            ),
+            Ok(AccountsDone::Queued(n)) => app.toast(format!("{n} games queued for review."), false),
+            Err(message) => match kind {
+                Some(ActionKind::Link) => self.error = Some(message),
+                _ => app.toast(message, true),
+            },
+        }
+    }
+
+    fn start_action<F>(&mut self, app: &mut App, kind: ActionKind, label: &str, work: F)
+    where
+        F: FnOnce(&mut crate::data::Db) -> Result<AccountsDone, String>
+            + Send
+            + 'static,
+    {
+        if self.action_job.is_some() {
+            return;
+        }
+        self.action_kind = Some(kind);
+        self.busy = Some(label.to_string());
+        self.action_job = Some(app.db_job(work));
     }
 
     fn sync_text_from_filters(&mut self) {
@@ -166,6 +289,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     let theme = app.theme().clone();
     let mut state = std::mem::take(&mut app.accounts_ui);
     state.seed(app);
+    state.pump(app);
 
     let accounts = app
         .db
@@ -188,6 +312,10 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                 ),
             };
             widgets::chip(ui, &theme, &label, colour);
+            if let Some(busy) = state.busy.clone() {
+                ui.add_space(6.0);
+                widgets::chip(ui, &theme, &busy, theme.accent.c());
+            }
         },
     );
 
@@ -312,15 +440,17 @@ fn accounts_column(
                 .map(|a| a.label())
                 .unwrap_or_else(|| "Account".into());
             if state.confirm_unlink == Some(id) {
-                if let Ok(true) = app.db.unlink_account(profile, id) {
-                    app.toast(
-                        format!("{label} unlinked. Its imported games are kept."),
-                        false,
-                    );
-                    state.notice = Some(format!(
-                        "{label} was removed. Games already imported stay in your library."
-                    ));
-                }
+                start_action(
+                    app,
+                    state,
+                    ActionKind::Unlink,
+                    "Unlinking…",
+                    move |db| {
+                        db.unlink_account(profile, id)
+                            .map_err(|e| format!("Could not unlink the account: {e}"))?;
+                        Ok(AccountsDone::Unlinked { label })
+                    },
+                );
                 state.confirm_unlink = None;
             } else {
                 state.confirm_unlink = Some(id);
@@ -383,14 +513,21 @@ fn accounts_column(
                     widgets::button(ui, theme, "Link account", ButtonKind::Primary).clicked();
                 if link || submitted {
                     match validate_username(state.platform(), &state.username) {
-                        Ok(name) => match app.db.link_account(profile, state.platform(), &name) {
-                            Ok(_) => {
-                                app.toast(format!("{} linked.", name), false);
-                                state.username.clear();
-                                state.error = None;
-                            }
-                            Err(e) => state.error = Some(e.to_string()),
-                        },
+                        Ok(name) => {
+                            let platform = state.platform();
+                            let to_store = name.clone();
+                            start_action(
+                                app,
+                                state,
+                                ActionKind::Link,
+                                "Linking…",
+                                move |db| {
+                                    db.link_account(profile, platform, &to_store)
+                                        .map_err(|e| e.to_string())?;
+                                    Ok(AccountsDone::Linked(name))
+                                },
+                            );
+                        }
                         Err(message) => state.error = Some(message),
                     }
                 }
@@ -621,6 +758,10 @@ fn filters_card(
                 );
             });
         });
+        if state.seed_job.is_some() {
+            ui.add_space(4.0);
+            widgets::mono(ui, theme, "loading saved filters…", 10.5, Some(theme.accent.c()));
+        }
         ui.add_space(4.0);
         ui.label(
             RichText::new(
@@ -833,15 +974,6 @@ fn filters_card(
 }
 
 fn token_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, state: &mut AccountsUi) {
-    if !state.token_seeded {
-        state.token_seeded = true;
-        state.token = app
-            .db
-            .get_setting(app.active_profile, TOKEN_KEY)
-            .ok()
-            .flatten()
-            .unwrap_or_default();
-    }
     let stored = !state.token.trim().is_empty();
 
     widgets::card(ui, theme, 18.0, |ui| {
@@ -874,22 +1006,24 @@ fn token_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, sta
             if widgets::button(ui, theme, "Save token", ButtonKind::Secondary).clicked() || submitted
             {
                 let value = state.token.trim().to_string();
-                match app.db.set_setting(app.active_profile, TOKEN_KEY, &value) {
-                    Ok(()) => app.toast(
-                        if value.is_empty() {
-                            "Lichess token cleared."
-                        } else {
-                            "Lichess token saved for this profile."
-                        },
-                        false,
-                    ),
-                    Err(e) => app.toast(format!("Could not save the token: {e}"), true),
-                }
+                let profile = app.active_profile;
+                let store = value.clone();
+                start_action(app, state, ActionKind::Token, "Saving token…", move |db| {
+                    db.set_setting(profile, TOKEN_KEY, &store)
+                        .map_err(|e| format!("Could not save the token: {e}"))?;
+                    Ok(AccountsDone::TokenSaved {
+                        cleared: value.is_empty(),
+                    })
+                });
             }
             if stored && widgets::button(ui, theme, "Clear", ButtonKind::Ghost).clicked() {
                 state.token.clear();
-                let _ = app.db.set_setting(app.active_profile, TOKEN_KEY, "");
-                app.toast("Lichess token cleared.", false);
+                let profile = app.active_profile;
+                start_action(app, state, ActionKind::Token, "Clearing token…", move |db| {
+                    db.set_setting(profile, TOKEN_KEY, "")
+                        .map_err(|e| format!("Could not clear the token: {e}"))?;
+                    Ok(AccountsDone::TokenSaved { cleared: true })
+                });
             }
         });
 
@@ -929,11 +1063,13 @@ fn token_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, sta
             } else {
                 StreamFormat::NdJson
             };
-            let _ = app.db.set_setting(
-                app.active_profile,
-                FORMAT_KEY,
-                state.format.accept(),
-            );
+            let profile = app.active_profile;
+            let accept = state.format.accept();
+            start_action(app, state, ActionKind::Format, "Saving format…", move |db| {
+                db.set_setting(profile, FORMAT_KEY, accept)
+                    .map_err(|e| format!("Could not save the export format: {e}"))?;
+                Ok(AccountsDone::FormatSaved)
+            });
         }
     });
 }
@@ -942,7 +1078,7 @@ fn queue_card(
     app: &mut App,
     ui: &mut egui::Ui,
     theme: &crate::theme::Theme,
-    state: &AccountsUi,
+    state: &mut AccountsUi,
     accounts: &[LinkedAccount],
 ) {
     let profile = app.active_profile;
@@ -1024,17 +1160,18 @@ fn queue_card(
                 n => format!("Queue matching games ({n} filters)"),
             };
             if widgets::button(ui, theme, &label, ButtonKind::Secondary).clicked() {
-                match app
-                    .db
-                    .enqueue_matching(profile, &state.filters, true)
-                {
-                    Ok(0) => app.toast(
-                        "No unreviewed game matches those filters. Import first, or relax them.",
-                        true,
-                    ),
-                    Ok(n) => app.toast(format!("{n} games queued for review."), false),
-                    Err(e) => app.toast(format!("Could not build the queue: {e}"), true),
-                }
+                let filters = state.filters.clone();
+                start_action(
+                    app,
+                    state,
+                    ActionKind::Queue,
+                    "Building queue…",
+                    move |db| {
+                        db.enqueue_matching(profile, &filters, true)
+                            .map(AccountsDone::Queued)
+                            .map_err(|e| format!("Could not build the queue: {e}"))
+                    },
+                );
             }
             if widgets::button(ui, theme, "Open review queue", ButtonKind::Ghost).clicked() {
                 app.navigate(Route::ReviewQueue, ui.ctx());
@@ -1051,12 +1188,27 @@ fn field_label(ui: &mut egui::Ui, theme: &crate::theme::Theme, text: &str) {
     );
 }
 
-fn save_filters(app: &App, state: &AccountsUi) {
-    let _ = app.db.set_setting(
-        app.active_profile,
-        FILTERS_KEY,
-        &state.filters.to_json(),
-    );
+/// Persist the filters off the interface thread (JSON encode + write).
+fn start_action<F>(
+    app: &mut App,
+    state: &mut AccountsUi,
+    kind: ActionKind,
+    label: &str,
+    work: F,
+) where
+    F: FnOnce(&mut crate::data::Db) -> Result<AccountsDone, String> + Send + 'static,
+{
+    state.start_action(app, kind, label, work);
+}
+
+fn save_filters(app: &mut App, state: &mut AccountsUi) {
+    let profile = app.active_profile;
+    let filters = state.filters.clone();
+    start_action(app, state, ActionKind::Filters, "Saving filters…", move |db| {
+        db.set_setting(profile, FILTERS_KEY, &filters.to_json())
+            .map_err(|e| format!("Could not save the filters: {e}"))?;
+        Ok(AccountsDone::FiltersSaved)
+    });
 }
 
 /// Width of one field in a two-field row, leaving a gap between them.

@@ -215,6 +215,9 @@ impl Shotter {
         }
         self.frames_on_route += 1;
         if self.frames_on_route == 1 && app.setup.is_none() {
+            // The developer harness reads the database directly inside a frame
+            // so the shot is deterministic; product screens never do.
+            let _harness = crate::ui_thread::suspend_ui_thread();
             let bot = app.db.ladder_for(app.active_profile).ok().and_then(|l| l.into_iter().nth(8));
             app.setup = Some(crate::app::GameSetup::load(
                 &app.db,
@@ -256,16 +259,19 @@ impl Shotter {
         if self.frames_on_route == 1 {
             app.live = None;
             app.setup = None;
-            let (bot, colour) = if self.stage == 0 {
-                (
-                    app.db
-                        .ladder_for(app.active_profile)
-                        .ok()
-                        .and_then(|l| l.into_iter().nth(8)),
-                    crate::session::ColourChoice::Black,
-                )
-            } else {
-                (self.personality_bot(app), crate::session::ColourChoice::Black)
+            let (bot, colour) = {
+                let _harness = crate::ui_thread::suspend_ui_thread();
+                if self.stage == 0 {
+                    (
+                        app.db
+                            .ladder_for(app.active_profile)
+                            .ok()
+                            .and_then(|l| l.into_iter().nth(8)),
+                        crate::session::ColourChoice::Black,
+                    )
+                } else {
+                    (self.personality_bot(app), crate::session::ColourChoice::Black)
+                }
             };
             app.setup = Some(crate::app::GameSetup {
                 bot,
@@ -300,6 +306,7 @@ impl Shotter {
                 return false;
             }
             if let Some(id) = self.temp_bot.take() {
+                let _harness = crate::ui_thread::suspend_ui_thread();
                 let _ = app.db.delete_bot(app.active_profile, id);
             }
             self.phase = Phase::Done;
@@ -328,6 +335,7 @@ impl Shotter {
     fn grab(&self, ctx: &egui::Context, name: String) {
         let path = self.dir.join(name);
         ctx.request_screenshot(move |image| {
+            let _harness = crate::ui_thread::suspend_ui_thread();
             if let Err(e) = save_png(&image, &path) {
                 eprintln!("screenshot failed: {e}");
             }

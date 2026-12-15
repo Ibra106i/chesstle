@@ -132,6 +132,7 @@ impl QueueRunner {
     }
 
     /// Begin a batch. The queue rows themselves decide what to review.
+    #[cfg(test)]
     pub fn start(&mut self, db: &Db, profile: i64) -> Result<(), String> {
         let counts = db.queue_counts(profile).map_err(|e| e.to_string())?;
         if counts.pending + counts.running == 0 {
@@ -156,6 +157,7 @@ impl QueueRunner {
     /// The row is put back to `pending` first, so a game that previously failed
     /// or was marked done at other settings is genuinely retried rather than
     /// skipped by its old state.
+    #[cfg(test)]
     pub fn start_one(&mut self, db: &Db, profile: i64, item_id: i64) -> Result<(), String> {
         let item = db
             .queue_item(profile, item_id)
@@ -209,6 +211,7 @@ impl QueueRunner {
     ///
     /// A game that was being reviewed goes back to `pending`, not `failed`: it
     /// was stopped, not reviewed badly, so the queue offers it again next time.
+    #[cfg(test)]
     pub fn cancel(&mut self, db: &Db, profile: i64) -> bool {
         let stop = self.run.as_ref().is_some_and(ReviewRun::is_waiting);
         if let Some(item) = self.current_item {
@@ -236,6 +239,50 @@ impl QueueRunner {
     /// Progress through the current game, 0.0–1.0.
     pub fn current_progress(&self) -> Option<f32> {
         self.run.as_ref().map(ReviewRun::progress)
+    }
+
+    /// Feed the engine's events into the current pass without touching the
+    /// database. The app calls this on the interface thread; the database
+    /// decisions that follow run on the queue's worker.
+    pub fn feed_events(&mut self, events: &[EngineEvent]) {
+        if self.phase != Phase::Running {
+            return;
+        }
+        let coach_events: Vec<&EngineEvent> = events
+            .iter()
+            .filter(|event| event.role() == EngineRole::Coach)
+            .collect();
+        let Some(run) = self.run.as_mut() else {
+            return;
+        };
+        let mut failed: Option<String> = None;
+        for event in coach_events {
+            match event {
+                EngineEvent::Info { id, info, .. } => {
+                    run.feed(*id, info);
+                }
+                EngineEvent::BestMove { id, .. } => {
+                    if run.request_id() == Some(*id) {
+                        run.finished(*id);
+                    }
+                }
+                EngineEvent::Cancelled { id, .. } if run.request_id() == Some(*id) => {
+                    // A stop the runner did not ask for: hold the position
+                    // rather than failing the game.
+                    run.pause();
+                }
+                EngineEvent::Crashed { message, .. } | EngineEvent::Failed { message, .. }
+                    if run.is_waiting() =>
+                {
+                    failed = Some(message.clone());
+                }
+                _ => {}
+            }
+        }
+        if let Some(message) = failed {
+            run.fail(message);
+        }
+        run.settle_decided();
     }
 
     /// Advance the queue by one step.
@@ -398,20 +445,12 @@ impl QueueRunner {
         let Some(outcome) = self.run.as_ref().and_then(|run| run.outcome.clone()) else {
             return;
         };
-        match outcome.persist(db, profile) {
-            Ok(_) => {
-                if let Some(item) = self.current_item {
-                    let _ = db.set_queue_state(profile, item, QueueState::Done, None);
-                }
-                self.last = Some(completed(&outcome));
-            }
-            Err(e) => {
-                let note = format!("could not save the review: {e}");
-                if let Some(item) = self.current_item {
-                    let _ = db.set_queue_state(profile, item, QueueState::Failed, Some(&note));
-                }
-                self.error = Some(note);
-            }
+        let done = persist_finished(db, profile, self.current_item, &outcome);
+        if let Some(last) = done.last {
+            self.last = Some(last);
+        }
+        if let Some(error) = done.error {
+            self.error = Some(error);
         }
         self.run = None;
         self.current_item = None;
@@ -433,61 +472,29 @@ impl QueueRunner {
             .config
             .clone()
             .unwrap_or_else(|| self.queued_config(db, profile));
-
-        // A game already graded with this engine and budget is not graded
-        // again: the stored pass is the answer and the row is marked done.
-        let identity = config.identity(engine);
-        match db.reviewed_at(item.game_id, &identity) {
-            Ok(true) => {
-                let _ = db.set_queue_state(
-                    profile,
-                    item.id,
-                    QueueState::Done,
-                    Some("Already reviewed with these settings."),
-                );
-                self.cached_skips += 1;
-                return Begin::Skipped;
+        match begin_game_work(db, profile, engine, &config, item) {
+            BeginWork::Started(run) => {
+                self.run = Some(run);
+                self.current_item = Some(item.id);
+                self.current_game = Some(item.game_id);
+                Begin::Started
             }
-            Ok(false) => {}
-            Err(e) => {
-                self.error = Some(format!("could not check the review cache: {e}"));
-                return Begin::NoEngine;
+            BeginWork::Skipped { cached, error } => {
+                if cached {
+                    self.cached_skips += 1;
+                }
+                if let Some(error) = error {
+                    self.error = Some(error);
+                }
+                Begin::Skipped
+            }
+            BeginWork::NoEngine { error } => {
+                if let Some(error) = error {
+                    self.error = Some(error);
+                }
+                Begin::NoEngine
             }
         }
-
-        let pgn = match db.game_pgn(profile, item.game_id) {
-            Ok(Some(pgn)) => pgn,
-            Ok(None) => {
-                let note = "the game's PGN is missing from storage";
-                let _ = db.set_queue_state(profile, item.id, QueueState::Failed, Some(note));
-                self.error = Some(format!("{}: {note}", item.title()));
-                return Begin::Skipped;
-            }
-            Err(e) => {
-                let note = format!("could not read the game: {e}");
-                let _ = db.set_queue_state(profile, item.id, QueueState::Failed, Some(&note));
-                self.error = Some(format!("{}: {note}", item.title()));
-                return Begin::Skipped;
-            }
-        };
-
-        let mut run = match ReviewRun::from_pgn(item.game_id, &pgn, config) {
-            Ok(run) => run,
-            Err(e) => {
-                // A game the rules engine cannot replay is reported against its
-                // row rather than retried forever.
-                let note = format!("the game could not be replayed: {e}");
-                let _ = db.set_queue_state(profile, item.id, QueueState::Failed, Some(&note));
-                self.error = Some(format!("{}: {note}", item.title()));
-                return Begin::Skipped;
-            }
-        };
-        run.attach_engine(engine.clone());
-        let _ = db.set_queue_state(profile, item.id, QueueState::Running, None);
-        self.run = Some(run);
-        self.current_item = Some(item.id);
-        self.current_game = Some(item.game_id);
-        Begin::Started
     }
 }
 
@@ -497,6 +504,245 @@ enum Begin {
     Skipped,
     /// No engine yet, or the cache could not be read. Keep the row pending.
     NoEngine,
+}
+
+/// What one attempt to start a queued row produced, with every database read
+/// and PGN replay already done. Shared by the synchronous test path and the
+/// worker path used by the running app.
+enum BeginWork {
+    Started(ReviewRun),
+    Skipped { cached: bool, error: Option<String> },
+    NoEngine { error: Option<String> },
+}
+
+fn begin_game_work(
+    db: &Db,
+    profile: i64,
+    engine: &EngineInfo,
+    config: &ReviewConfig,
+    item: &QueueItem,
+) -> BeginWork {
+    // A game already graded with this engine and budget is not graded
+    // again: the stored pass is the answer and the row is marked done.
+    let identity = config.identity(engine);
+    match db.reviewed_at(item.game_id, &identity) {
+        Ok(true) => {
+            let _ = db.set_queue_state(
+                profile,
+                item.id,
+                QueueState::Done,
+                Some("Already reviewed with these settings."),
+            );
+            return BeginWork::Skipped {
+                cached: true,
+                error: None,
+            };
+        }
+        Ok(false) => {}
+        Err(e) => {
+            return BeginWork::NoEngine {
+                error: Some(format!("could not check the review cache: {e}")),
+            };
+        }
+    }
+
+    let pgn = match db.game_pgn(profile, item.game_id) {
+        Ok(Some(pgn)) => pgn,
+        Ok(None) => {
+            let note = "the game's PGN is missing from storage";
+            let _ = db.set_queue_state(profile, item.id, QueueState::Failed, Some(note));
+            return BeginWork::Skipped {
+                cached: false,
+                error: Some(format!("{}: {note}", item.title())),
+            };
+        }
+        Err(e) => {
+            let note = format!("could not read the game: {e}");
+            let _ = db.set_queue_state(profile, item.id, QueueState::Failed, Some(&note));
+            return BeginWork::Skipped {
+                cached: false,
+                error: Some(format!("{}: {note}", item.title())),
+            };
+        }
+    };
+
+    let mut run = match ReviewRun::from_pgn(item.game_id, &pgn, config.clone()) {
+        Ok(run) => run,
+        Err(e) => {
+            // A game the rules engine cannot replay is reported against its
+            // row rather than retried forever.
+            let note = format!("the game could not be replayed: {e}");
+            let _ = db.set_queue_state(profile, item.id, QueueState::Failed, Some(&note));
+            return BeginWork::Skipped {
+                cached: false,
+                error: Some(format!("{}: {note}", item.title())),
+            };
+        }
+    };
+    run.attach_engine(engine.clone());
+    let _ = db.set_queue_state(profile, item.id, QueueState::Running, None);
+    BeginWork::Started(run)
+}
+
+/// Everything a worker needs to pick and load the next queued game.
+pub struct NextRequest {
+    pub profile: i64,
+    pub engine: EngineInfo,
+    /// The batch configuration, or `None` to load it from the profile.
+    pub config: Option<ReviewConfig>,
+    pub low_cpu: bool,
+    pub depth_cap: u32,
+    pub focus: Option<i64>,
+    pub single: bool,
+}
+
+/// What a worker found when looking for the next game.
+pub enum LoadNext {
+    Started {
+        run: Box<ReviewRun>,
+        item: i64,
+        game: i64,
+        skipped: usize,
+        error: Option<String>,
+    },
+    /// The batch has no more rows to start.
+    Finished {
+        skipped: usize,
+        error: Option<String>,
+    },
+    /// The queue could not be read; the batch is left idle.
+    Idle {
+        skipped: usize,
+        error: Option<String>,
+    },
+    /// No engine yet or the review cache could not be read: keep the focus
+    /// so the same row is tried again.
+    NoEngine {
+        skipped: usize,
+        error: Option<String>,
+    },
+}
+
+/// Pick the next queued game, skipping cached or unreplayable rows, and build
+/// its review run. Runs on a worker connection in the app and directly in the
+/// in-memory test path.
+pub fn load_next_game(db: &Db, request: &NextRequest) -> LoadNext {
+    let mut skipped = 0usize;
+    let mut error: Option<String> = None;
+    let mut focus = request.focus;
+    let single = request.single;
+    if single && focus.is_none() {
+        return LoadNext::Finished { skipped, error };
+    }
+    let config = request.config.clone().unwrap_or_else(|| {
+        let mut config = ReviewConfig::load(db, request.profile);
+        config.budget = queue_budget(&config, request.low_cpu, request.depth_cap);
+        config
+    });
+    loop {
+        let item = if let Some(id) = focus {
+            match db.queue_item(request.profile, id) {
+                Ok(item) => item,
+                Err(e) => {
+                    return LoadNext::Idle {
+                        skipped,
+                        error: Some(format!("could not read the queue: {e}")),
+                    };
+                }
+            }
+        } else {
+            match db.next_queue_item(request.profile) {
+                Ok(item) => item,
+                Err(e) => {
+                    return LoadNext::Idle {
+                        skipped,
+                        error: Some(format!("could not read the queue: {e}")),
+                    };
+                }
+            }
+        };
+        let Some(item) = item else {
+            return LoadNext::Finished { skipped, error };
+        };
+        match begin_game_work(db, request.profile, &request.engine, &config, &item) {
+            BeginWork::Started(run) => {
+                return LoadNext::Started {
+                    run: Box::new(run),
+                    item: item.id,
+                    game: item.game_id,
+                    skipped,
+                    error,
+                };
+            }
+            BeginWork::Skipped {
+                cached,
+                error: row_error,
+            } => {
+                if cached {
+                    skipped += 1;
+                }
+                if row_error.is_some() {
+                    error = row_error;
+                }
+                // The focus row was consumed; continue with the rest of the
+                // queue (or finish, when this was a one-game batch).
+                if single {
+                    return LoadNext::Finished { skipped, error };
+                }
+                focus = None;
+            }
+            BeginWork::NoEngine { error: row_error } => {
+                if row_error.is_some() {
+                    error = row_error;
+                }
+                return LoadNext::NoEngine { skipped, error };
+            }
+        }
+    }
+}
+
+/// Result of storing a finished review pass on a worker.
+pub struct FinishedPass {
+    pub last: Option<CompletedGame>,
+    pub error: Option<String>,
+}
+
+/// Persist a finished pass and mark its queue row done, exactly as the
+/// synchronous [`QueueRunner::finish_current`] does.
+pub fn persist_finished(
+    db: &mut Db,
+    profile: i64,
+    item: Option<i64>,
+    outcome: &ReviewOutcome,
+) -> FinishedPass {
+    match outcome.persist(db, profile) {
+        Ok(_) => {
+            if let Some(item) = item {
+                let _ = db.set_queue_state(profile, item, QueueState::Done, None);
+            }
+            FinishedPass {
+                last: Some(completed(outcome)),
+                error: None,
+            }
+        }
+        Err(e) => {
+            let note = format!("could not save the review: {e}");
+            if let Some(item) = item {
+                let _ = db.set_queue_state(profile, item, QueueState::Failed, Some(&note));
+            }
+            FinishedPass {
+                last: None,
+                error: Some(note),
+            }
+        }
+    }
+}
+
+/// Mark the failed row (if any) against its queue entry.
+pub fn mark_row_failed(db: &Db, profile: i64, item: Option<i64>, reason: &str) {
+    if let Some(item) = item {
+        let _ = db.set_queue_state(profile, item, QueueState::Failed, Some(reason));
+    }
 }
 
 fn completed(outcome: &ReviewOutcome) -> CompletedGame {

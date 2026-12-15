@@ -41,7 +41,31 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     draw_profile_menu(app, ui.ctx());
     crate::shortcuts::draw_sheet(app, ui.ctx());
     draw_game_setup(app, ui.ctx());
+    draw_busy(app, ui.ctx());
     draw_toasts(app, ui.ctx());
+}
+
+fn draw_busy(app: &mut App, ctx: &egui::Context) {
+    if !app.profile_busy {
+        return;
+    }
+    let theme = app.theme().clone();
+    egui::Area::new(egui::Id::unique("profile-busy"))
+        .anchor(Align2::RIGHT_TOP, vec2(-20.0, 70.0))
+        .show(ctx, |ui| {
+            egui::Frame::NONE
+                .fill(theme.surface.c())
+                .stroke(Stroke::new(1.0, theme.glass_border.c()))
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(egui::Margin::symmetric(14, 9))
+                .show(ui, |ui| {
+                    ui.label(
+                        RichText::new("Loading profile…")
+                            .font(FontId::proportional(12.5))
+                            .color(theme.text_dim.c()),
+                    );
+                });
+        });
 }
 
 /// The new-game sheet: opponent, colour, time control and handicap. Drawn as
@@ -49,6 +73,29 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
 /// persisted per profile by [`crate::app::GameSetup::save`].
 fn draw_game_setup(app: &mut App, ctx: &egui::Context) {
     if app.setup.is_none() {
+        if app.setup_loading {
+            let theme = app.theme().clone();
+            egui::Window::new("game-setup-loading")
+                .id(egui::Id::unique("game-setup-loading"))
+                .title_bar(false)
+                .collapsible(false)
+                .resizable(false)
+                .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+                .frame(
+                    egui::Frame::NONE
+                        .fill(theme.surface.c())
+                        .stroke(Stroke::new(1.0, theme.glass_border.c()))
+                        .corner_radius(CornerRadius::same(12))
+                        .inner_margin(egui::Margin::same(18)),
+                )
+                .show(ctx, |ui| {
+                    ui.label(
+                        RichText::new("Loading game setup…")
+                            .font(FontId::proportional(12.5))
+                            .color(theme.text_dim.c()),
+                    );
+                });
+        }
         return;
     }
     let theme = app.theme().clone();
@@ -482,7 +529,7 @@ fn draw_topbar(app: &mut App, ui: &mut egui::Ui) {
                         let next = (current + 1) % app.themes.themes.len();
                         app.themes.set_active(next);
                         app.themes.apply(ui.ctx());
-                        crate::app::persist_theme(&app.db, app.active_profile, &app.themes);
+                        app.persist_theme_async();
                     }
                 });
             });
@@ -658,15 +705,8 @@ fn draw_profile_menu(app: &mut App, ctx: &egui::Context) {
                     && !unchanged
                 {
                     let new_name = app.rename_buffer.trim().to_string();
-                    match app.db.rename_profile(active.id, &new_name) {
-                        Ok(()) => match app.db.profiles() {
-                            Ok(list) => {
-                                app.profiles = list;
-                                app.toast(format!("Renamed to {new_name}"), false);
-                            }
-                            Err(e) => app.toast(format!("Reload failed: {e}"), true),
-                        },
-                        Err(e) => app.toast(format!("Rename failed: {e}"), true),
+                    if let Err(e) = app.rename_profile(active.id, new_name, ui.ctx()) {
+                        app.toast(format!("Rename failed: {e}"), true);
                     }
                 }
             });
@@ -692,20 +732,8 @@ fn draw_profile_menu(app: &mut App, ctx: &egui::Context) {
                     if widgets::button(ui, &theme, "Delete permanently", ButtonKind::Danger)
                         .clicked()
                     {
-                        match app.db.delete_profile(active.id) {
-                            Ok(()) => match app.db.profiles() {
-                                Ok(list) => {
-                                    app.profiles = list.clone();
-                                    app.delete_confirm = None;
-                                    if let Some(first) = list.first() {
-                                        let id = first.id;
-                                        app.switch_profile(id, ui.ctx());
-                                    }
-                                    app.toast("Profile deleted", false);
-                                }
-                                Err(e) => app.toast(format!("Reload failed: {e}"), true),
-                            },
-                            Err(e) => app.toast(format!("Delete failed: {e}"), true),
+                        if let Err(e) = app.delete_profile(active.id, ui.ctx()) {
+                            app.toast(format!("Delete failed: {e}"), true);
                         }
                     }
                     if widgets::button(ui, &theme, "Cancel", ButtonKind::Ghost).clicked() {

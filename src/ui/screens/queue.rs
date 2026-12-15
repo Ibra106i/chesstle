@@ -26,23 +26,136 @@ use crate::data::format_date;
 use crate::data::library::{QueueItem, QueueState};
 use crate::engine::{EngineOptions, EngineRole};
 use crate::import::ImportFilters;
-use crate::review::queue::{Phase, LOW_CPU_DEPTH};
+use crate::jobs::Job;
+use crate::review::pipeline::ReviewConfig;
+use crate::review::queue::{queue_budget, Phase, LOW_CPU_DEPTH};
 use crate::ui::screens::accounts::FILTERS_KEY;
 use crate::ui::widgets::{self, ButtonKind};
 
+/// Screen state that survives frames: the saved filters (read and parsed on a
+/// worker) and the one queue command currently running.
+#[derive(Default)]
+pub struct QueueUi {
+    filters: ImportFilters,
+    filters_profile: i64,
+    filters_loaded: bool,
+    filters_job: Option<Job<Result<(i64, ImportFilters), String>>>,
+    filters_error: Option<String>,
+    action_job: Option<Job<Result<QueueDone, String>>>,
+    busy: Option<&'static str>,
+}
+
+/// Result of one off-thread queue command.
+enum QueueDone {
+    Started(ReviewConfig),
+    StartedOne { config: ReviewConfig, id: i64 },
+    Stopped,
+    Enqueued(usize),
+    Cleared(usize),
+    Removed(bool),
+}
+
+/// Poll the queue screen's filter read and command job. Called every frame so
+/// a result still lands if the player navigates away while it runs.
+pub fn pump(app: &mut App) {
+    if let Some(job) = app.queue_ui.filters_job.as_mut() {
+        if let Some(result) = job.poll() {
+            app.queue_ui.filters_job = None;
+            match result {
+                Ok((profile, filters)) if profile == app.active_profile => {
+                    app.queue_ui.filters = filters;
+                    app.queue_ui.filters_profile = profile;
+                    app.queue_ui.filters_loaded = true;
+                    app.queue_ui.filters_error = None;
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    app.queue_ui.filters_loaded = true;
+                    app.queue_ui.filters_error = Some(e);
+                }
+            }
+        }
+    }
+    if let Some(job) = app.queue_ui.action_job.as_mut() {
+        if let Some(result) = job.poll() {
+            app.queue_ui.action_job = None;
+            app.queue_ui.busy = None;
+            match result {
+                Ok(done) => apply_done(app, done),
+                Err(e) => app.toast(e, true),
+            }
+        }
+    }
+}
+
+fn apply_done(app: &mut App, done: QueueDone) {
+    match done {
+        QueueDone::Started(config) => begin_batch(app, config, None, false),
+        QueueDone::StartedOne { config, id } => begin_batch(app, config, Some(id), true),
+        QueueDone::Stopped => {}
+        QueueDone::Enqueued(0) => app.toast(
+            "No unreviewed game matches the import filters. Relax them in Accounts & Import.",
+            true,
+        ),
+        QueueDone::Enqueued(n) => app.toast(format!("{n} game(s) added to the queue."), false),
+        QueueDone::Cleared(0) => app.toast("Nothing finished to clear.", false),
+        QueueDone::Cleared(n) => app.toast(format!("{n} finished row(s) cleared."), false),
+        QueueDone::Removed(true) => {
+            app.toast("Removed from the queue. The game itself is kept.", false)
+        }
+        QueueDone::Removed(false) => app.toast("That row was already gone.", false),
+    }
+}
+
+fn begin_batch(app: &mut App, config: ReviewConfig, focus: Option<i64>, single: bool) {
+    app.queue.phase = Phase::Running;
+    app.queue.error = None;
+    app.queue.cached_skips = 0;
+    app.queue.last = None;
+    app.queue.focus = focus;
+    app.queue.single = single;
+    app.queue.config = Some(config);
+    prepare_engine(app);
+}
+
+/// Load the profile's saved filters once on a worker; until they arrive the
+/// "Queue unreviewed" control says so and cannot be pressed with stale data.
+fn ensure_filters(app: &mut App) {
+    let profile = app.active_profile;
+    if app.queue_ui.filters_profile != profile {
+        app.queue_ui.filters_profile = profile;
+        app.queue_ui.filters_loaded = false;
+        app.queue_ui.filters = ImportFilters::default();
+        app.queue_ui.filters_job = None;
+        app.queue_ui.filters_error = None;
+    }
+    if app.queue_ui.filters_loaded || app.queue_ui.filters_job.is_some() {
+        return;
+    }
+    let job = app.queue_db_job(move |db| {
+        let text = db
+            .get_setting(profile, FILTERS_KEY)
+            .map_err(|e| format!("Could not load the saved filters: {e}"))?;
+        let filters = text
+            .map(|text| ImportFilters::from_json(&text))
+            .unwrap_or_default();
+        Ok((profile, filters))
+    });
+    app.queue_ui.filters_job = Some(job);
+}
+
 pub fn draw(app: &mut App, ui: &mut egui::Ui) {
+    ensure_filters(app);
+    pump(app);
     let theme = app.theme().clone();
     let profile = app.active_profile;
     let counts = app.db.queue_counts(profile).unwrap_or_default();
     let items = app.db.queue(profile).unwrap_or_default();
     let failures = app.db.queue_failures(profile).unwrap_or_default();
-    let filters = app
-        .db
-        .get_setting(profile, FILTERS_KEY)
-        .ok()
-        .flatten()
-        .map(|text| ImportFilters::from_json(&text))
-        .unwrap_or_default();
+    let filters = app.queue_ui.filters.clone();
+    let filters_loaded = app.queue_ui.filters_loaded;
+    let filters_error = app.queue_ui.filters_error.clone();
+    let busy = app.queue_ui.action_job.is_some();
     let phase = app.queue.phase;
 
     let mut start_all = false;
@@ -77,6 +190,10 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     };
 
     page_header(ui, &theme, "Review Queue", &subtitle, |ui| {
+        if let Some(label) = app.queue_ui.busy {
+            widgets::chip(ui, &theme, label, theme.accent.c());
+            ui.add_space(6.0);
+        }
         widgets::chip(ui, &theme, phase.label(), phase_colour(&theme, phase));
         ui.add_space(6.0);
         match phase {
@@ -176,6 +293,9 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
             &mut cols[1],
             &theme,
             &filters,
+            filters_loaded,
+            filters_error.as_deref(),
+            busy,
             &mut queue_unreviewed,
             &mut edit_filters,
         );
@@ -194,18 +314,6 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
 
     // ---- commands, applied after the frame that drew the buttons ----------
 
-    if start_all {
-        match app.queue.start(&app.db, profile) {
-            Ok(()) => prepare_engine(app),
-            Err(e) => app.toast(e, true),
-        }
-    }
-    if let Some(id) = start_one {
-        match app.queue.start_one(&app.db, profile, id) {
-            Ok(()) => prepare_engine(app),
-            Err(e) => app.toast(e, true),
-        }
-    }
     if pause && app.queue.pause() {
         app.engine.stop(EngineRole::Coach);
     }
@@ -213,39 +321,111 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         app.queue.resume();
         prepare_engine(app);
     }
+    if start_all && !busy {
+        let low_cpu = app.queue.low_cpu;
+        let depth_cap = app.queue.depth_cap;
+        let job = app.queue_db_job(move |db| {
+            let counts = db.queue_counts(profile).map_err(|e| e.to_string())?;
+            if counts.pending + counts.running == 0 {
+                return Err(if counts.total() == 0 {
+                    "The queue is empty. Add games from the library first.".into()
+                } else {
+                    "Every queued game has already been reviewed or marked done.".into()
+                });
+            }
+            let mut config = ReviewConfig::load(db, profile);
+            config.budget = queue_budget(&config, low_cpu, depth_cap);
+            Ok(QueueDone::Started(config))
+        });
+        app.queue_ui.busy = Some("Starting queue…");
+        app.queue_ui.action_job = Some(job);
+    }
+    if let Some(id) = start_one {
+        if !busy {
+            let low_cpu = app.queue.low_cpu;
+            let depth_cap = app.queue.depth_cap;
+            let job = app.queue_db_job(move |db| {
+                let item = db
+                    .queue_item(profile, id)
+                    .map_err(|e| e.to_string())?
+                    .ok_or("That game is no longer in the queue.")?;
+                db.set_queue_state(profile, item.id, QueueState::Pending, None)
+                    .map_err(|e| format!("could not reset the queue row: {e}"))?;
+                let mut config = ReviewConfig::load(db, profile);
+                config.budget = queue_budget(&config, low_cpu, depth_cap);
+                Ok(QueueDone::StartedOne {
+                    config,
+                    id: item.id,
+                })
+            });
+            app.queue_ui.busy = Some("Starting game…");
+            app.queue_ui.action_job = Some(job);
+        }
+    }
     if stop {
-        if app.queue.cancel(&app.db, profile) {
+        let stop_engine = app.queue.run.as_ref().is_some_and(|run| run.is_waiting());
+        let item = app.queue.current_item;
+        app.queue_reset_epoch();
+        app.queue.run = None;
+        app.queue.current_item = None;
+        app.queue.current_game = None;
+        app.queue.focus = None;
+        app.queue.single = false;
+        app.queue.phase = Phase::Idle;
+        if stop_engine {
             app.engine.stop(EngineRole::Coach);
         }
+        let job = app.queue_db_job(move |db| {
+            if let Some(id) = item {
+                let _ = db.set_queue_state(
+                    profile,
+                    id,
+                    QueueState::Pending,
+                    Some("Stopped before this game was finished."),
+                );
+            }
+            let _ = db.reset_running_queue(profile);
+            Ok(QueueDone::Stopped)
+        });
+        app.queue_ui.busy = Some("Stopping…");
+        app.queue_ui.action_job = Some(job);
         app.toast("Queue stopped. Unfinished games stay in the queue.", false);
     }
-    if queue_unreviewed {
-        match app.db.enqueue_matching(profile, &filters, true) {
-            Ok(0) => app.toast(
-                "No unreviewed game matches the import filters. Relax them in Accounts & Import.",
-                true,
-            ),
-            Ok(n) => app.toast(format!("{n} game(s) added to the queue."), false),
-            Err(e) => app.toast(format!("Could not build the queue: {e}"), true),
+    if queue_unreviewed && !busy {
+        if !filters_loaded {
+            app.toast("Filters are still loading; try again in a moment.", true);
+        } else {
+            let filters = filters.clone();
+            let job = app.queue_db_job(move |db| {
+                db.enqueue_matching(profile, &filters, true)
+                    .map(QueueDone::Enqueued)
+                    .map_err(|e| format!("Could not build the queue: {e}"))
+            });
+            app.queue_ui.busy = Some("Queueing unreviewed games…");
+            app.queue_ui.action_job = Some(job);
         }
     }
-    if clear_finished {
-        match app.db.clear_finished_queue(profile) {
-            Ok(0) => app.toast("Nothing finished to clear.", false),
-            Ok(n) => app.toast(format!("{n} finished row(s) cleared."), false),
-            Err(e) => app.toast(format!("Could not clear the queue: {e}"), true),
-        }
+    if clear_finished && !busy {
+        let job = app.queue_db_job(move |db| {
+            db.clear_finished_queue(profile)
+                .map(QueueDone::Cleared)
+                .map_err(|e| format!("Could not clear the queue: {e}"))
+        });
+        app.queue_ui.busy = Some("Clearing finished rows…");
+        app.queue_ui.action_job = Some(job);
     }
     if let Some(id) = remove_item {
         // The row being reviewed is never removed from under the run.
         if app.queue.current_item == Some(id) {
             app.toast("That game is being reviewed. Pause or stop it first.", true);
-        } else {
-            match app.db.remove_queue_item(profile, id) {
-                Ok(true) => app.toast("Removed from the queue. The game itself is kept.", false),
-                Ok(false) => app.toast("That row was already gone.", false),
-                Err(e) => app.toast(format!("Could not remove the row: {e}"), true),
-            }
+        } else if !busy {
+            let job = app.queue_db_job(move |db| {
+                db.remove_queue_item(profile, id)
+                    .map(QueueDone::Removed)
+                    .map_err(|e| format!("Could not remove the row: {e}"))
+            });
+            app.queue_ui.busy = Some("Removing row…");
+            app.queue_ui.action_job = Some(job);
         }
     }
     if edit_filters {
@@ -509,6 +689,9 @@ fn controls_card(
     ui: &mut egui::Ui,
     theme: &crate::theme::Theme,
     filters: &ImportFilters,
+    filters_loaded: bool,
+    filters_error: Option<&str>,
+    busy: bool,
     queue_unreviewed: &mut bool,
     edit_filters: &mut bool,
 ) {
@@ -569,6 +752,19 @@ fn controls_card(
             });
         });
         ui.add_space(6.0);
+        if let Some(error) = filters_error {
+            ui.label(
+                RichText::new(error)
+                    .font(FontId::proportional(11.0))
+                    .color(theme.bad.c()),
+            );
+        } else if !filters_loaded {
+            ui.label(
+                RichText::new("Loading saved filters…")
+                    .font(FontId::proportional(11.0))
+                    .color(theme.accent.c()),
+            );
+        }
         ui.label(
             RichText::new(format!("Date range: {}", date_range(filters)))
                 .font(FontId::proportional(11.0))
@@ -576,12 +772,17 @@ fn controls_card(
         );
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            if widgets::button(ui, theme, "Queue unreviewed", ButtonKind::Secondary).clicked() {
-                *queue_unreviewed = true;
-            }
-            if widgets::button(ui, theme, "Edit filters", ButtonKind::Ghost).clicked() {
-                *edit_filters = true;
-            }
+            ui.add_enabled_ui(filters_loaded && !busy, |ui| {
+                if widgets::button(ui, theme, "Queue unreviewed", ButtonKind::Secondary).clicked()
+                {
+                    *queue_unreviewed = true;
+                }
+            });
+            ui.add_enabled_ui(!busy, |ui| {
+                if widgets::button(ui, theme, "Edit filters", ButtonKind::Ghost).clicked() {
+                    *edit_filters = true;
+                }
+            });
         });
         ui.add_space(4.0);
         ui.label(

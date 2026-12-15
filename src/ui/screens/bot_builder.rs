@@ -16,6 +16,7 @@ use image::RgbaImage;
 
 use crate::app::shell::page_header;
 use crate::app::{App, Route};
+use crate::jobs::Job;
 use crate::assets::fonts;
 use crate::data::bots::{BotDraft, BotFile, MAX_AVATAR_BYTES};
 use crate::data::ladder::Bot;
@@ -54,6 +55,46 @@ pub struct BuilderState {
     texture: Option<egui::TextureHandle>,
     pub notice: Option<(String, bool)>,
     confirm_delete: bool,
+    pub busy: Option<&'static str>,
+    job: Option<BuilderJob>,
+    /// Latest crop/preview bake running on a worker; stale results are
+    /// discarded by generation so dragging a slider never blocks a frame.
+    bake_job: Option<Job<(u64, BakedAvatar)>>,
+    bake_generation: u64,
+    bake_pending: bool,
+}
+
+/// Crop, resize and PNG-encode result of the avatar pipeline.
+struct BakedAvatar {
+    pixels: Vec<u8>,
+    png: Option<Vec<u8>>,
+}
+
+/// One in-flight bot-builder operation.
+enum BuilderJob {
+    Save {
+        test_play: bool,
+        job: Job<Result<(i64, Option<Bot>), String>>,
+    },
+    Load(Job<Result<Option<(Bot, Option<RgbaImage>, Option<BakedAvatar>)>, String>>),
+    Import(Job<Result<(BotDraft, Option<(RgbaImage, BakedAvatar)>), String>>),
+    Upload(Job<Result<(RgbaImage, BakedAvatar), String>>),
+    Export(Job<Result<String, String>>),
+    Delete(Job<Result<bool, String>>),
+}
+
+/// A finished builder operation, applied on the UI thread once it lands.
+enum BuilderDone {
+    Saved {
+        id: i64,
+        bot: Option<Bot>,
+        test_play: bool,
+    },
+    Loaded(Option<(Bot, Option<RgbaImage>, Option<BakedAvatar>)>),
+    Imported(BotDraft, Option<(RgbaImage, BakedAvatar)>),
+    Uploaded(RgbaImage, BakedAvatar),
+    Exported(String),
+    Deleted(bool),
 }
 
 impl BuilderState {
@@ -66,93 +107,165 @@ impl BuilderState {
             texture: None,
             notice: None,
             confirm_delete: false,
+            busy: None,
+            job: None,
+            bake_job: None,
+            bake_generation: 0,
+            bake_pending: false,
         }
     }
 
-    fn load(bot: &Bot, avatar: Option<Vec<u8>>, ctx: &egui::Context) -> Self {
-        let mut state = Self::new();
-        state.draft = BotDraft::from_bot(bot);
-        if let Some(png) = avatar {
-            if let Ok(image) = image::load_from_memory(&png) {
-                let mut rgba = image.to_rgba8();
-                limit(&mut rgba, 1024);
-                state.source = Some(rgba);
-                // Never pan past the edge: centring is always in bounds.
-                state.crop = Crop::default();
-                state.rebake(ctx);
-            }
-        }
-        state
+    fn busy_label(&self) -> Option<&'static str> {
+        self.busy.or(if self.bake_job.is_some() || self.bake_pending {
+            Some("Updating avatar…")
+        } else {
+            None
+        })
     }
 
-    fn set_source(&mut self, rgba: RgbaImage, ctx: &egui::Context) {
-        let mut rgba = rgba;
-        limit(&mut rgba, 1024);
-        self.source = Some(rgba);
-        self.crop = Crop::default();
-        self.rebake(ctx);
-    }
-
-    /// Bake the crop to the stored PNG and the preview texture.
-    fn rebake(&mut self, ctx: &egui::Context) {
-        let Some(source) = &self.source else {
-            return;
-        };
-        let (width, height) = source.dimensions();
-        let short = width.min(height) as f32;
-        let side = (short / self.crop.zoom.clamp(1.0, 4.0)).clamp(16.0, short);
-        let centre_x = width as f32 / 2.0 + self.crop.x * (width as f32 - side) / 2.0;
-        let centre_y = height as f32 / 2.0 + self.crop.y * (height as f32 - side) / 2.0;
-        let left = (centre_x - side / 2.0).clamp(0.0, width as f32 - side);
-        let top = (centre_y - side / 2.0).clamp(0.0, height as f32 - side);
-        let square = image::imageops::crop_imm(
-            source,
-            left.round() as u32,
-            top.round() as u32,
-            side.round().max(1.0) as u32,
-            side.round().max(1.0) as u32,
-        )
-        .to_image();
-        let resized = image::imageops::resize(
-            &square,
-            AVATAR_OUT,
-            AVATAR_OUT,
-            image::imageops::FilterType::Lanczos3,
-        );
-        let pixels = resized.as_raw().clone();
+    /// Put a freshly baked avatar on the GPU and keep its PNG ready to save.
+    fn apply_baked(&mut self, ctx: &egui::Context, baked: BakedAvatar) {
         let colour = egui::ColorImage::from_rgba_unmultiplied(
             [AVATAR_OUT as usize, AVATAR_OUT as usize],
-            &pixels,
+            &baked.pixels,
         );
         match &mut self.texture {
             Some(handle) => handle.set(colour, egui::TextureOptions::LINEAR),
             None => {
-                self.texture =
-                    Some({
-                        crate::perf::count_texture_upload();
-                        ctx.load_texture("bot-avatar", colour, egui::TextureOptions::LINEAR)
-                    });
+                self.texture = Some({
+                    crate::perf::count_texture_upload();
+                    ctx.load_texture("bot-avatar", colour, egui::TextureOptions::LINEAR)
+                });
             }
         }
-        let mut png = Vec::new();
-        if resized
-            .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
-            .is_ok()
-            && png.len() <= MAX_AVATAR_BYTES
-        {
-            self.avatar_png = Some(png);
+        self.avatar_png = baked.png;
+    }
+
+    /// Test-only synchronous bake. The screen uses [`bake_avatar`] through a
+    /// worker so no image work ever runs on the interface thread.
+    #[cfg(test)]
+    fn rebake(&mut self, ctx: &egui::Context) {
+        if let Some(source) = self.source.clone() {
+            let baked = bake_avatar(&source, self.crop);
+            self.apply_baked(ctx, baked);
         }
+    }
+
+    /// Poll the current job once; a finished result is returned to the caller.
+    fn poll_job(&mut self) -> Option<Result<BuilderDone, String>> {
+        let job = self.job.take()?;
+        let ready = match job {
+            BuilderJob::Save { test_play, mut job } => match job.poll() {
+                Some(result) => Some(result.map(|(id, bot)| BuilderDone::Saved { id, bot, test_play })),
+                None => {
+                    self.job = Some(BuilderJob::Save { test_play, job });
+                    None
+                }
+            },
+            BuilderJob::Load(mut job) => match job.poll() {
+                Some(result) => Some(result.map(BuilderDone::Loaded)),
+                None => {
+                    self.job = Some(BuilderJob::Load(job));
+                    None
+                }
+            },
+            BuilderJob::Import(mut job) => match job.poll() {
+                Some(result) => Some(result.map(|(draft, avatar)| BuilderDone::Imported(draft, avatar))),
+                None => {
+                    self.job = Some(BuilderJob::Import(job));
+                    None
+                }
+            },
+            BuilderJob::Upload(mut job) => match job.poll() {
+                Some(result) => {
+                    Some(result.map(|(image, baked)| BuilderDone::Uploaded(image, baked)))
+                }
+                None => {
+                    self.job = Some(BuilderJob::Upload(job));
+                    None
+                }
+            },
+            BuilderJob::Export(mut job) => match job.poll() {
+                Some(result) => Some(result.map(BuilderDone::Exported)),
+                None => {
+                    self.job = Some(BuilderJob::Export(job));
+                    None
+                }
+            },
+            BuilderJob::Delete(mut job) => match job.poll() {
+                Some(result) => Some(result.map(BuilderDone::Deleted)),
+                None => {
+                    self.job = Some(BuilderJob::Delete(job));
+                    None
+                }
+            },
+        };
+        if ready.is_some() {
+            self.busy = None;
+        }
+        ready
     }
 
     fn clear_avatar(&mut self) {
         self.source = None;
         self.texture = None;
         self.avatar_png = None;
+        self.bake_generation = self.bake_generation.wrapping_add(1);
+        self.bake_job = None;
+        self.bake_pending = false;
     }
+}
+
+/// Crop, resize and PNG-encode one avatar. Runs on a worker thread; kept as a
+/// free function so both the off-thread path and the test helper share it.
+fn bake_avatar(source: &RgbaImage, crop: Crop) -> BakedAvatar {
+    crate::ui_thread_guard!("avatar crop, resize, PNG encode");
+    let (width, height) = source.dimensions();
+    let short = width.min(height) as f32;
+    let side = (short / crop.zoom.clamp(1.0, 4.0)).clamp(16.0, short);
+    let centre_x = width as f32 / 2.0 + crop.x * (width as f32 - side) / 2.0;
+    let centre_y = height as f32 / 2.0 + crop.y * (height as f32 - side) / 2.0;
+    let left = (centre_x - side / 2.0).clamp(0.0, width as f32 - side);
+    let top = (centre_y - side / 2.0).clamp(0.0, height as f32 - side);
+    let square = image::imageops::crop_imm(
+        source,
+        left.round() as u32,
+        top.round() as u32,
+        side.round().max(1.0) as u32,
+        side.round().max(1.0) as u32,
+    )
+    .to_image();
+    let resized = image::imageops::resize(
+        &square,
+        AVATAR_OUT,
+        AVATAR_OUT,
+        image::imageops::FilterType::Lanczos3,
+    );
+    let pixels = resized.as_raw().clone();
+    let mut png = Vec::new();
+    let png = if resized
+        .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+        .is_ok()
+        && png.len() <= MAX_AVATAR_BYTES
+    {
+        Some(png)
+    } else {
+        None
+    };
+    BakedAvatar { pixels, png }
+}
+
+/// Decode, shrink and bake an uploaded avatar before it reaches the state.
+fn prepare_source(image: RgbaImage) -> (RgbaImage, BakedAvatar) {
+    let mut rgba = image;
+    limit(&mut rgba, 1024);
+    let baked = bake_avatar(&rgba, Crop::default());
+    (rgba, baked)
 }
 
 /// Shrink a decoded upload so a phone photo cannot hold tens of megabytes.
 fn limit(image: &mut RgbaImage, longest: u32) {
+        crate::ui_thread_guard!("avatar resize");
     let (width, height) = image.dimensions();
     let largest = width.max(height);
     if largest <= longest {
@@ -181,6 +294,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     if app.builder.is_none() {
         app.builder = Some(BuilderState::new());
     }
+    pump_builder(app, ui.ctx());
     let curve = app
         .db
         .rating_curve()
@@ -201,6 +315,9 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         "Custom Bot Builder",
         "Design an opponent. Every saved value reaches the engine, and the avatar is cropped before it is stored.",
         |ui| {
+            if let Some(label) = app.builder.as_ref().and_then(|s| s.busy_label()) {
+                widgets::chip(ui, &theme, label, theme.accent.c());
+            }
             if widgets::button(ui, &theme, "New bot", ButtonKind::Ghost).clicked() {
                 app.builder = Some(BuilderState::new());
             }
@@ -211,7 +328,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     );
 
     let mut action: Option<Action> = None;
-    let ctx = ui.ctx().clone();
+    let mut recrop = false;
     let total = ui.available_width();
     let left_w = (total * 0.60).clamp(360.0, total - 300.0);
     let right_w = (total - left_w - 18.0).max(280.0);
@@ -223,7 +340,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
             |ui| {
                 ui.set_width(left_w);
                 if let Some(state) = app.builder.as_mut() {
-                    details(state, ui, &theme, &curve, &mut action);
+                    details(state, ui, &theme, &curve, &mut action, &mut recrop);
                     ui.add_space(14.0);
                     personality(state, ui, &theme, &mut action);
                 }
@@ -245,31 +362,14 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     });
 
     let Some(action) = action else {
+        if recrop {
+            start_rebake(app, ui.ctx());
+        }
         return;
     };
     match action {
-        Action::Save => match save(app, false) {
-            Ok(id) => {
-                if let Some(state) = app.builder.as_mut() {
-                    state.draft.id = Some(id);
-                    state.notice = Some(("Bot saved.".into(), false));
-                }
-                app.toast("Bot saved.", false);
-            }
-            Err(e) => notice(app, e),
-        },
-        Action::TestPlay => match save(app, false) {
-            Ok(id) => {
-                if let Some(state) = app.builder.as_mut() {
-                    state.draft.id = Some(id);
-                    state.notice = Some(("Bot saved. Starting a test game.".into(), false));
-                }
-                if let Ok(Some(bot)) = app.db.bot(id, app.active_profile) {
-                    app.play_bot(bot, ui.ctx());
-                }
-            }
-            Err(e) => notice(app, e),
-        },
+        Action::Save => start_save(app, false, false, ui.ctx()),
+        Action::TestPlay => start_save(app, false, true, ui.ctx()),
         Action::Duplicate => {
             if let Some(state) = app.builder.as_mut() {
                 let mut draft = state.draft.duplicate();
@@ -282,39 +382,326 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                 ));
             }
         }
-        Action::Delete(id) => match app.db.delete_bot(app.active_profile, id) {
-            Ok(true) => {
-                app.builder = Some(BuilderState::new());
-                app.toast("Bot deleted.", false);
-            }
-            Ok(false) => app.toast("That bot is not in this profile.", true),
-            Err(e) => app.toast(format!("Could not delete the bot: {e}"), true),
-        },
-        Action::Export => match export(app) {
-            Ok(()) => {}
-            Err(e) => notice(app, e),
-        },
-        Action::Import => match import(app, &ctx) {
-            Ok(()) => {}
-            Err(e) => notice(app, e),
-        },
-        Action::Upload => match upload(app, &ctx) {
-            Ok(()) => {}
-            Err(e) => notice(app, e),
-        },
+        Action::Delete(id) => start_delete(app, id, ui.ctx()),
+        Action::Export => start_export(app, ui.ctx()),
+        Action::Import => start_import(app, ui.ctx()),
+        Action::Upload => start_upload(app, ui.ctx()),
         Action::ClearAvatar => {
             if let Some(state) = app.builder.as_mut() {
                 state.clear_avatar();
                 state.notice = Some(("Avatar removed. Save to apply it.".into(), false));
             }
         }
-        Action::Load(id) => {
-            if let Ok(Some(bot)) = app.db.bot(id, app.active_profile) {
-                let avatar = app.db.bot_avatar(app.active_profile, id).ok().flatten();
-                app.builder = Some(BuilderState::load(&bot, avatar, &ctx));
+        Action::Load(id) => start_load(app, id, ui.ctx()),
+    }
+    if recrop {
+        start_rebake(app, ui.ctx());
+    }
+}
+
+/// Apply finished builder jobs: saving, loading, image decode and file I/O
+/// all run on the worker pool and land here.
+fn pump_builder(app: &mut App, ctx: &egui::Context) {
+    pump_bake(app, ctx);
+    let done = app.builder.as_mut().and_then(BuilderState::poll_job);
+    let Some(result) = done else {
+        return;
+    };
+    match result {
+        Ok(BuilderDone::Saved { id, bot, test_play }) => {
+            if let Some(state) = app.builder.as_mut() {
+                state.draft.id = Some(id);
+                state.notice = Some((
+                    if test_play {
+                        "Bot saved. Starting a test game.".into()
+                    } else {
+                        "Bot saved.".into()
+                    },
+                    false,
+                ));
+            }
+            if test_play {
+                if let Some(bot) = bot {
+                    app.play_bot(bot, ctx);
+                }
+            } else {
+                app.toast("Bot saved.", false);
             }
         }
+        Ok(BuilderDone::Loaded(loaded)) => {
+            if let Some((bot, source, baked)) = loaded {
+                let mut state = BuilderState::new();
+                state.draft = BotDraft::from_bot(&bot);
+                if let Some(source) = source {
+                    state.source = Some(source);
+                    state.crop = Crop::default();
+                    if let Some(baked) = baked {
+                        state.apply_baked(ctx, baked);
+                    }
+                }
+                app.builder = Some(state);
+            } else {
+                notice(app, "That bot is not in this profile.".into());
+            }
+        }
+        Ok(BuilderDone::Imported(draft, avatar)) => {
+            let mut state = BuilderState::new();
+            state.draft = draft;
+            if let Some((image, baked)) = avatar {
+                state.source = Some(image);
+                state.crop = Crop::default();
+                state.apply_baked(ctx, baked);
+            }
+            state.notice =
+                Some(("Imported. Review it, then save to add it to the ladder.".into(), false));
+            app.builder = Some(state);
+        }
+        Ok(BuilderDone::Uploaded(image, baked)) => {
+            if let Some(state) = app.builder.as_mut() {
+                state.source = Some(image);
+                state.crop = Crop::default();
+                state.apply_baked(ctx, baked);
+            }
+        }
+        Ok(BuilderDone::Exported(path)) => {
+            if let Some(state) = app.builder.as_mut() {
+                state.notice = Some((format!("Exported to {path}"), false));
+            }
+        }
+        Ok(BuilderDone::Deleted(deleted)) => {
+            if deleted {
+                app.builder = Some(BuilderState::new());
+                app.toast("Bot deleted.", false);
+            } else {
+                app.toast("That bot is not in this profile.", true);
+            }
+        }
+        Err(e) => notice(app, e),
     }
+}
+
+fn start_save(app: &mut App, as_new: bool, test_play: bool, ctx: &egui::Context) {
+    let Some(state) = app.builder.as_ref() else {
+        return;
+    };
+    if state.job.is_some() {
+        return;
+    }
+    let mut draft = state.draft.clone();
+    if as_new {
+        draft.id = None;
+    }
+    if let Err(e) = draft.validate() {
+        notice(app, e);
+        return;
+    }
+    let avatar = state.avatar_png.clone();
+    let profile = app.active_profile;
+    let job = app.db_job(move |db| {
+        let id = db
+            .save_bot(profile, &draft)
+            .map_err(|e| format!("Could not save the bot: {e}"))?;
+        db.set_bot_avatar(profile, id, avatar.as_deref())
+            .map_err(|e| format!("Could not save the avatar: {e}"))?;
+        let bot = db.bot(id, profile).ok().flatten();
+        Ok((id, bot))
+    });
+    if let Some(state) = app.builder.as_mut() {
+        state.job = Some(BuilderJob::Save { test_play, job });
+        state.busy = Some(if test_play { "Saving bot…" } else { "Saving…" });
+    }
+    ctx.request_repaint();
+}
+
+/// Request a fresh crop/preview bake. At most one bake runs at a time; newer
+/// crop changes coalesce into the next bake instead of queueing work.
+fn start_rebake(app: &mut App, ctx: &egui::Context) {
+    let Some(state) = app.builder.as_mut() else {
+        return;
+    };
+    if state.source.is_none() {
+        return;
+    }
+    state.bake_generation = state.bake_generation.wrapping_add(1);
+    if state.bake_job.is_some() {
+        state.bake_pending = true;
+        ctx.request_repaint();
+        return;
+    }
+    spawn_bake(app, ctx);
+}
+
+fn spawn_bake(app: &mut App, ctx: &egui::Context) {
+    let (source, crop, generation) = {
+        let Some(state) = app.builder.as_mut() else {
+            return;
+        };
+        let Some(source) = state.source.clone() else {
+            return;
+        };
+        let crop = state.crop;
+        let generation = state.bake_generation;
+        state.bake_pending = false;
+        (source, crop, generation)
+    };
+    let job = app.io_job(move || {
+        let baked = bake_avatar(&source, crop);
+        (generation, baked)
+    });
+    if let Some(state) = app.builder.as_mut() {
+        state.bake_job = Some(job);
+    }
+    ctx.request_repaint();
+}
+
+/// Apply a finished bake when its generation is still current, then start the
+/// pending crop if the sliders moved while it ran.
+fn pump_bake(app: &mut App, ctx: &egui::Context) {
+    let done = app.builder.as_mut().and_then(|state| {
+        let job = state.bake_job.as_mut()?;
+        let result = job.poll()?;
+        state.bake_job = None;
+        Some(result)
+    });
+    let Some((generation, baked)) = done else {
+        return;
+    };
+    let mut respawn = false;
+    if let Some(state) = app.builder.as_mut() {
+        if generation == state.bake_generation {
+            state.apply_baked(ctx, baked);
+        }
+        if state.bake_pending || generation != state.bake_generation {
+            respawn = state.source.is_some();
+        }
+    }
+    if respawn {
+        spawn_bake(app, ctx);
+    }
+    ctx.request_repaint();
+}
+
+fn start_load(app: &mut App, id: i64, ctx: &egui::Context) {
+    if app.builder.as_ref().is_some_and(|s| s.job.is_some()) {
+        return;
+    }
+    let profile = app.active_profile;
+    let job = app.db_job(move |db| {
+        let bot = db.bot(id, profile).map_err(|e| e.to_string())?;
+        let avatar = db.bot_avatar(profile, id).ok().flatten();
+        Ok(bot.map(|b| {
+            let source = avatar.and_then(|png| {
+                image::load_from_memory(&png).ok().map(|image| {
+                    let mut rgba = image.to_rgba8();
+                    limit(&mut rgba, 1024);
+                    rgba
+                })
+            });
+            let baked = source.as_ref().map(|src| bake_avatar(src, Crop::default()));
+            (b, source, baked)
+        }))
+    });
+    if let Some(state) = app.builder.as_mut() {
+        state.job = Some(BuilderJob::Load(job));
+        state.busy = Some("Loading bot…");
+    }
+    ctx.request_repaint();
+}
+
+fn start_upload(app: &mut App, ctx: &egui::Context) {
+    if app.builder.as_ref().is_some_and(|s| s.job.is_some()) {
+        return;
+    }
+    let Some(path) = rfd::FileDialog::new()
+        .add_filter("Images", &["png", "jpg", "jpeg", "webp"])
+        .pick_file()
+    else {
+        return;
+    };
+    let job = app.io_job(move || {
+        image::open(&path)
+            .map(|image| prepare_source(image.to_rgba8()))
+            .map_err(|e| format!("Could not read that image: {e}"))
+    });
+    if let Some(state) = app.builder.as_mut() {
+        state.job = Some(BuilderJob::Upload(job));
+        state.busy = Some("Reading image…");
+    }
+    ctx.request_repaint();
+}
+
+fn start_export(app: &mut App, ctx: &egui::Context) {
+    let Some(state) = app.builder.as_ref() else {
+        return;
+    };
+    if state.job.is_some() {
+        return;
+    }
+    // Export what is on screen, saved or not, so a test bot can be shared
+    // before it is committed to the ladder.
+    let draft = state.draft.clone();
+    let avatar_png = state.avatar_png.clone();
+    let default_name = format!("{}.bot.json", slug(&state.draft.name));
+    let Some(path) = rfd::FileDialog::new()
+        .add_filter("Chess Trainer bot", &["json"])
+        .set_file_name(default_name)
+        .save_file()
+    else {
+        return;
+    };
+    let job = app.io_job(move || {
+        let file = BotFile::from_draft(&draft, avatar_png.as_deref());
+        let json = serde_json::to_string_pretty(&file)
+            .map_err(|e| format!("Could not build the file: {e}"))?;
+        std::fs::write(&path, json).map_err(|e| format!("Could not write the file: {e}"))?;
+        Ok(path.display().to_string())
+    });
+    if let Some(state) = app.builder.as_mut() {
+        state.job = Some(BuilderJob::Export(job));
+        state.busy = Some("Exporting…");
+    }
+    ctx.request_repaint();
+}
+
+fn start_import(app: &mut App, ctx: &egui::Context) {
+    if app.builder.as_ref().is_some_and(|s| s.job.is_some()) {
+        return;
+    }
+    let Some(path) = rfd::FileDialog::new()
+        .add_filter("Chess Trainer bot", &["json"])
+        .pick_file()
+    else {
+        return;
+    };
+    let job = app.io_job(move || {
+        let json = std::fs::read_to_string(&path)
+            .map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+        let (draft, avatar) = crate::data::Db::read_bot_file(&json)?;
+        let decoded = avatar.and_then(|png| {
+            image::load_from_memory(&png)
+                .ok()
+                .map(|image| prepare_source(image.to_rgba8()))
+        });
+        Ok((draft, decoded))
+    });
+    if let Some(state) = app.builder.as_mut() {
+        state.job = Some(BuilderJob::Import(job));
+        state.busy = Some("Importing…");
+    }
+    ctx.request_repaint();
+}
+
+fn start_delete(app: &mut App, id: i64, ctx: &egui::Context) {
+    if app.builder.as_ref().is_some_and(|s| s.job.is_some()) {
+        return;
+    }
+    let profile = app.active_profile;
+    let job = app.db_job(move |db| db.delete_bot(profile, id).map_err(|e| e.to_string()));
+    if let Some(state) = app.builder.as_mut() {
+        state.job = Some(BuilderJob::Delete(job));
+        state.busy = Some("Deleting…");
+    }
+    ctx.request_repaint();
 }
 
 fn notice(app: &mut App, message: String) {
@@ -322,88 +709,6 @@ fn notice(app: &mut App, message: String) {
         state.notice = Some((message.clone(), true));
     }
     app.toast(message, true);
-}
-
-fn save(app: &mut App, as_new: bool) -> Result<i64, String> {
-    let Some(state) = app.builder.as_ref() else {
-        return Err("No bot is open.".into());
-    };
-    let mut draft = state.draft.clone();
-    if as_new {
-        draft.id = None;
-    }
-    draft.validate()?;
-    let id = app
-        .db
-        .save_bot(app.active_profile, &draft)
-        .map_err(|e| format!("Could not save the bot: {e}"))?;
-    app.db
-        .set_bot_avatar(app.active_profile, id, state.avatar_png.as_deref())
-        .map_err(|e| format!("Could not save the avatar: {e}"))?;
-    Ok(id)
-}
-
-fn upload(app: &mut App, ctx: &egui::Context) -> Result<(), String> {
-    let Some(path) = rfd::FileDialog::new()
-        .add_filter("Images", &["png", "jpg", "jpeg", "webp"])
-        .pick_file()
-    else {
-        return Ok(());
-    };
-    let image = image::open(&path).map_err(|e| format!("Could not read that image: {e}"))?;
-    let Some(state) = app.builder.as_mut() else {
-        return Err("No bot is open.".into());
-    };
-    state.set_source(image.to_rgba8(), ctx);
-    Ok(())
-}
-
-fn export(app: &mut App) -> Result<(), String> {
-    let Some(state) = app.builder.as_ref() else {
-        return Err("No bot is open.".into());
-    };
-    // Export what is on screen, saved or not, so a test bot can be shared
-    // before it is committed to the ladder.
-    let file = BotFile::from_draft(&state.draft, state.avatar_png.as_deref());
-    let json =
-        serde_json::to_string_pretty(&file).map_err(|e| format!("Could not build the file: {e}"))?;
-    let default_name = format!("{}.bot.json", slug(&state.draft.name));
-    let Some(path) = rfd::FileDialog::new()
-        .add_filter("Chess Trainer bot", &["json"])
-        .set_file_name(default_name)
-        .save_file()
-    else {
-        return Ok(());
-    };
-    std::fs::write(&path, json).map_err(|e| format!("Could not write the file: {e}"))?;
-    if let Some(state) = app.builder.as_mut() {
-        state.notice = Some((format!("Exported to {}", path.display()), false));
-    }
-    Ok(())
-}
-
-fn import(app: &mut App, ctx: &egui::Context) -> Result<(), String> {
-    let Some(path) = rfd::FileDialog::new()
-        .add_filter("Chess Trainer bot", &["json"])
-        .pick_file()
-    else {
-        return Ok(());
-    };
-    let json = std::fs::read_to_string(&path)
-        .map_err(|e| format!("Could not read {}: {e}", path.display()))?;
-    let (draft, avatar) = crate::data::Db::read_bot_file(&json)?;
-    let mut state = BuilderState::new();
-    state.draft = draft;
-    if let Some(png) = avatar {
-        if let Ok(image) = image::load_from_memory(&png) {
-            state.source = Some(image.to_rgba8());
-            state.crop = Crop::default();
-            state.rebake(ctx);
-        }
-    }
-    state.notice = Some(("Imported. Review it, then save to add it to the ladder.".into(), false));
-    app.builder = Some(state);
-    Ok(())
 }
 
 fn slug(name: &str) -> String {
@@ -426,6 +731,7 @@ fn details(
     theme: &crate::theme::Theme,
     curve: &RatingCurve,
     action: &mut Option<Action>,
+    recrop: &mut bool,
 ) {
     widgets::card(ui, theme, 20.0, |ui| {
         widgets::section_label(ui, theme, "Identity");
@@ -550,7 +856,7 @@ fn details(
                 .changed();
             });
             if changed {
-                state.rebake(ui.ctx());
+                *recrop = true;
             }
         }
 

@@ -137,6 +137,7 @@ const NAV_KEYS: [Key; 6] = [
 /// Global shortcut handler. Called once at the start of each frame, before any
 /// widget draws; text fields own the keyboard while focused.
 pub fn handle(app: &mut App, ctx: &Context) {
+    pump_paste(app, ctx);
     if ctx.text_edit_focused() {
         app.key_repeat.clear();
         app.wheel_accum = 0.0;
@@ -664,56 +665,94 @@ pub fn looks_like_fen(text: &str) -> bool {
         .is_some_and(|field| field.matches('/').count() == 7 && !field.contains('['))
 }
 
+/// Result of parsing clipboard text off the UI thread.
+pub enum PasteOutcome {
+    Pgn {
+        tree: AnalysisTree,
+        warnings: Vec<String>,
+    },
+    Fen {
+        tree: AnalysisTree,
+        fen: String,
+    },
+    Error {
+        message: String,
+        navigate: bool,
+    },
+}
+
+/// Apply a pending clipboard parse result once the worker finishes, even if
+/// the user has moved to another screen.
+fn pump_paste(app: &mut App, ctx: &Context) {
+    let outcome = match app.review.as_mut() {
+        Some(screen) => match screen.paste_job.as_mut() {
+            Some(job) => {
+                let ready = job.poll();
+                if ready.is_some() {
+                    screen.paste_job = None;
+                }
+                ready
+            }
+            None => None,
+        },
+        None => None,
+    };
+    let Some(outcome) = outcome else {
+        return;
+    };
+    let Some(mut screen) = app.review.take() else {
+        return;
+    };
+    let navigate = screen.apply_paste(outcome);
+    app.review = Some(screen);
+    if navigate {
+        app.navigate(Route::GameReview, ctx);
+    }
+}
+
 fn paste_clipboard(app: &mut App, ctx: &Context, text: &str) {
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return;
     }
     let looks_fen = looks_like_fen(trimmed);
+    let text = trimmed.to_string();
+    let job = app.io_job(move || {
+        let parse_fen = || match AnalysisTree::from_fen(&text) {
+            Ok(tree) => PasteOutcome::Fen {
+                tree,
+                fen: text.clone(),
+            },
+            Err(e) => PasteOutcome::Error {
+                message: format!("Clipboard was not a FEN or PGN: {e}"),
+                navigate: true,
+            },
+        };
+        if !looks_fen {
+            match AnalysisTree::from_pgn(&text) {
+                Ok((tree, warnings)) => return PasteOutcome::Pgn { tree, warnings },
+                Err(_) => return parse_fen(),
+            }
+        }
+        parse_fen()
+    });
+    let mut job = job;
+    if let Some(outcome) = job.poll() {
+        // In-memory test apps finish synchronously so tests observe the
+        // loaded board immediately; file-backed apps always go through the
+        // worker and the next frame applies the result.
+        let navigate = {
+            let screen = app.review.get_or_insert_with(ReviewScreen::default);
+            screen.apply_paste(outcome)
+        };
+        if navigate {
+            app.navigate(Route::GameReview, ctx);
+        }
+        return;
+    }
     let screen = app.review.get_or_insert_with(ReviewScreen::default);
-    if !looks_fen {
-        match AnalysisTree::from_pgn(trimmed) {
-            Ok((tree, warnings)) => {
-                screen.free.tree = tree;
-                screen.free.eval = None;
-                screen.free.probed_fen = None;
-                screen.free.notice = Some(if warnings.is_empty() {
-                    "PGN pasted and loaded.".to_string()
-                } else {
-                    format!(
-                        "PGN pasted with {} note(s): {}",
-                        warnings.len(),
-                        warnings.join(" · ")
-                    )
-                });
-                screen.free.error = None;
-                screen.free.board.clear();
-                screen.tab = 1;
-                app.navigate(Route::GameReview, ctx);
-                return;
-            }
-            Err(e) => {
-                screen.free.error = Some(format!("Clipboard was not a FEN or PGN: {e}"));
-                return;
-            }
-        }
-    }
-    match AnalysisTree::from_fen(trimmed) {
-        Ok(tree) => {
-            screen.free.tree = tree;
-            screen.free.eval = None;
-            screen.free.probed_fen = None;
-            screen.free.fen_input = trimmed.to_string();
-            screen.free.notice = Some("FEN pasted and loaded.".into());
-            screen.free.error = None;
-            screen.free.board.clear();
-            screen.tab = 1;
-        }
-        Err(e) => {
-            screen.free.error = Some(format!("Clipboard was not a FEN or PGN: {e}"));
-        }
-    }
-    app.navigate(Route::GameReview, ctx);
+    screen.paste_job = Some(job);
+    ctx.request_repaint();
 }
 
 /// Draw the `?` cheat-sheet from the shared table.

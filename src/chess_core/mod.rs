@@ -569,6 +569,7 @@ pub struct ParsedGame {
 /// Returns the game and every SAN that could not be replayed, so a partially
 /// corrupt file is reported rather than silently truncated.
 pub fn game_from_parsed(parsed: &ParsedGame) -> Result<(Game, Vec<String>), CoreError> {
+    crate::ui_thread_guard!("game_from_parsed (PGN replay)");
     let mut game = match &parsed.start_fen {
         Some(fen) => Game::from_fen(fen)?,
         None => Game::new(),
@@ -598,6 +599,7 @@ fn san_to_move(game: &Game, san: &str) -> Option<Move> {
 /// skipped here because Step 2 only needs mainlines; Step 6 adds the variation
 /// tree.
 pub fn parse_pgn(pgn: &str) -> Result<Vec<ParsedGame>, CoreError> {
+    crate::ui_thread_guard!("parse_pgn (PGN parse)");
     use pgn_reader::{RawTag, Reader, SanPlus as PgnSanPlus, Skip, Visitor};
     use std::ops::ControlFlow;
 

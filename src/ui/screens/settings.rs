@@ -11,6 +11,15 @@ use crate::app::{App, Route};
 use crate::assets::fonts;
 use crate::ui::widgets::{self, ButtonKind};
 
+/// Result of an off-thread piece-set import or reset.
+pub enum SettingsOutcome {
+    Imported {
+        dir: std::path::PathBuf,
+        sources: crate::assets::pieces::PieceSources,
+    },
+    Reset,
+}
+
 pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     let theme = app.theme().clone();
 
@@ -41,9 +50,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         "Keyboard",
     ];
     if widgets::segmented(ui, &theme, egui::Id::unique("settings-tabs"), &labels, &mut tab) {
-        let _ = app
-            .db
-            .set_setting(app.active_profile, "ui.settings_tab", &tab.to_string());
+        app.persist_setting(app.active_profile, "ui.settings_tab", tab.to_string());
     }
     ui.add_space(16.0);
 
@@ -83,7 +90,7 @@ fn general(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(8.0);
         if widgets::toggle(ui, &theme, &mut reduce, "Respect reduced motion").changed() {
             app.perf.reduced_motion = reduce;
-            app.perf.save(&app.db, app.active_profile);
+            app.persist_perf();
         }
         ui.label(
             RichText::new("Disables non-essential motion. Board and evaluation updates still apply.")
@@ -93,7 +100,7 @@ fn general(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(10.0);
         if widgets::toggle(ui, &theme, &mut anim, "Piece and panel animations").changed() {
             app.perf.animations = anim;
-            app.perf.save(&app.db, app.active_profile);
+            app.persist_perf();
         }
         ui.add_space(14.0);
         widgets::divider(ui, &theme);
@@ -105,9 +112,7 @@ fn general(app: &mut App, ui: &mut egui::Ui) {
         let resp = widgets::slider(ui, &theme, &mut scale, 0.85..=1.5, 0.05, &readout);
         if resp.changed() {
             ui.ctx().set_zoom_factor(scale);
-            let _ = app
-                .db
-                .set_setting(app.active_profile, "ui.zoom", &format!("{scale:.2}"));
+            app.persist_setting(app.active_profile, "ui.zoom", format!("{scale:.2}"));
         }
         ui.label(
             RichText::new("Scales every panel, board and font together. Text contrast is unaffected.")
@@ -141,7 +146,7 @@ fn general(app: &mut App, ui: &mut egui::Ui) {
             &mut index,
         ) {
             app.bot_think_delay = crate::engine::ThinkDelay::ALL[index];
-            let _ = app.db.set_setting(
+            app.persist_setting(
                 app.active_profile,
                 "game.think_delay",
                 app.bot_think_delay.key(),
@@ -225,7 +230,7 @@ fn engine(app: &mut App, ui: &mut egui::Ui) {
         let readout = format!("{} MB", app.perf.hash_mb);
         if widgets::slider(ui, &theme, &mut hash, 16.0..=1024.0, 16.0, &readout).changed() {
             app.perf.hash_mb = hash as u32;
-            app.perf.save(&app.db, app.active_profile);
+            app.persist_perf();
         }
 
         ui.add_space(6.0);
@@ -238,7 +243,7 @@ fn engine(app: &mut App, ui: &mut egui::Ui) {
         let readout = format!("{}", app.perf.threads);
         if widgets::slider(ui, &theme, &mut threads, 1.0..=8.0, 1.0, &readout).changed() {
             app.perf.threads = threads as u32;
-            app.perf.save(&app.db, app.active_profile);
+            app.persist_perf();
         }
 
         ui.add_space(6.0);
@@ -255,7 +260,7 @@ fn engine(app: &mut App, ui: &mut egui::Ui) {
         };
         if widgets::slider(ui, &theme, &mut depth, 0.0..=40.0, 1.0, &readout).changed() {
             app.perf.depth_cap = depth as u32;
-            app.perf.save(&app.db, app.active_profile);
+            app.persist_perf();
         }
         ui.add_space(6.0);
         ui.label(
@@ -281,7 +286,7 @@ fn performance(app: &mut App, ui: &mut egui::Ui) {
                 app.perf.threads = 1;
                 app.perf.animations = false;
             }
-            app.perf.save(&app.db, app.active_profile);
+            app.persist_perf();
             app.toast(
                 if low { "Low-end mode enabled" } else { "Normal mode restored" },
                 false,
@@ -380,7 +385,7 @@ fn appearance(app: &mut App, ui: &mut egui::Ui) {
         if widgets::segmented(ui, &theme, egui::Id::unique("theme-preset"), &refs, &mut active) {
             app.themes.set_active(active);
             app.themes.apply(ui.ctx());
-            crate::app::persist_theme(&app.db, app.active_profile, &app.themes);
+            app.persist_theme_async();
         }
         ui.add_space(12.0);
         ui.label(
@@ -412,9 +417,7 @@ fn appearance(app: &mut App, ui: &mut egui::Ui) {
             &mut index,
         ) {
             app.board_skin = crate::theme::BoardSkin::ALL[index];
-            let _ = app
-                .db
-                .set_setting(app.active_profile, "board.skin", app.board_skin.key());
+            app.persist_setting(app.active_profile, "board.skin", app.board_skin.key());
         }
         ui.add_space(6.0);
         // The two square colours the active skin produces, drawn from the same
@@ -468,25 +471,30 @@ fn appearance(app: &mut App, ui: &mut egui::Ui) {
             .color(theme.text_dim.c()),
         );
         ui.add_space(8.0);
+        let busy = app.settings_busy;
         ui.horizontal_wrapped(|ui| {
-            if widgets::button(ui, &theme, "Import folder…", ButtonKind::Secondary).clicked() {
-                match import_pieces(app) {
-                    Ok(Some(path)) => app.toast(format!("Piece set imported from {}", path.display()), false),
-                    Ok(None) => {}
-                    Err(e) => app.toast(e, true),
-                }
+            let import_label = if busy == Some("Importing piece set…") {
+                "Importing…"
+            } else {
+                "Import folder…"
+            };
+            if widgets::button(ui, &theme, import_label, ButtonKind::Secondary).clicked()
+                && app.settings_job.is_none()
+            {
+                import_pieces(app, ui.ctx());
             }
             if custom
                 && widgets::button(ui, &theme, "Reset to Cburnett", ButtonKind::Ghost).clicked()
+                && app.settings_job.is_none()
             {
-                match app.db.set_bytes(app.active_profile, "pieces.custom", &[]) {
-                    Ok(()) => {
-                        app.pieces_custom = None;
-                        app.pieces_revision = app.pieces_revision.wrapping_add(1);
-                        app.toast("Piece set reset to the bundled Cburnett artwork", false);
-                    }
-                    Err(e) => app.toast(format!("Could not reset the set: {e}"), true),
-                }
+                reset_pieces(app);
+            }
+            if let Some(label) = busy {
+                ui.label(
+                    RichText::new(label)
+                        .font(FontId::proportional(11.0))
+                        .color(theme.accent.c()),
+                );
             }
         });
         ui.add_space(8.0);
@@ -507,7 +515,7 @@ fn appearance(app: &mut App, ui: &mut egui::Ui) {
         let mut enabled = config.enabled;
         if widgets::toggle(ui, &theme, &mut enabled, "Move and game sounds").changed() {
             config.enabled = enabled;
-            config.save(&app.db, app.active_profile);
+            app.persist_sound(config);
             app.sound.set_config(config);
         }
         ui.add_space(6.0);
@@ -517,7 +525,7 @@ fn appearance(app: &mut App, ui: &mut egui::Ui) {
             .changed()
         {
             config.volume = volume;
-            config.save(&app.db, app.active_profile);
+            app.persist_sound(config);
             app.sound.set_config(config);
         }
         ui.add_space(4.0);
@@ -555,9 +563,7 @@ fn appearance(app: &mut App, ui: &mut egui::Ui) {
             .unwrap_or_else(|| "en".to_string());
         let mut index = if current == "en" { 0 } else { 0 };
         if widgets::segmented(ui, &theme, egui::Id::unique("language"), &["English"], &mut index) {
-            let _ = app
-                .db
-                .set_setting(app.active_profile, "ui.language", "en");
+            app.persist_setting(app.active_profile, "ui.language", "en");
         }
         ui.label(
             RichText::new(
@@ -569,31 +575,53 @@ fn appearance(app: &mut App, ui: &mut egui::Ui) {
     });
 }
 
-/// Read a folder of twelve SVGs, validate them, and store the set for this
-/// profile. Returns the folder that was imported, or `None` if cancelled.
-fn import_pieces(app: &mut App) -> Result<Option<std::path::PathBuf>, String> {
+/// Ask for a folder, then read, validate and store the twelve SVGs on a
+/// worker thread; the resulting piece set is applied when the job lands.
+fn import_pieces(app: &mut App, ctx: &egui::Context) {
+    if app.settings_job.is_some() {
+        return;
+    }
     let Some(dir) = rfd::FileDialog::new()
         .set_title("Choose a folder with the twelve piece SVGs")
         .pick_folder()
     else {
-        return Ok(None);
+        return;
     };
-    let mut sources = crate::assets::pieces::PieceSources::new();
-    for key in crate::assets::pieces::KEYS {
-        let path = dir.join(format!("{key}.svg"));
-        let svg = std::fs::read_to_string(&path)
-            .map_err(|_| format!("{key}.svg is missing from {}", dir.display()))?;
-        sources.insert(key.to_string(), svg);
+    let profile = app.active_profile;
+    app.settings_busy = Some("Importing piece set…");
+    let job = app.db_job(move |db| {
+        let mut sources = crate::assets::pieces::PieceSources::new();
+        for key in crate::assets::pieces::KEYS {
+            let path = dir.join(format!("{key}.svg"));
+            let svg = std::fs::read_to_string(&path)
+                .map_err(|_| format!("{key}.svg is missing from {}", dir.display()))?;
+            sources.insert(key.to_string(), svg);
+        }
+        crate::assets::pieces::validate_sources(&sources)?;
+        let json = serde_json::to_vec(&sources)
+            .map_err(|e| format!("Could not encode the piece set: {e}"))?;
+        db.set_bytes(profile, "pieces.custom", &json)
+            .map_err(|e| format!("Could not store the piece set: {e}"))?;
+        Ok(SettingsOutcome::Imported { dir, sources })
+    });
+    app.settings_job = Some(job);
+    ctx.request_repaint();
+}
+
+/// Reset the profile's imported piece set off the interface thread.
+fn reset_pieces(app: &mut App) {
+    if app.settings_job.is_some() {
+        return;
     }
-    crate::assets::pieces::validate_sources(&sources)?;
-    let json = serde_json::to_vec(&sources)
-        .map_err(|e| format!("Could not encode the piece set: {e}"))?;
-    app.db
-        .set_bytes(app.active_profile, "pieces.custom", &json)
-        .map_err(|e| format!("Could not store the piece set: {e}"))?;
-    app.pieces_custom = Some(sources);
-    app.pieces_revision = app.pieces_revision.wrapping_add(1);
-    Ok(Some(dir))
+    let profile = app.active_profile;
+    app.settings_busy = Some("Resetting piece set…");
+    let job = app.db_job(move |db| {
+        db.set_bytes(profile, "pieces.custom", &[])
+            .map_err(|e| format!("Could not reset the set: {e}"))?;
+        Ok(SettingsOutcome::Reset)
+    });
+    app.settings_job = Some(job);
+    app.ctx.request_repaint();
 }
 
 fn account(app: &mut App, ui: &mut egui::Ui) {

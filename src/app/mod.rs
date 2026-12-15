@@ -218,6 +218,7 @@ impl PerfConfig {
     }
 
     pub fn save(&self, db: &Db, profile: i64) {
+        crate::ui_thread_guard!("GameSetup::save (settings and JSON)");
         let pairs = [
             ("perf.low_end", flag(self.low_end_mode)),
             ("perf.hash_mb", self.hash_mb.to_string()),
@@ -278,6 +279,7 @@ impl GameSetup {
     /// Load the profile's last time control, colour and handicap, with the
     /// opponent the caller asked for.
     pub fn load(db: &Db, profile: i64, bot: Option<crate::data::ladder::Bot>) -> Self {
+        crate::ui_thread_guard!("GameSetup::load (settings and JSON)");
         let get = |key: &str| db.get_setting(profile, key).ok().flatten();
         let colour = get("game.colour")
             .and_then(|v| ColourChoice::from_key(&v))
@@ -330,6 +332,53 @@ impl GameSetup {
         }
         .normalise()
     }
+}
+
+/// Per-profile state loaded off the interface thread during a switch.
+pub struct ProfileSwitchData {
+    pub perf: PerfConfig,
+    pub bot_think_delay: crate::engine::ThinkDelay,
+    pub themes: ThemeStore,
+    pub board_skin: BoardSkin,
+    pub sound: crate::sound::SoundConfig,
+    pub pieces_custom: Option<crate::assets::pieces::PieceSources>,
+    pub binary: Option<crate::engine::EngineBinary>,
+}
+
+/// Outcome of an off-thread profile switch or profile management action.
+pub enum ProfileEvent {
+    Switched {
+        id: i64,
+        name: String,
+        data: ProfileSwitchData,
+    },
+    Created {
+        id: i64,
+        name: String,
+        profiles: Vec<Profile>,
+        data: ProfileSwitchData,
+    },
+    Renamed {
+        name: String,
+        profiles: Vec<Profile>,
+    },
+    Deleted {
+        profiles: Vec<Profile>,
+        next: Option<(i64, Option<ProfileSwitchData>)>,
+    },
+}
+
+/// Outcome of one off-thread queue step.
+enum QueueJobDone {
+    Persisted(crate::review::queue::FinishedPass),
+    Failed(String),
+    Loaded(crate::review::queue::LoadNext),
+}
+
+enum PollQueue {
+    None,
+    Waiting,
+    Applied,
 }
 
 pub struct App {
@@ -394,11 +443,38 @@ pub struct App {
     /// The background review queue. It lives here, not on its screen, so a
     /// batch keeps running while the player browses elsewhere.
     pub queue: crate::review::queue::QueueRunner,
+    /// Queue database/parse step in flight. One at a time so the runner state
+    /// and its persisted rows never overtake each other.
+    queue_job: Option<crate::jobs::Job<Result<(u64, QueueJobDone), String>>>,
+    /// Ordered single-thread worker for the queue's database steps, so a stop
+    /// and the step it raced always land in the order the player asked for.
+    queue_io: crate::jobs::WorkerPool,
+    /// Bumped when a batch is stopped or the profile changes; results from an
+    /// older epoch are discarded.
+    queue_epoch: u64,
     /// The running import, if any. One at a time, so a second account cannot
     /// compete with the first for bandwidth or for the database.
     pub sync_job: Option<SyncJob>,
+    /// Review Queue screen state: cached filters and the one blocking command
+    /// in flight (start, stop, enqueue, clear, remove).
+    pub queue_ui: crate::ui::screens::queue::QueueUi,
     /// The database file, so the sync worker can open its own connection.
     pub db_path: PathBuf,
+    /// Interface context, used by worker completions to request a repaint.
+    pub ctx: egui::Context,
+    /// Background worker pool for blocking screen operations.
+    pub io: crate::jobs::WorkerPool,
+    /// Settings screen's piece-set import/reset job and its loading label.
+    pub settings_job: Option<crate::jobs::Job<Result<crate::ui::screens::settings::SettingsOutcome, String>>>,
+    pub settings_busy: Option<&'static str>,
+    /// Ordered single-thread worker for fire-and-forget setting/theme writes.
+    pub writer: crate::jobs::WorkerPool,
+    /// Pending new-game setup load, and whether the sheet is loading it.
+    pub setup_job: Option<crate::jobs::Job<Result<GameSetup, String>>>,
+    pub setup_loading: bool,
+    /// Pending profile switch/create/rename/delete work.
+    pub profile_job: Option<crate::jobs::Job<Result<ProfileEvent, String>>>,
+    pub profile_busy: bool,
 
     pub toasts: Vec<(String, std::time::Instant, bool)>,
     pub show_shortcuts: bool,
@@ -498,8 +574,21 @@ impl App {
             accounts_ui: AccountsUi::default(),
             catalog_ui: CatalogUi::default(),
             queue,
+            queue_job: None,
+            queue_io: crate::jobs::WorkerPool::single(),
+            queue_epoch: 0,
+            queue_ui: crate::ui::screens::queue::QueueUi::default(),
             sync_job: None,
             db_path: db_path.clone(),
+            ctx: egui_ctx.clone(),
+            io: crate::jobs::WorkerPool::new(),
+            settings_job: None,
+            settings_busy: None,
+            writer: crate::jobs::WorkerPool::single(),
+            setup_job: None,
+            setup_loading: false,
+            profile_job: None,
+            profile_busy: false,
             toasts: Vec::new(),
             show_shortcuts: false,
             show_route_index: false,
@@ -532,6 +621,204 @@ impl App {
         self.profiles.iter().find(|p| p.id == self.active_profile)
     }
 
+    /// Run blocking database work off the interface thread and return a typed
+    /// job. The in-memory test database runs the same closure synchronously
+    /// with the UI-thread guard suspended, preserving existing test timing.
+    pub fn db_job<T, F>(&mut self, work: F) -> crate::jobs::Job<Result<T, String>>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Db) -> Result<T, String> + Send + 'static,
+    {
+        if self.db_path == std::path::Path::new(":memory:") {
+            let _suspend = crate::ui_thread::suspend_ui_thread();
+            return crate::jobs::Job::ready(work(&mut self.db));
+        }
+        let path = self.db_path.clone();
+        let ctx = self.ctx.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.io.spawn(move || {
+            let result = match Db::open(&path) {
+                Ok(mut db) => work(&mut db),
+                Err(e) => Err(format!("could not open the database: {e}")),
+            };
+            let _ = tx.send(result);
+            ctx.request_repaint();
+        });
+        crate::jobs::Job::pending(rx)
+    }
+
+    /// Like [`App::db_job`], but on the queue's own ordered worker so queue
+    /// commands and steps execute in the order they were issued.
+    pub fn queue_db_job<T, F>(&mut self, work: F) -> crate::jobs::Job<Result<T, String>>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Db) -> Result<T, String> + Send + 'static,
+    {
+        if self.db_path == std::path::Path::new(":memory:") {
+            let _suspend = crate::ui_thread::suspend_ui_thread();
+            return crate::jobs::Job::ready(work(&mut self.db));
+        }
+        let path = self.db_path.clone();
+        let ctx = self.ctx.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.queue_io.spawn(move || {
+            let result = match Db::open(&path) {
+                Ok(mut db) => work(&mut db),
+                Err(e) => Err(format!("could not open the database: {e}")),
+            };
+            let _ = tx.send(result);
+            ctx.request_repaint();
+        });
+        crate::jobs::Job::pending(rx)
+    }
+
+    /// Invalidate any queue step still on its worker (used when stopping the
+    /// batch or switching profiles).
+    pub fn queue_reset_epoch(&mut self) {
+        self.queue_epoch = self.queue_epoch.wrapping_add(1);
+        self.queue_job = None;
+    }
+
+    /// Run file/parse/image work off the interface thread with a typed result
+    /// channel. In-memory test apps run the closure synchronously.
+    pub fn io_job<T, F>(&mut self, work: F) -> crate::jobs::Job<T>
+    where
+        T: Send + 'static,
+        F: FnOnce() -> T + Send + 'static,
+    {
+        if self.db_path == std::path::Path::new(":memory:") {
+            let _suspend = crate::ui_thread::suspend_ui_thread();
+            return crate::jobs::Job::ready(work());
+        }
+        let ctx = self.ctx.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.io.spawn(move || {
+            let value = work();
+            let _ = tx.send(value);
+            ctx.request_repaint();
+        });
+        crate::jobs::Job::pending(rx)
+    }
+
+    /// Run a fire-and-forget database write on a single ordered background
+    /// worker. In-memory test apps execute it synchronously so existing tests
+    /// observe the write immediately.
+    pub fn spawn_db_bg<F>(&mut self, work: F)
+    where
+        F: FnOnce(&mut Db) + Send + 'static,
+    {
+        if self.db_path == std::path::Path::new(":memory:") {
+            let _suspend = crate::ui_thread::suspend_ui_thread();
+            work(&mut self.db);
+            return;
+        }
+        let path = self.db_path.clone();
+        let ctx = self.ctx.clone();
+        self.writer.spawn(move || {
+            match Db::open(&path) {
+                Ok(mut db) => work(&mut db),
+                Err(e) => warn!("background database write could not open: {e}"),
+            }
+            ctx.request_repaint();
+        });
+    }
+
+    /// Persist one profile setting without blocking the interface thread.
+    pub fn persist_setting(
+        &mut self,
+        profile: i64,
+        key: &str,
+        value: impl Into<String> + Send + 'static,
+    ) {
+        let key = key.to_string();
+        let value = value.into();
+        let log_key = key.clone();
+        self.spawn_db_bg(move |db| {
+            if let Err(e) = db.set_setting(profile, &key, &value) {
+                warn!("failed to persist {log_key}: {e}");
+            }
+        });
+    }
+
+    /// Persist the engine/performance choices without blocking the UI thread.
+    pub fn persist_perf(&mut self) {
+        let profile = self.active_profile;
+        let perf = self.perf.clone();
+        self.spawn_db_bg(move |db| perf.save(db, profile));
+    }
+
+    /// Persist sound preferences without blocking the UI thread.
+    pub fn persist_sound(&mut self, config: SoundConfig) {
+        let profile = self.active_profile;
+        self.spawn_db_bg(move |db| config.save(db, profile));
+    }
+
+    /// Persist the whole theme store without blocking the interface thread.
+    pub fn persist_theme_async(&mut self) {
+        let profile = self.active_profile;
+        let store = self.themes.clone();
+        self.spawn_db_bg(move |db| {
+            persist_theme(db, profile, &store);
+        });
+    }
+
+    /// Pump the new-game setup load once per frame.
+    pub fn pump_setup_job(&mut self) {
+        let Some(job) = self.setup_job.as_mut() else {
+            return;
+        };
+        let Some(result) = job.poll() else {
+            return;
+        };
+        self.setup_job = None;
+        self.setup_loading = false;
+        match result {
+            Ok(setup) => self.setup = Some(setup),
+            Err(e) => self.toast(format!("Could not load game setup: {e}"), true),
+        }
+    }
+
+    /// Pump profile management/switch work once per frame.
+    pub fn pump_profile_job(&mut self, ctx: &egui::Context) {
+        let Some(job) = self.profile_job.as_mut() else {
+            return;
+        };
+        let Some(result) = job.poll() else {
+            return;
+        };
+        self.profile_job = None;
+        self.profile_busy = false;
+        match result.and_then(|event| self.apply_profile_event(event, ctx)) {
+            Ok(()) => {}
+            Err(e) => self.toast(e, true),
+        }
+    }
+
+    /// Pump the settings screen's background operation once per frame.
+    pub fn pump_settings_job(&mut self) {
+        let Some(job) = self.settings_job.as_mut() else {
+            return;
+        };
+        let Some(result) = job.poll() else {
+            return;
+        };
+        self.settings_job = None;
+        self.settings_busy = None;
+        match result {
+            Ok(crate::ui::screens::settings::SettingsOutcome::Imported { dir, sources }) => {
+                self.pieces_custom = Some(sources);
+                self.pieces_revision = self.pieces_revision.wrapping_add(1);
+                self.toast(format!("Piece set imported from {}", dir.display()), false);
+            }
+            Ok(crate::ui::screens::settings::SettingsOutcome::Reset) => {
+                self.pieces_custom = None;
+                self.pieces_revision = self.pieces_revision.wrapping_add(1);
+                self.toast("Piece set reset to the bundled Cburnett artwork", false);
+            }
+            Err(e) => self.toast(e, true),
+        }
+    }
+
     /// Open the setup sheet with a ladder bot chosen. The game itself starts
     /// only when the player presses Start, so colour and time control are real
     /// choices rather than defaults.
@@ -540,7 +827,19 @@ impl App {
     }
 
     pub fn open_game_setup(&mut self, bot: Option<crate::data::ladder::Bot>, ctx: &egui::Context) {
-        self.setup = Some(GameSetup::load(&self.db, self.active_profile, bot));
+        let profile = self.active_profile;
+        let mut job = self
+            .db_job(move |db| Ok(GameSetup::load(db, profile, bot)));
+        if let Some(result) = job.poll() {
+            match result {
+                Ok(setup) => self.setup = Some(setup),
+                Err(e) => self.toast(format!("Could not load game setup: {e}"), true),
+            }
+        } else {
+            self.setup = None;
+            self.setup_loading = true;
+            self.setup_job = Some(job);
+        }
         ctx.request_repaint();
     }
 
@@ -549,7 +848,9 @@ impl App {
         let Some(setup) = self.setup.take() else {
             return;
         };
-        setup.save(&self.db, self.active_profile);
+        let profile = self.active_profile;
+        let to_save = setup.clone();
+        self.spawn_db_bg(move |db| to_save.save(db, profile));
         let mut rng = crate::engine::Rng::from_entropy();
         let colour = setup.colour.resolve(rng.next_f32());
         self.opponent = setup.bot.clone();
@@ -634,9 +935,19 @@ impl App {
     /// the same process, because two searches on one engine would corrupt each
     /// other's results.
     fn pump_queue(&mut self) {
-        use crate::review::queue::{Phase, QueueAction};
+        use crate::review::queue::{NextRequest, Phase, QueueAction};
+        use crate::review::pipeline::RunState;
         let _span = tracing::trace_span!("queue_pump").entered();
 
+        // Apply a finished worker step first, even if the batch was paused
+        // while the worker was busy. A stopped batch or old profile discards
+        // the result via the epoch.
+        if matches!(self.poll_queue_job(), PollQueue::Applied)
+            && self.queue.phase != Phase::Running
+        {
+            self.queue_events.clear();
+            return;
+        }
         if self.queue.phase != Phase::Running {
             self.queue_events.clear();
             return;
@@ -652,32 +963,228 @@ impl App {
             return;
         }
 
-        let info = self.engine.engine_info().cloned();
-        if info.is_none() {
+        let Some(info) = self.engine.engine_info().cloned() else {
             if let Some(error) = self.engine.last_error() {
                 let message = format!("The engine could not start, so the queue is waiting: {error}");
                 self.queue.pause();
                 self.queue.error = Some(message);
             }
             return;
+        };
+
+        // The in-memory test database cannot be shared with a worker
+        // connection, so it keeps the synchronous driver (with the guard
+        // suspended inside App::db_job/queue_db_job).
+        if self.db_path == std::path::Path::new(":memory:") {
+            let events = std::mem::take(&mut self.queue_events);
+            let action =
+                self.queue
+                    .tick(&mut self.db, self.active_profile, Some(&info), &events);
+            if let QueueAction::Analyze(request) = action {
+                match self.engine.analyze(EngineRole::Coach, request) {
+                    Some(id) => self.queue.began(id),
+                    None => {
+                        self.queue.pause();
+                        self.queue.error = Some(
+                            "The engine is not running, so the queue stopped. Check Settings, then resume."
+                                .into(),
+                        );
+                    }
+                }
+            }
+            return;
         }
 
-        let events = std::mem::take(&mut self.queue_events);
-        let action = self
-            .queue
-            .tick(&mut self.db, self.active_profile, info.as_ref(), &events);
-        if let QueueAction::Analyze(request) = action {
-            match self.engine.analyze(EngineRole::Coach, request) {
-                Some(id) => self.queue.began(id),
-                None => {
-                    // Without a live engine the queue would ask for the same
-                    // search every frame; stop and say why instead.
-                    self.queue.pause();
-                    self.queue.error = Some(
-                        "The engine is not running, so the queue stopped. Check Settings, then resume."
-                            .into(),
-                    );
+        loop {
+            match self.poll_queue_job() {
+                PollQueue::Waiting => return,
+                PollQueue::Applied => {}
+                PollQueue::None => {}
+            }
+            if self.queue.phase != Phase::Running {
+                self.queue_events.clear();
+                return;
+            }
+
+            // Feed whatever the engine already said about the current game.
+            // This is pure in-memory state; the database work below is what
+            // goes to the worker.
+            let events = std::mem::take(&mut self.queue_events);
+            self.queue.feed_events(&events);
+
+            // A finished pass is persisted and its row marked done.
+            if self
+                .queue
+                .run
+                .as_ref()
+                .is_some_and(|run| run.state == RunState::Done && run.outcome.is_some())
+            {
+                let run = self.queue.run.take();
+                let item = self.queue.current_item.take();
+                self.queue.current_game = None;
+                self.queue_events.clear();
+                let Some(outcome) = run.and_then(|run| run.outcome) else {
+                    continue;
+                };
+                let profile = self.active_profile;
+                let epoch = self.queue_epoch;
+                let job = self.queue_db_job(move |db| {
+                    let done = crate::review::queue::persist_finished(db, profile, item, &outcome);
+                    Ok((epoch, QueueJobDone::Persisted(done)))
+                });
+                self.queue_job = Some(job);
+                continue;
+            }
+
+            // A failed pass is reported against its row and cleared.
+            if let Some(run) = self.queue.run.as_ref().filter(|run| {
+                matches!(run.state, RunState::Failed | RunState::Cancelled)
+            }) {
+                let reason = run
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| "the pass did not finish".into());
+                self.queue.run = None;
+                let item = self.queue.current_item.take();
+                self.queue.current_game = None;
+                self.queue_events.clear();
+                let profile = self.active_profile;
+                let epoch = self.queue_epoch;
+                let row_reason = reason.clone();
+                let job = self.queue_db_job(move |db| {
+                    crate::review::queue::mark_row_failed(db, profile, item, &row_reason);
+                    Ok((epoch, QueueJobDone::Failed(row_reason)))
+                });
+                self.queue_job = Some(job);
+                continue;
+            }
+
+            // No current game: pick the next queued one (reads and PGN replay
+            // happen on the worker).
+            if self.queue.run.is_none() {
+                let request = NextRequest {
+                    profile: self.active_profile,
+                    engine: info.clone(),
+                    config: self.queue.config.clone(),
+                    low_cpu: self.queue.low_cpu,
+                    depth_cap: self.queue.depth_cap,
+                    focus: self.queue.focus,
+                    single: self.queue.single,
+                };
+                let epoch = self.queue_epoch;
+                let job = self.queue_db_job(move |db| {
+                    let loaded = crate::review::queue::load_next_game(db, &request);
+                    Ok((epoch, QueueJobDone::Loaded(loaded)))
+                });
+                self.queue_job = Some(job);
+                continue;
+            }
+
+            // Ask for the next search, unless one is outstanding.
+            let Some(run) = self.queue.run.as_mut() else {
+                return;
+            };
+            if run.is_waiting() {
+                return;
+            }
+            run.settle_decided();
+            if run.state == RunState::Done && run.outcome.is_some() {
+                continue;
+            }
+            if matches!(run.state, RunState::Failed | RunState::Cancelled) {
+                continue;
+            }
+            if let Some(request) = run.next_request() {
+                match self.engine.analyze(EngineRole::Coach, request) {
+                    Some(id) => self.queue.began(id),
+                    None => {
+                        // Without a live engine the queue would ask for the same
+                        // search every frame; stop and say why instead.
+                        self.queue.pause();
+                        self.queue.error = Some(
+                            "The engine is not running, so the queue stopped. Check Settings, then resume."
+                                .into(),
+                        );
+                    }
                 }
+            }
+            return;
+        }
+    }
+
+    /// Poll the queue's single in-flight worker step once.
+    fn poll_queue_job(&mut self) -> PollQueue {
+        let Some(job) = self.queue_job.as_mut() else {
+            return PollQueue::None;
+        };
+        let Some(result) = job.poll() else {
+            return PollQueue::Waiting;
+        };
+        self.queue_job = None;
+        self.apply_queue_job(result);
+        PollQueue::Applied
+    }
+
+    /// Apply one finished queue worker step to the runner. Stale-epoch results
+    /// are dropped without touching the current batch.
+    fn apply_queue_job(&mut self, result: Result<(u64, QueueJobDone), String>) {
+        use crate::review::queue::{LoadNext, Phase};
+        match result {
+            Ok((epoch, _)) if epoch != self.queue_epoch => {}
+            Ok((_, QueueJobDone::Persisted(done))) => {
+                if let Some(last) = done.last {
+                    self.queue.last = Some(last);
+                }
+                if let Some(error) = done.error {
+                    self.queue.error = Some(error);
+                }
+            }
+            Ok((_, QueueJobDone::Failed(reason))) => {
+                self.queue.error = Some(reason);
+            }
+            Ok((_, QueueJobDone::Loaded(loaded))) => match loaded {
+                LoadNext::Started {
+                    run,
+                    item,
+                    game,
+                    skipped,
+                    error,
+                } => {
+                    self.queue.cached_skips += skipped;
+                    if let Some(error) = error {
+                        self.queue.error = Some(error);
+                    }
+                    self.queue.focus = None;
+                    self.queue.run = Some(*run);
+                    self.queue.current_item = Some(item);
+                    self.queue.current_game = Some(game);
+                }
+                LoadNext::Finished { skipped, error } => {
+                    self.queue.cached_skips += skipped;
+                    if let Some(error) = error {
+                        self.queue.error = Some(error);
+                    }
+                    self.queue.focus = None;
+                    self.queue.single = false;
+                    self.queue.phase = Phase::Finished;
+                }
+                LoadNext::Idle { skipped, error } => {
+                    self.queue.cached_skips += skipped;
+                    if let Some(error) = error {
+                        self.queue.error = Some(error);
+                    }
+                    self.queue.phase = Phase::Idle;
+                }
+                LoadNext::NoEngine { skipped, error } => {
+                    self.queue.cached_skips += skipped;
+                    if let Some(error) = error {
+                        self.queue.error = Some(error);
+                    }
+                }
+            },
+            Err(e) => {
+                self.queue.error = Some(e);
+                self.queue.phase = Phase::Idle;
             }
         }
     }
@@ -715,40 +1222,43 @@ impl App {
         self.route = route;
         self.yield_engine_to(route);
         if changed {
-            if let Err(e) = self
-                .db
-                .set_setting(self.active_profile, "ui.route", route_key(route))
-            {
-                warn!("could not persist route: {e}");
-            }
+            self.persist_setting(self.active_profile, "ui.route", route_key(route));
         }
         ctx.memory_mut(|m| m.request_focus(egui::Id::NULL));
     }
 
     /// Switch the active profile and reload everything that is per-profile.
     pub fn switch_profile(&mut self, id: i64, ctx: &egui::Context) {
-        if id == self.active_profile {
+        if id == self.active_profile || self.profile_busy {
             return;
         }
-        self.active_profile = id;
-        self.perf = PerfConfig::from_settings(&self.db, id);
-        self.bot_think_delay = load_think_delay(&self.db, id);
-        self.themes = load_themes(&self.db, id);
-        self.board_skin = self
-            .db
-            .get_setting(id, "board.skin")
-            .ok()
-            .flatten()
-            .and_then(|v| BoardSkin::from_key(&v))
-            .unwrap_or(BoardSkin::Theme);
-        self.sound = SoundPlayer::new(SoundConfig::load(&self.db, id));
-        self.pieces_custom = load_piece_set(&self.db, id);
-        self.pieces_revision = self.pieces_revision.wrapping_add(1);
-        if let Err(e) = self.db.set_setting(id, "profile.active", &id.to_string()) {
-            warn!("persist active profile: {e}");
+        let mut job = self.db_job(move |db| {
+            let (name, data) = prepare_profile_switch(db, id)?;
+            Ok(ProfileEvent::Switched { id, name, data })
+        });
+        if let Some(result) = job.poll() {
+            match result.and_then(|e| self.apply_profile_event(e, ctx)) {
+                Ok(()) => {}
+                Err(e) => self.toast(e, true),
+            }
+        } else {
+            self.profile_busy = true;
+            self.profile_job = Some(job);
         }
+    }
+
+    /// Apply the loaded per-profile state after the worker finishes.
+    fn apply_profile_switch(&mut self, id: i64, data: ProfileSwitchData, ctx: &egui::Context) {
+        self.active_profile = id;
+        self.perf = data.perf;
+        self.bot_think_delay = data.bot_think_delay;
+        self.themes = data.themes;
+        self.board_skin = data.board_skin;
+        self.sound = SoundPlayer::new(data.sound);
+        self.pieces_custom = data.pieces_custom;
+        self.pieces_revision = self.pieces_revision.wrapping_add(1);
         self.themes.apply(ctx);
-        let binary = crate::engine::discover();
+        let binary = data.binary;
         self.engine
             .restart(binary.clone(), engine_mode(&self.perf), engine_options(&self.perf));
         self.engine_status = describe_engine(binary);
@@ -775,28 +1285,152 @@ impl App {
         }
         self.accounts_ui = AccountsUi::default();
         self.catalog_ui = CatalogUi::default();
-        if let Err(e) = self.db.reset_running_queue(id) {
-            warn!("could not reset the review queue: {e}");
-        }
+        self.queue_ui = crate::ui::screens::queue::QueueUi::default();
         // A batch belongs to the profile that built it.
         self.engine.stop(EngineRole::Coach);
-        self.queue = crate::review::queue::QueueRunner::new(self.perf.low_end_mode, self.perf.depth_cap);
+        self.queue_reset_epoch();
+        self.queue =
+            crate::review::queue::QueueRunner::new(self.perf.low_end_mode, self.perf.depth_cap);
         self.profile_menu_open = false;
         self.rename_seeded = false;
         self.delete_confirm = None;
         ctx.request_repaint();
     }
 
+    fn apply_profile_event(
+        &mut self,
+        event: ProfileEvent,
+        ctx: &egui::Context,
+    ) -> Result<(), String> {
+        match event {
+            ProfileEvent::Switched { id, name, data } => {
+                self.apply_profile_switch(id, data, ctx);
+                self.toast(format!("Switched to {name}"), false);
+            }
+            ProfileEvent::Created {
+                id,
+                name,
+                profiles,
+                data,
+            } => {
+                self.profiles = profiles;
+                self.new_profile_name.clear();
+                self.profile_menu_open = false;
+                self.apply_profile_switch(id, data, ctx);
+                info!("created profile {name} (id {id})");
+                self.toast(format!("Created profile {name}"), false);
+            }
+            ProfileEvent::Renamed { name, profiles } => {
+                self.profiles = profiles;
+                self.toast(format!("Renamed to {name}"), false);
+            }
+            ProfileEvent::Deleted { profiles, next } => {
+                self.profiles = profiles;
+                self.delete_confirm = None;
+                if let Some((id, data)) = next {
+                    if let Some(data) = data {
+                        let name = self
+                            .profiles
+                            .iter()
+                            .find(|p| p.id == id)
+                            .map(|p| p.name.clone())
+                            .unwrap_or_else(|| "profile".into());
+                        self.apply_profile_switch(id, data, ctx);
+                        self.toast(format!("Switched to {name}"), false);
+                    }
+                }
+                self.toast("Profile deleted", false);
+            }
+        }
+        Ok(())
+    }
+
     pub fn create_profile(&mut self, ctx: &egui::Context) -> Result<()> {
+        if self.profile_busy {
+            return Ok(());
+        }
         let name = self.new_profile_name.trim().to_string();
         let fallback = format!("Player {}", self.profiles.len() + 1);
         let name = if name.is_empty() { fallback } else { name };
-        let id = self.db.create_profile(&name, "Knight")?;
-        self.profiles = self.db.profiles()?;
-        self.new_profile_name.clear();
-        self.switch_profile(id, ctx);
-        info!("created profile {name} (id {id})");
-        Ok(())
+        let mut job = self.db_job(move |db| {
+            let id = db
+                .create_profile(&name, "Knight")
+                .map_err(|e| e.to_string())?;
+            let profiles = db.profiles().map_err(|e| e.to_string())?;
+            let (loaded_name, data) = prepare_profile_switch(db, id)?;
+            Ok(ProfileEvent::Created {
+                id,
+                name: loaded_name,
+                profiles,
+                data,
+            })
+        });
+        if let Some(result) = job.poll() {
+            match result.and_then(|e| self.apply_profile_event(e, ctx)) {
+                Ok(()) => Ok(()),
+                Err(e) => Err(anyhow::anyhow!(e)),
+            }
+        } else {
+            self.profile_busy = true;
+            self.profile_job = Some(job);
+            Ok(())
+        }
+    }
+
+    pub fn rename_profile(&mut self, id: i64, new_name: String, ctx: &egui::Context) -> Result<()> {
+        if self.profile_busy {
+            return Ok(());
+        }
+        let mut job = self.db_job(move |db| {
+            db.rename_profile(id, &new_name)
+                .map_err(|e| e.to_string())?;
+            let profiles = db.profiles().map_err(|e| e.to_string())?;
+            Ok(ProfileEvent::Renamed {
+                name: new_name,
+                profiles,
+            })
+        });
+        if let Some(result) = job.poll() {
+            match result.and_then(|e| self.apply_profile_event(e, ctx)) {
+                Ok(()) => Ok(()),
+                Err(e) => Err(anyhow::anyhow!(e)),
+            }
+        } else {
+            self.profile_busy = true;
+            self.profile_job = Some(job);
+            Ok(())
+        }
+    }
+
+    pub fn delete_profile(&mut self, id: i64, ctx: &egui::Context) -> Result<()> {
+        if self.profile_busy {
+            return Ok(());
+        }
+        let mut job = self.db_job(move |db| {
+            db.delete_profile(id).map_err(|e| e.to_string())?;
+            let profiles = db.profiles().map_err(|e| e.to_string())?;
+            let next = profiles.first().map(|p| {
+                let id = p.id;
+                match prepare_profile_switch(db, id) {
+                    Ok((_, data)) => (id, Some(data)),
+                    Err(e) => {
+                        warn!("could not load the next profile: {e}");
+                        (id, None)
+                    }
+                }
+            });
+            Ok(ProfileEvent::Deleted { profiles, next })
+        });
+        if let Some(result) = job.poll() {
+            match result.and_then(|e| self.apply_profile_event(e, ctx)) {
+                Ok(()) => Ok(()),
+                Err(e) => Err(anyhow::anyhow!(e)),
+            }
+        } else {
+            self.profile_busy = true;
+            self.profile_job = Some(job);
+            Ok(())
+        }
     }
 
     /// Drain engine events once per frame: react to failures, coalesce and
@@ -917,6 +1551,7 @@ impl App {
     /// One complete UI frame. Shared by the native eframe loop and the headless
     /// performance harness so both measure the same code path.
     pub fn draw(&mut self, ui: &mut egui::Ui) {
+        let _ui_thread = crate::ui_thread::enter_ui_thread();
         let frame_start = std::time::Instant::now();
         self.perf_tracker.begin_frame();
         let ctx = ui.ctx().clone();
@@ -925,6 +1560,10 @@ impl App {
         self.poll_engine();
         self.poll_sync();
         self.pump_queue();
+        crate::ui::screens::queue::pump(self);
+        self.pump_settings_job();
+        self.pump_setup_job();
+        self.pump_profile_job(&ctx);
 
         // Developer screenshot pass: renders each route, saves it, then quits.
         if let Some(mut shotter) = self.shot.take() {
@@ -1010,9 +1649,56 @@ fn route_from_key(k: &str) -> Option<Route> {
         .find(|r| route_key(*r) == k)
 }
 
+/// Read every per-profile choice on a background thread and persist the
+/// active profile id. The queue rows for the profile are reset at the same
+/// time so a review interrupted in the previous session returns to pending.
+fn prepare_profile_switch(
+    db: &mut Db,
+    id: i64,
+) -> Result<(String, ProfileSwitchData), String> {
+    if let Err(e) = db.set_setting(id, "profile.active", &id.to_string()) {
+        warn!("persist active profile: {e}");
+    }
+    if let Err(e) = db.reset_running_queue(id) {
+        warn!("could not reset the review queue: {e}");
+    }
+    let name = db
+        .profiles()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .find(|p| p.id == id)
+        .map(|p| p.name)
+        .unwrap_or_else(|| "Player".into());
+    let perf = PerfConfig::from_settings(db, id);
+    let bot_think_delay = load_think_delay(db, id);
+    let themes = load_themes(db, id);
+    let board_skin = db
+        .get_setting(id, "board.skin")
+        .ok()
+        .flatten()
+        .and_then(|v| BoardSkin::from_key(&v))
+        .unwrap_or(BoardSkin::Theme);
+    let sound = SoundConfig::load(db, id);
+    let pieces_custom = load_piece_set(db, id);
+    let binary = crate::engine::discover();
+    Ok((
+        name,
+        ProfileSwitchData {
+            perf,
+            bot_think_delay,
+            themes,
+            board_skin,
+            sound,
+            pieces_custom,
+            binary,
+        },
+    ))
+}
+
 /// Read an imported piece set from the profile's blobs. A set that no longer
 /// validates is ignored, so a corrupt row can never break the board.
 fn load_piece_set(db: &Db, profile: i64) -> Option<crate::assets::pieces::PieceSources> {
+        crate::ui_thread_guard!("load_piece_set (DB and JSON)");
     let bytes = db.get_bytes(profile, "pieces.custom").ok().flatten()?;
     let sources: crate::assets::pieces::PieceSources = serde_json::from_slice(&bytes).ok()?;
     match crate::assets::pieces::validate_sources(&sources) {
@@ -1025,6 +1711,7 @@ fn load_piece_set(db: &Db, profile: i64) -> Option<crate::assets::pieces::PieceS
 }
 
 fn load_themes(db: &Db, profile: i64) -> ThemeStore {
+        crate::ui_thread_guard!("load_themes (DB and JSON)");
     let mut store = ThemeStore::new();
     // User themes live in blob settings so they travel with the profile.
     if let Ok(Some(bytes)) = db.get_bytes(profile, "theme.custom") {
@@ -1045,6 +1732,7 @@ fn load_themes(db: &Db, profile: i64) -> ThemeStore {
 }
 
 pub fn persist_theme(db: &Db, profile: i64, store: &ThemeStore) {
+        crate::ui_thread_guard!("persist_theme (JSON and DB)");
     let custom: Vec<_> = store.themes.iter().filter(|t| !t.builtin).cloned().collect();
     if let Ok(bytes) = serde_json::to_vec(&custom) {
         let _ = db.set_bytes(profile, "theme.custom", &bytes);
@@ -1229,8 +1917,21 @@ pub(crate) mod test_support {
             accounts_ui: AccountsUi::default(),
             catalog_ui: CatalogUi::default(),
             queue: crate::review::queue::QueueRunner::new(false, 0),
+            queue_job: None,
+            queue_io: crate::jobs::WorkerPool::single(),
+            queue_epoch: 0,
+            queue_ui: crate::ui::screens::queue::QueueUi::default(),
             sync_job: None,
             db_path: PathBuf::from(":memory:"),
+            ctx: egui::Context::default(),
+            io: crate::jobs::WorkerPool::new(),
+            settings_job: None,
+            settings_busy: None,
+            writer: crate::jobs::WorkerPool::single(),
+            setup_job: None,
+            setup_loading: false,
+            profile_job: None,
+            profile_busy: false,
             toasts: Vec::new(),
             show_shortcuts: false,
             show_route_index: false,

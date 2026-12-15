@@ -15,6 +15,7 @@ use shakmaty::{Color, Role, Square};
 
 use crate::app::shell::page_header;
 use crate::app::{App, Route};
+use crate::jobs::Job;
 use crate::assets::fonts;
 use crate::assets::pieces::PieceArt;
 use crate::chess_core::{self, Game, PgnTags};
@@ -123,6 +124,74 @@ pub struct LiveGameState {
     /// Smoothed evaluation-bar share and the egui time it was last drawn at.
     eval_smooth: Option<f32>,
     eval_smooth_at: Option<f64>,
+    /// Saved-game summaries loaded off the UI thread (replaces per-frame DB).
+    saved_games: Vec<crate::data::GameSummary>,
+    saved_games_profile: Option<i64>,
+    saved_games_loaded: bool,
+    saved_games_job: Option<Job<Result<Vec<crate::data::GameSummary>, String>>>,
+    saved_games_error: Option<String>,
+    /// Background save, reopen and PGN-export operations.
+    save_job: Option<Job<Result<LiveSaveDone, String>>>,
+    reopen_job: Option<Job<Result<ReopenDone, String>>>,
+    reopening: Option<i64>,
+    export_job: Option<Job<Result<String, String>>>,
+    /// True once the ladder record for this game is written or checked.
+    ladder_recorded: bool,
+}
+
+/// What a background game save persisted and which side-effects succeeded.
+struct LiveSaveDone {
+    game_id: i64,
+    review_error: Option<String>,
+    ladder_error: Option<String>,
+    ladder_recorded: bool,
+}
+
+/// A stored game read and replayed on a worker thread.
+struct ReopenDone {
+    id: i64,
+    game: Game,
+    tags: PgnTags,
+    skipped: usize,
+}
+
+struct CoachGrade {
+    ply: usize,
+    san: String,
+    classification: String,
+    cp_before: i32,
+    cp_after: i32,
+    win_loss: f64,
+    best_move: Option<String>,
+    comment: String,
+}
+
+struct CoachPayload {
+    engine_name: String,
+    engine_version: String,
+    settings: String,
+    depth: Option<u32>,
+    grades: Vec<CoachGrade>,
+}
+
+struct LadderPayload {
+    bot_id: i64,
+    colour: &'static str,
+    control: String,
+}
+
+struct LiveSaveRequest {
+    profile: i64,
+    existing: Option<i64>,
+    pgn: String,
+    result: String,
+    time_control: String,
+    white: String,
+    black_from_tags: Option<String>,
+    bot_id: Option<i64>,
+    engine_fallback: String,
+    coach: Option<CoachPayload>,
+    ladder: Option<LadderPayload>,
 }
 
 impl LiveGameState {
@@ -171,6 +240,16 @@ impl LiveGameState {
             pending_go: None,
             eval_smooth: None,
             eval_smooth_at: None,
+            saved_games: Vec::new(),
+            saved_games_profile: None,
+            saved_games_loaded: false,
+            saved_games_job: None,
+            saved_games_error: None,
+            save_job: None,
+            reopen_job: None,
+            reopening: None,
+            export_job: None,
+            ladder_recorded: false,
         };
         state.apply_start();
         state
@@ -202,6 +281,11 @@ impl LiveGameState {
         self.browse_game = None;
         self.eval_smooth = None;
         self.eval_smooth_at = None;
+        self.save_job = None;
+        self.reopen_job = None;
+        self.reopening = None;
+        self.export_job = None;
+        self.ladder_recorded = false;
         self.started = Instant::now();
         self.candidates.clear();
         self.session = None;
@@ -539,7 +623,10 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, wood: bool) {
     resolve_premove(app);
     start_opponent_if_needed(app);
     start_coach_if_needed(app);
+    pump_live_io(app);
+    ensure_saved_games(app);
 
+    let hunting_export = app.live.as_ref().is_some_and(|s| s.export_job.is_some());
     let opponent = app.engine.engine_info().map(|i| i.name.clone());
     let (colour, control, handicap) = app
         .live
@@ -574,7 +661,10 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, wood: bool) {
             ui.ctx().copy_text(pgn);
             app.toast("PGN copied to clipboard", false);
         }
-        if widgets::button(ui, &theme, "Export PGN", ButtonKind::Secondary).clicked() {
+        let export_label = if hunting_export { "Exporting…" } else { "Export PGN" };
+        if widgets::button(ui, &theme, export_label, ButtonKind::Secondary).clicked()
+            && !hunting_export
+        {
             export_pgn(app, ui);
         }
     });
@@ -671,6 +761,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, wood: bool) {
     }
 
     autosave_if_finished(app);
+    pump_live_io(app);
 }
 
 /// What the game card asked the caller to do after its buttons are drawn.
@@ -1174,7 +1265,7 @@ fn game_card(
     ui: &mut egui::Ui,
     theme: &crate::theme::Theme,
 ) -> Option<GameCommand> {
-    let (ply, saved, plan, book, session, finished, player_turn, can_takeback, confirm) = {
+    let (ply, saved, plan, book, session, finished, player_turn, can_takeback, confirm, saving) = {
         let Some(state) = app.live.as_ref() else {
             return None;
         };
@@ -1192,6 +1283,7 @@ fn game_card(
             state.is_player_turn(),
             state.game.ply() >= 2,
             state.confirm_resign,
+            state.save_job.is_some(),
         )
     };
 
@@ -1223,13 +1315,17 @@ fn game_card(
         }
         ui.add_space(2.0);
         ui.label(
-            RichText::new(match saved {
-                Some(id) => format!("Saved · game #{id}"),
-                None if ply > 0 => "Unsaved · saves when the game ends".to_string(),
-                None => "No moves yet".to_string(),
+            RichText::new(if saving {
+                "Saving game…".to_string()
+            } else {
+                match saved {
+                    Some(id) => format!("Saved · game #{id}"),
+                    None if ply > 0 => "Unsaved · saves when the game ends".to_string(),
+                    None => "No moves yet".to_string(),
+                }
             })
             .font(fonts::mono(10.5))
-            .color(theme.text_dim.c()),
+            .color(if saving { theme.accent.c() } else { theme.text_dim.c() }),
         );
         if let Some(session) = session {
             ui.add_space(4.0);
@@ -1241,7 +1337,8 @@ fn game_card(
         }
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
-            if widgets::button(ui, theme, "Save game now", ButtonKind::Secondary).clicked() {
+            let save_label = if saving { "Saving…" } else { "Save game now" };
+            if widgets::button(ui, theme, save_label, ButtonKind::Secondary).clicked() && !saving {
                 save_current(app);
             }
             if can_takeback
@@ -1861,8 +1958,13 @@ fn toggle_chip(ui: &mut egui::Ui, theme: &crate::theme::Theme, label: &str, on: 
 }
 
 fn saved_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme) {
-    let profile = app.active_profile;
-    let games = app.db.recent_game_ids(profile, 6).unwrap_or_default();
+    let Some(state) = app.live.as_ref() else {
+        return;
+    };
+    let loading = !state.saved_games_loaded;
+    let games = state.saved_games.clone();
+    let opening = state.reopening;
+    let error = state.saved_games_error.clone();
     widgets::card(ui, theme, 14.0, |ui| {
         ui.horizontal(|ui| {
             widgets::section_label(ui, theme, "Saved games");
@@ -1873,6 +1975,22 @@ fn saved_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme) {
             });
         });
         ui.add_space(4.0);
+        if loading && games.is_empty() {
+            ui.label(
+                RichText::new("Loading saved games…")
+                    .font(egui::FontId::proportional(11.5))
+                    .color(theme.text_dim.c()),
+            );
+            return;
+        }
+        if let Some(error) = error {
+            ui.label(
+                RichText::new(format!("Could not list saved games: {error}"))
+                    .font(egui::FontId::proportional(11.5))
+                    .color(theme.bad.c()),
+            );
+            return;
+        }
         if games.is_empty() {
             ui.label(
                 RichText::new("Games appear here once played.")
@@ -1894,7 +2012,10 @@ fn saved_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme) {
                         .color(theme.text.c()),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if widgets::button(ui, theme, "Open", ButtonKind::Ghost).clicked() {
+                    let label = if opening == Some(game.id) { "Opening…" } else { "Open" };
+                    if widgets::button(ui, theme, label, ButtonKind::Ghost).clicked()
+                        && opening.is_none()
+                    {
                         reopen(app, game.id);
                     }
                 });
@@ -2207,11 +2328,9 @@ fn save_coach_settings(app: &mut App) {
     let strictness = state.coach.strictness.key();
     let eval = if state.coach.show_eval { "1" } else { "0" };
     let arrow = if state.coach.show_arrow { "1" } else { "0" };
-    let _ = app
-        .db
-        .set_setting(profile, "coach.strictness", strictness);
-    let _ = app.db.set_setting(profile, "coach.eval", eval);
-    let _ = app.db.set_setting(profile, "coach.arrow", arrow);
+    app.persist_setting(profile, "coach.strictness", strictness);
+    app.persist_setting(profile, "coach.eval", eval);
+    app.persist_setting(profile, "coach.arrow", arrow);
 }
 
 fn handle_engine_events(app: &mut App) {
@@ -2455,108 +2574,255 @@ pub fn current_pgn(app: &App) -> String {
     }
 }
 
-/// Save the current game, inserting once and updating afterwards.
-fn save_current(app: &mut App) {
-    let profile = app.active_profile;
-    let Some(state) = app.live.as_ref() else {
-        return;
-    };
-    let pgn = pgn_for(app, state);
-    let result = state.result().to_string();
-    let time_control = state.control.pgn();
-    // The same names the PGN carries, so a row and its archive cannot disagree.
-    let (white, black) = match &state.pgn_tags {
-        Some(tags) => (tags.white.clone(), tags.black.clone()),
-        None => {
-            let white = app
-                .active_profile()
-                .map(|p| p.name.clone())
-                .unwrap_or_else(|| "Player".into());
-            // A ladder opponent is named by its catalog row, not by the binary.
-            let black = match state.bot_id {
-                Some(bot_id) => app
-                    .db
-                    .bot(bot_id, profile)
-                    .ok()
-                    .flatten()
-                    .map(|b| b.name)
-                    .unwrap_or_else(|| "Stockfish".into()),
-                None => app
-                    .engine
-                    .engine_info()
-                    .map(|i| i.name.clone())
-                    .unwrap_or_else(|| "Stockfish".into()),
-            };
-            (white, black)
-        }
-    };
-    let existing = state.saved_id;
-
-    let outcome = match existing {
-        Some(id) => app
-            .db
-            .update_game_pgn(profile, id, &pgn, &result)
-            .map(|_| id),
-        None => {
-            let played_at = chrono_free_now();
-            let new_game = crate::data::NewGame {
-                white: &white,
-                black: &black,
-                white_elo: None,
-                black_elo: None,
-                result: &result,
-                time_control: Some(&time_control),
-                eco: None,
-                opening: None,
-                played_at,
-                pgn: &pgn,
-            };
-            app.db.save_game(profile, &new_game)
-        }
-    };
-
-    match outcome {
-        Ok(id) => {
-            if let Some(state) = app.live.as_mut() {
-                state.saved_id = Some(id);
+/// Spawn or apply the live screen's background save/reopen/export jobs.
+fn pump_live_io(app: &mut App) {
+    let mut saved_result = None;
+    let mut save_result = None;
+    let mut reopen_result = None;
+    let mut export_result = None;
+    if let Some(state) = app.live.as_mut() {
+        if let Some(job) = state.saved_games_job.as_mut() {
+            if let Some(result) = job.poll() {
+                saved_result = Some(result);
             }
-            persist_coach(app, id);
-            record_ladder_game(app, id, &result);
-            app.toast(format!("Game saved (#{id})"), false);
         }
-        Err(e) => {
-            app.toast(format!("Could not save the game: {e}"), true);
+        if saved_result.is_some() {
+            state.saved_games_job = None;
+        }
+        if let Some(job) = state.save_job.as_mut() {
+            if let Some(result) = job.poll() {
+                save_result = Some(result);
+            }
+        }
+        if save_result.is_some() {
+            state.save_job = None;
+        }
+        if let Some(job) = state.reopen_job.as_mut() {
+            if let Some(result) = job.poll() {
+                reopen_result = Some(result);
+            }
+        }
+        if reopen_result.is_some() {
+            state.reopen_job = None;
+        }
+        if let Some(job) = state.export_job.as_mut() {
+            if let Some(result) = job.poll() {
+                export_result = Some(result);
+            }
+        }
+        if export_result.is_some() {
+            state.export_job = None;
+        }
+    }
+
+    if let Some(result) = saved_result {
+        if let Some(state) = app.live.as_mut() {
+            match result {
+                Ok(games) => {
+                    state.saved_games = games;
+                    state.saved_games_profile = Some(app.active_profile);
+                    state.saved_games_loaded = true;
+                    state.saved_games_error = None;
+                }
+                Err(e) => {
+                    state.saved_games_error = Some(e);
+                    state.saved_games_loaded = true;
+                }
+            }
+        }
+    }
+    if let Some(result) = save_result {
+        match result {
+            Ok(done) => {
+                if let Some(state) = app.live.as_mut() {
+                    state.saved_id = Some(done.game_id);
+                    state.saved_games_loaded = false;
+                    state.ladder_recorded = done.ladder_recorded;
+                }
+                if let Some(error) = done.review_error {
+                    app.toast(format!("Could not store the coach's analysis: {error}"), true);
+                }
+                if let Some(error) = done.ladder_error {
+                    app.toast(format!("Could not record the result: {error}"), true);
+                }
+                app.toast(format!("Game saved (#{})", done.game_id), false);
+            }
+            Err(e) => {
+                if let Some(state) = app.live.as_mut() {
+                    state.saved_games_loaded = false;
+                }
+                app.toast(format!("Could not save the game: {e}"), true);
+            }
+        }
+    }
+    if let Some(result) = reopen_result {
+        if let Some(state) = app.live.as_mut() {
+            state.reopening = None;
+        }
+        match result {
+            Ok(done) => {
+                let state = app.live.get_or_insert_with(LiveGameState::new);
+                state.game = done.game;
+                state.board.clear();
+                state.saved_id = Some(done.id);
+                state.pgn_tags = Some(done.tags);
+                state.archived_ply = Some(state.game.ply());
+                state.opponent_request = None;
+                state.pending_go = None;
+                state.thinking = false;
+                state.error = None;
+                state.failures = 0;
+                state.session = None;
+                state.confirm_resign = false;
+                state.browse_ply = None;
+                state.browse_game = None;
+                state.eval_smooth = None;
+                state.eval_smooth_at = None;
+                state.marks.clear();
+                state.coach.reset();
+                state.coach.cover(state.game.ply());
+                state.rail_tab = 0;
+                state.last_eval_white = None;
+                state.candidates.clear();
+                state.clock = Clock::new(state.control);
+                if let Some(entry) = state.game.last_entry() {
+                    if let (Some(from), Some(to)) = (
+                        chess_core::move_from(entry.mv),
+                        chess_core::move_to(entry.mv),
+                    ) {
+                        state.board.note_move(from, to);
+                    }
+                }
+                if done.skipped == 0 {
+                    app.toast(format!("Reopened game #{}", done.id), false);
+                } else {
+                    app.toast(
+                        format!(
+                            "Reopened game #{}; {} move(s) could not be replayed",
+                            done.id, done.skipped
+                        ),
+                        true,
+                    );
+                }
+            }
+            Err(e) => app.toast(e, true),
+        }
+    }
+    if let Some(result) = export_result {
+        match result {
+            Ok(saved) => app.toast(format!("Saved {saved}"), false),
+            Err(e) => app.toast(e, true),
         }
     }
 }
 
-/// Store the live coach's grades with the saved game.
-///
-/// The pass is identified by the engine and the coach's own search budget, so a
-/// deeper review later is a separate row rather than an overwrite. Accuracy is
-/// deliberately left empty: the live coach grades moves but does not compute
-/// accuracy, and that absence is what keeps the game in the review queue.
-fn persist_coach(app: &mut App, game_id: i64) {
+/// Load the saved-games card once per profile (or after a save), off-thread.
+fn ensure_saved_games(app: &mut App) {
     let profile = app.active_profile;
-    let (engine_name, engine_version) = match app.engine.engine_info() {
+    let need = app.live.as_ref().is_some_and(|s| {
+        s.saved_games_profile != Some(profile)
+            && s.saved_games_job.is_none()
+            || !s.saved_games_loaded && s.saved_games_job.is_none()
+    });
+    if !need {
+        return;
+    }
+    let job = app.db_job(move |db| {
+        db.recent_game_ids(profile, 6).map_err(|e| e.to_string())
+    });
+    if let Some(state) = app.live.as_mut() {
+        state.saved_games_job = Some(job);
+    }
+}
+
+/// Everything the save worker needs from the interface, owned so it can move.
+fn build_save_request(app: &App, state: &LiveGameState) -> LiveSaveRequest {
+    let profile = app.active_profile;
+    let pgn = pgn_for(app, state);
+    let result = state.result().to_string();
+    let time_control = state.control.pgn();
+    let (white, black_from_tags) = match &state.pgn_tags {
+        Some(tags) => (tags.white.clone(), Some(tags.black.clone())),
+        None => (
+            app.active_profile()
+                .map(|p| p.name.clone())
+                .unwrap_or_else(|| "Player".into()),
+            None,
+        ),
+    };
+    let engine_name = app
+        .engine
+        .engine_info()
+        .map(|i| i.name.clone())
+        .unwrap_or_else(|| "Stockfish".into());
+    let (coach_engine_name, coach_engine_version) = match app.engine.engine_info() {
         Some(info) => info.name_and_version(),
         None => ("Stockfish".to_string(), String::new()),
     };
-    let Some(state) = app.live.as_ref() else {
-        return;
-    };
     let grades = state.coach.grades();
-    if grades.is_empty() {
-        return;
+    let coach = if grades.is_empty() {
+        None
+    } else {
+        let payload = CoachPayload {
+            engine_name: coach_engine_name.clone(),
+            engine_version: coach_engine_version.clone(),
+            settings: format!(
+                "live-coach|{} {}|multipv={MULTIPV}|movetime={MOVETIME_MS}",
+                coach_engine_name, coach_engine_version
+            ),
+            depth: state.coach.graded_depth(),
+            grades: grades
+                .iter()
+                .map(|g| CoachGrade {
+                    ply: g.ply,
+                    san: g.san.clone(),
+                    classification: g.classification.clone(),
+                    cp_before: g.cp_before,
+                    cp_after: g.cp_after,
+                    win_loss: g.win_loss,
+                    best_move: g.best_move.clone(),
+                    comment: g.comment.clone(),
+                })
+                .collect(),
+        };
+        Some(payload)
+    };
+    let ladder = if state.finished() {
+        state.bot_id.map(|bot_id| LadderPayload {
+            bot_id,
+            colour: if state.player_colour == Color::White {
+                "white"
+            } else {
+                "black"
+            },
+            control: state.control.pgn(),
+        })
+    } else {
+        None
+    };
+    LiveSaveRequest {
+        profile,
+        existing: state.saved_id,
+        pgn,
+        result,
+        time_control,
+        white,
+        black_from_tags,
+        bot_id: state.bot_id,
+        engine_fallback: engine_name,
+        coach,
+        ladder,
     }
-    let depth = state.coach.graded_depth();
+}
 
-    // The same engine and budget always produce the same identity, so saving the
-    // same game again replaces its own pass instead of adding another.
-    let settings = format!(
-        "live-coach|{engine_name} {engine_version}|multipv={MULTIPV}|movetime={MOVETIME_MS}"
-    );
-    let moves: Vec<crate::data::ReviewMoveInput<'_>> = grades
+fn persist_coach_in(
+    db: &mut crate::data::Db,
+    profile: i64,
+    game_id: i64,
+    coach: &CoachPayload,
+) -> Result<(), String> {
+    let moves: Vec<crate::data::ReviewMoveInput<'_>> = coach
+        .grades
         .iter()
         .map(|g| crate::data::ReviewMoveInput {
             ply: g.ply,
@@ -2565,65 +2831,152 @@ fn persist_coach(app: &mut App, game_id: i64) {
             cp_before: Some(g.cp_before),
             cp_after: Some(g.cp_after),
             win_loss: Some(g.win_loss),
-            accuracy: Some(crate::review::accuracy::AccuracyConfig::default().move_accuracy(g.win_loss)),
+            accuracy: Some(
+                crate::review::accuracy::AccuracyConfig::default().move_accuracy(g.win_loss),
+            ),
             best_move: g.best_move.as_deref(),
             comment: Some(g.comment.as_str()),
         })
         .collect();
     let review = crate::data::ReviewInput {
-        engine_name: &engine_name,
-        engine_version: &engine_version,
+        engine_name: &coach.engine_name,
+        engine_version: &coach.engine_version,
         nnue: None,
-        settings_hash: &settings,
+        settings_hash: &coach.settings,
         accuracy_white: None,
         accuracy_black: None,
-        depth,
+        depth: coach.depth,
         thresholds: None,
         accuracy_config: None,
         moves,
     };
-
-    if let Err(e) = app.db.save_review(profile, game_id, &review) {
-        app.toast(format!("Could not store the coach's analysis: {e}"), true);
-    }
+    db.save_review(profile, game_id, &review)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
-/// Add a finished ladder game to the player's record, once.
-///
-/// Only games that reached a rules result count, and only games against a
-/// catalog bot: an ad-hoc engine game is not evidence about a rated opponent.
-fn record_ladder_game(app: &mut App, game_id: i64, result: &str) {
-    let profile = app.active_profile;
-    let Some((bot_id, colour, control)) = app.live.as_ref().and_then(|s| {
-        let bot_id = s.bot_id?;
-        if !s.finished() {
-            return None;
-        }
-        let colour = if s.player_colour == Color::White {
-            "white"
-        } else {
-            "black"
-        };
-        Some((bot_id, colour, s.control.pgn()))
-    }) else {
-        return;
+fn record_ladder_in(
+    db: &mut crate::data::Db,
+    req: &LiveSaveRequest,
+    game_id: i64,
+) -> Result<(), String> {
+    let Some(ladder) = &req.ladder else {
+        return Ok(());
     };
-
-    // Saving again after a manual save must not double-count the game.
-    match app.db.bot_game_for(game_id) {
-        Ok(Some(_)) => return,
+    match db.bot_game_for(game_id) {
+        Ok(Some(_)) => return Ok(()),
         Ok(None) => {}
-        Err(e) => {
-            app.toast(format!("Could not check the game record: {e}"), true);
-            return;
+        Err(e) => return Err(e.to_string()),
+    }
+    db.record_bot_game(
+        req.profile,
+        game_id,
+        ladder.bot_id,
+        ladder.colour,
+        &req.result,
+        &ladder.control,
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+/// Save the current game off the UI thread, inserting once and updating
+/// afterwards, then persist the coach grades and ladder record in the worker.
+fn save_current(app: &mut App) {
+    if app.live.as_ref().is_none_or(|s| s.save_job.is_some()) {
+        return;
+    }
+    let req = match app.live.as_ref() {
+        Some(state) => build_save_request(app, state),
+        None => return,
+    };
+    let job = app.db_job(move |db| {
+        let black = match &req.black_from_tags {
+            Some(name) => name.clone(),
+            None => match req.bot_id {
+                Some(id) => db
+                    .bot(id, req.profile)
+                    .ok()
+                    .flatten()
+                    .map(|b| b.name)
+                    .unwrap_or_else(|| req.engine_fallback.clone()),
+                None => req.engine_fallback.clone(),
+            },
+        };
+        let game_id = match req.existing {
+            Some(id) => {
+                db.update_game_pgn(req.profile, id, &req.pgn, &req.result)
+                    .map_err(|e| e.to_string())?;
+                id
+            }
+            None => {
+                let played_at = chrono_free_now();
+                let new_game = crate::data::NewGame {
+                    white: &req.white,
+                    black: &black,
+                    white_elo: None,
+                    black_elo: None,
+                    result: &req.result,
+                    time_control: Some(&req.time_control),
+                    eco: None,
+                    opening: None,
+                    played_at,
+                    pgn: &req.pgn,
+                };
+                db.save_game(req.profile, &new_game)
+                    .map_err(|e| e.to_string())?
+            }
+        };
+        let review_error = match &req.coach {
+            Some(coach) => persist_coach_in(db, req.profile, game_id, coach).err(),
+            None => None,
+        };
+        let ladder_error = record_ladder_in(db, &req, game_id).err();
+        Ok(LiveSaveDone {
+            game_id,
+            review_error,
+            ladder_error,
+            ladder_recorded: true,
+        })
+    });
+    if let Some(state) = app.live.as_mut() {
+        state.save_job = Some(job);
+    }
+    pump_live_io(app);
+}
+
+/// Reopen a stored game: read the PGN, parse and replay it, all on a worker.
+fn reopen(app: &mut App, id: i64) {
+    if app.live.as_ref().is_some_and(|s| s.reopen_job.is_some()) {
+        return;
+    }
+    let profile = app.active_profile;
+    let job = app.db_job(move |db| {
+        let pgn = match db.game_pgn(profile, id) {
+            Ok(Some(pgn)) => pgn,
+            Ok(None) => return Err("That game belongs to another profile".into()),
+            Err(e) => return Err(format!("Could not read the game: {e}")),
+        };
+        let parsed = match chess_core::parse_pgn(&pgn) {
+            Ok(games) if !games.is_empty() => games,
+            Ok(_) => return Err("The stored game has no moves".into()),
+            Err(e) => return Err(format!("Stored PGN could not be parsed: {e}")),
+        };
+        match chess_core::game_from_parsed(&parsed[0]) {
+            Ok((game, skipped)) => Ok(ReopenDone {
+                id,
+                game,
+                tags: PgnTags::from_map(&parsed[0].tags),
+                skipped: skipped.len(),
+            }),
+            Err(e) => Err(format!("Could not replay the stored game: {e}")),
         }
+    });
+    if let Some(state) = app.live.as_mut() {
+        state.reopen_job = Some(job);
+        state.reopening = Some(id);
     }
-    if let Err(e) = app
-        .db
-        .record_bot_game(profile, game_id, bot_id, colour, result, &control)
-    {
-        app.toast(format!("Could not record the result: {e}"), true);
-    }
+    pump_live_io(app);
 }
 
 /// Persist a finished game once, without a toast for every repaint.
@@ -2631,15 +2984,14 @@ fn autosave_if_finished(app: &mut App) {
     let should_save = app
         .live
         .as_ref()
-        .map(|s| match (s.finished(), s.saved_id) {
-            (false, _) => false,
+        .map(|s| match (s.finished(), s.saved_id, s.save_job.is_some()) {
+            (_, _, true) => false,
+            (false, _, _) => false,
             // Never saved: write it now, which also records the result.
-            (true, None) => true,
+            (true, None, _) => true,
             // Saved before the game ended: write the final move list, and the
             // record is still missing.
-            (true, Some(id)) => {
-                s.bot_id.is_some() && app.db.bot_game_for(id).ok().flatten().is_none()
-            }
+            (true, Some(_), _) => s.bot_id.is_some() && !s.ladder_recorded,
         })
         .unwrap_or(false);
     if should_save {
@@ -2648,6 +3000,9 @@ fn autosave_if_finished(app: &mut App) {
 }
 
 fn export_pgn(app: &mut App, ui: &egui::Ui) {
+    if app.live.as_ref().is_some_and(|s| s.export_job.is_some()) {
+        return;
+    }
     let pgn = current_pgn(app);
     if pgn.is_empty() {
         app.toast("There is no game to export yet", true);
@@ -2661,88 +3016,16 @@ fn export_pgn(app: &mut App, ui: &egui::Ui) {
     else {
         return;
     };
-    match std::fs::write(&path, pgn.as_bytes()) {
-        Ok(()) => app.toast(format!("Saved {}", path.display()), false),
-        Err(e) => app.toast(format!("Could not write PGN: {e}"), true),
+    let job = app.io_job(move || {
+        std::fs::write(&path, pgn.as_bytes())
+            .map(|_| path.display().to_string())
+            .map_err(|e| format!("Could not write PGN: {e}"))
+    });
+    if let Some(state) = app.live.as_mut() {
+        state.export_job = Some(job);
     }
     ui.ctx().request_repaint();
-}
-
-fn reopen(app: &mut App, id: i64) {
-    let profile = app.active_profile;
-    let pgn = match app.db.game_pgn(profile, id) {
-        Ok(Some(pgn)) => pgn,
-        Ok(None) => {
-            app.toast("That game belongs to another profile", true);
-            return;
-        }
-        Err(e) => {
-            app.toast(format!("Could not read the game: {e}"), true);
-            return;
-        }
-    };
-
-    let parsed = match chess_core::parse_pgn(&pgn) {
-        Ok(games) if !games.is_empty() => games,
-        Ok(_) => {
-            app.toast("The stored game has no moves", true);
-            return;
-        }
-        Err(e) => {
-            app.toast(format!("Stored PGN could not be parsed: {e}"), true);
-            return;
-        }
-    };
-
-    match chess_core::game_from_parsed(&parsed[0]) {
-        Ok((game, skipped)) => {
-            let state = app.live.get_or_insert_with(LiveGameState::new);
-            state.game = game;
-            state.board.clear();
-            state.saved_id = Some(id);
-            // The archive keeps the headers it was stored with, so a save
-            // after continuing the game cannot rename its players.
-            state.pgn_tags = Some(crate::chess_core::PgnTags::from_map(&parsed[0].tags));
-            state.archived_ply = Some(state.game.ply());
-            state.opponent_request = None;
-            state.pending_go = None;
-            state.thinking = false;
-            state.error = None;
-            state.failures = 0;
-            // A reopened game is an archive: its clocks are not restarted and
-            // any session result it carried stays in the PGN, not in memory.
-            state.session = None;
-            state.confirm_resign = false;
-            state.browse_ply = None;
-            state.browse_game = None;
-            state.eval_smooth = None;
-            state.eval_smooth_at = None;
-            state.marks.clear();
-            state.coach.reset();
-            state.coach.cover(state.game.ply());
-            state.rail_tab = 0;
-            state.last_eval_white = None;
-            state.candidates.clear();
-            state.clock = Clock::new(state.control);
-            if let Some(entry) = state.game.last_entry() {
-                if let (Some(from), Some(to)) = (
-                    chess_core::move_from(entry.mv),
-                    chess_core::move_to(entry.mv),
-                ) {
-                    state.board.note_move(from, to);
-                }
-            }
-            if skipped.is_empty() {
-                app.toast(format!("Reopened game #{id}"), false);
-            } else {
-                app.toast(
-                    format!("Reopened game #{id}; {} move(s) could not be replayed", skipped.len()),
-                    true,
-                );
-            }
-        }
-        Err(e) => app.toast(format!("Could not replay the stored game: {e}"), true),
-    }
+    pump_live_io(app);
 }
 
 /// Today's date as `YYYYMMDD`, for the export file name.

@@ -28,6 +28,16 @@ ureq = { version = "3.6.0", default-features = false, features = ["rustls", "jso
 # tablebase work in Step 6; it is intentionally not imported yet.
 unused_dependencies = "allow"
 
+[profile.dev]
+# Keep debug builds responsive to keep the ui-thread guard usable, while the
+# dependency graph is still optimised so image/SVG/DB work is bearable.
+opt-level = 1
+debug = 1
+
+[profile.dev.package."*"]
+# Optimise third-party crates in debug test builds too.
+opt-level = 3
+
 [profile.release]
 opt-level = 3
 lto = "thin"

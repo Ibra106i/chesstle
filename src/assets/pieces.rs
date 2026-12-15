@@ -8,7 +8,7 @@
 //! The SVG files are the unmodified Cburnett set.
 
 use std::collections::HashMap;
-
+use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
 use egui::{ColorImage, Context, TextureHandle, TextureOptions};
@@ -52,6 +52,14 @@ pub struct PieceArt {
     pending_bucket: Option<(u32, f64)>,
     /// An imported set, or `None` for the embedded Cburnett artwork.
     sources: Option<PieceSources>,
+    /// One in-flight rasterisation batch. resvg runs on a worker thread so
+    /// the interface never blocks while pieces are decoded or the window is
+    /// resized; finished bitmaps are uploaded on the next frame.
+    render_rx: Option<Receiver<(u64, u32, Vec<(u8, u8, ColorImage)>)>>,
+    render_generation: u64,
+    /// Bucket currently requested from the worker, to avoid respawning it
+    /// every frame before the bitmaps land.
+    render_requested: Option<u32>,
 }
 
 /// How long the board size must stay unchanged before the next bucket is
@@ -72,6 +80,9 @@ impl PieceArt {
             active_bucket: None,
             pending_bucket: None,
             sources: None,
+            render_rx: None,
+            render_generation: 0,
+            render_requested: None,
         }
     }
 
@@ -85,6 +96,42 @@ impl PieceArt {
         self.textures.clear();
         self.active_bucket = None;
         self.pending_bucket = None;
+        self.render_rx = None;
+        self.render_requested = None;
+        self.render_generation = self.render_generation.wrapping_add(1);
+    }
+
+    /// Upload finished piece bitmaps from the worker thread.
+    fn poll_render(&mut self, ctx: &Context) {
+        let Some(rx) = self.render_rx.as_ref() else {
+            return;
+        };
+        let Ok((generation, bucket, images)) = rx.try_recv() else {
+            return;
+        };
+        self.render_rx = None;
+        self.render_requested = None;
+        if generation != self.render_generation {
+            return;
+        }
+        for (colour, role, image) in images {
+            let key = (colour, role, bucket);
+            if self.textures.contains_key(&key) {
+                continue;
+            }
+            crate::perf::count_texture_upload();
+            let handle = ctx.load_texture(
+                format!("piece-{colour}-{role}-{bucket}"),
+                image,
+                TextureOptions::LINEAR,
+            );
+            self.textures.insert(key, handle);
+        }
+        // Switch to the freshly rendered bucket only once it is complete, so
+        // resizing never flashes an empty board.
+        if self.pending_bucket.is_none() || self.active_bucket.is_none() {
+            self.active_bucket = Some(bucket);
+        }
     }
 
     /// Keep the artwork in step with the board size.
@@ -95,6 +142,7 @@ impl PieceArt {
     /// drawing at its original quality instead of uploading on every frame.
     /// Returns the bucket that [`texture`](Self::texture) will use.
     pub fn sync_size(&mut self, ctx: &Context, px: f32, now: f64) -> u32 {
+        self.poll_render(ctx);
         let desired = self.bucket(px);
         let Some(active) = self.active_bucket else {
             self.prewarm_bucket(ctx, desired);
@@ -124,23 +172,36 @@ impl PieceArt {
         }
     }
 
-    /// Rasterise every piece for one bucket in one pass.
+    /// Request every piece for one bucket from the rasteriser worker.
     fn prewarm_bucket(&mut self, ctx: &Context, size: u32) {
-        for (colour, role, _name, _svg) in FILES {
-            let key = (colour_index(colour), role_index(role), size);
-            if self.textures.contains_key(&key) {
-                continue;
-            }
-            let Some(image) = render(self.sources.as_ref(), colour, role, size) else {
-                continue;
-            };
-            crate::perf::count_texture_upload();
-            let handle = ctx.load_texture(
-                format!("piece-{}-{}-{size}", key.0, key.1),
-                image,
-                TextureOptions::LINEAR,
-            );
-            self.textures.insert(key, handle);
+        let complete = FILES.iter().all(|(colour, role, _, _)| {
+            self.textures
+                .contains_key(&(colour_index(*colour), role_index(*role), size))
+        });
+        if complete || self.render_requested == Some(size) {
+            return;
+        }
+        self.render_requested = Some(size);
+        let sources = self.sources.clone();
+        let generation = self.render_generation;
+        let ctx = ctx.clone();
+        let (tx, rx) = channel();
+        let spawned = std::thread::Builder::new()
+            .name("ct-pieces".into())
+            .spawn(move || {
+                let mut images = Vec::with_capacity(FILES.len());
+                for (colour, role, _name, _svg) in FILES {
+                    if let Some(image) = render(sources.as_ref(), colour, role, size) {
+                        images.push((colour_index(colour), role_index(role), image));
+                    }
+                }
+                let _ = tx.send((generation, size, images));
+                ctx.request_repaint();
+            });
+        if spawned.is_ok() {
+            self.render_rx = Some(rx);
+        } else {
+            self.render_requested = None;
         }
     }
 
@@ -155,19 +216,23 @@ impl PieceArt {
         role: Role,
         px: f32,
     ) -> Option<&TextureHandle> {
-        let size = self.active_bucket.unwrap_or_else(|| self.bucket(px));
+        self.poll_render(ctx);
+        let size = self
+            .active_bucket
+            .or_else(|| self.textures.keys().next().map(|k| k.2))
+            .unwrap_or_else(|| self.bucket(px));
         let key = (colour_index(colour), role_index(role), size);
-        if !self.textures.contains_key(&key) {
-            let image = render(self.sources.as_ref(), colour, role, size)?;
-            crate::perf::count_texture_upload();
-            let handle = ctx.load_texture(
-                format!("piece-{}-{}-{size}", key.0, key.1),
-                image,
-                TextureOptions::LINEAR,
-            );
-            self.textures.insert(key, handle);
+        if let Some(handle) = self.textures.get(&key) {
+            return Some(handle);
         }
-        self.textures.get(&key)
+        // While a newly requested bucket is still rasterising, draw the
+        // previous bucket for the same piece rather than blinking the board.
+        let colour_i = colour_index(colour);
+        let role_i = role_index(role);
+        self.textures
+            .iter()
+            .find(|(k, _)| k.0 == colour_i && k.1 == role_i)
+            .map(|(_, handle)| handle)
     }
 
     fn bucket(&self, px: f32) -> u32 {
@@ -236,6 +301,7 @@ fn render(sources: Option<&PieceSources>, colour: Color, role: Role, size: u32) 
 }
 
 fn render_piece(svg: &str, size: u32) -> Option<ColorImage> {
+        crate::ui_thread_guard!("piece rasterisation (resvg)");
     let options = resvg::usvg::Options::default();
     // `Resolvers::default()` has no font resolver and no external image
     // resolver, so the embedded artwork cannot pull anything off disk.
@@ -266,6 +332,13 @@ mod tests {
         let ctx = Context::default();
         let mut art = PieceArt::new();
         let first = art.sync_size(&ctx, 64.0, 10.0);
+        for _ in 0..200 {
+            std::thread::sleep(Duration::from_millis(5));
+            art.poll_render(&ctx);
+            if art.textures.len() == 12 {
+                break;
+            }
+        }
         assert_eq!(art.textures.len(), 12, "startup should prewarm all pieces");
         assert!(art.textures.keys().all(|k| k.2 == first));
         // A new size in the same moment keeps the old bucket and schedules a
@@ -278,6 +351,13 @@ mod tests {
         // Once the size has been stable past the debounce the new bucket is
         // rasterised in one pass.
         let after = art.sync_size(&ctx, 96.0, 10.05 + RESIZE_DEBOUNCE_SECS);
+        for _ in 0..200 {
+            std::thread::sleep(Duration::from_millis(5));
+            art.poll_render(&ctx);
+            if art.textures.len() == 24 {
+                break;
+            }
+        }
         assert_ne!(after, first);
         assert_eq!(art.textures.len(), 24);
     }

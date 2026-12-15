@@ -27,6 +27,7 @@ use crate::data::catalog::{
 };
 use crate::data::format_date;
 use crate::import::{Platform, PlayerResult};
+use crate::jobs::Job;
 use crate::theme::Theme;
 use crate::ui::board;
 use crate::ui::screens::game_review::ReviewScreen;
@@ -58,6 +59,18 @@ pub struct CatalogUi {
     pub favourites: HashSet<i64>,
     pub fav_loaded: bool,
     pub replays: HashMap<i64, Option<Replay>>,
+    /// In-flight PGN replay parses (one per visible row without a cached final
+    /// position); finished results land in `replays`.
+    replay_jobs: Vec<(i64, Job<Option<Replay>>)>,
+    replay_pending: HashSet<i64>,
+    replay_requests: Vec<i64>,
+    /// Saved favourites loaded off the interface thread (JSON parse).
+    fav_job: Option<Job<Result<HashSet<i64>, String>>>,
+    /// Latest favourites set waiting to be written after the current save.
+    fav_dirty: Option<HashSet<i64>>,
+    fav_save_job: Option<Job<Result<(), String>>>,
+    /// Queue-selected write running on a worker.
+    queue_job: Option<Job<Result<usize, String>>>,
     pub pieces: crate::assets::pieces::PieceArt,
     pub pieces_rev: Option<u64>,
     pub error: Option<String>,
@@ -120,6 +133,13 @@ impl Default for CatalogUi {
             favourites: HashSet::new(),
             fav_loaded: false,
             replays: HashMap::new(),
+            replay_jobs: Vec::new(),
+            replay_pending: HashSet::new(),
+            replay_requests: Vec::new(),
+            fav_job: None,
+            fav_dirty: None,
+            fav_save_job: None,
+            queue_job: None,
             pieces: crate::assets::pieces::PieceArt::new(),
             pieces_rev: None,
             error: None,
@@ -169,16 +189,29 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
             }
         }
     }
+    // Pump finished worker results before the view cache is refreshed so new
+    // favourites and replays appear in the same frame they arrive.
+    pump_catalog_jobs(app, &mut state);
     if !state.fav_loaded {
-        match app.db.get_setting(profile, FAVOURITES_KEY) {
-            Ok(text) => state.favourites = parse_favourites(text.as_deref()),
-            Err(e) => {
-                state
-                    .error
-                    .get_or_insert_with(|| format!("Could not read favourites: {e}"));
+        state.fav_loaded = true;
+        state.fav_job = Some(app.db_job(move |db| {
+            let text = db
+                .get_setting(profile, FAVOURITES_KEY)
+                .map_err(|e| format!("Could not read favourites: {e}"))?;
+            Ok(parse_favourites(text.as_deref()))
+        }));
+        pump_catalog_jobs(app, &mut state);
+    }
+    if let Some(job) = state.fav_job.as_mut() {
+        if let Some(result) = job.poll() {
+            state.fav_job = None;
+            match result {
+                Ok(favs) => state.favourites = favs,
+                Err(e) => {
+                    state.error.get_or_insert(e);
+                }
             }
         }
-        state.fav_loaded = true;
     }
     if state.pieces_rev != Some(app.pieces_revision) {
         state.pieces.set_sources(app.pieces_custom.clone());
@@ -289,12 +322,11 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         if !state.favourites.remove(&id) {
             state.favourites.insert(id);
         }
-        if let Err(e) = app.db.set_setting(
-            profile,
-            FAVOURITES_KEY,
-            &encode_favourites(&state.favourites),
-        ) {
-            app.toast(format!("Could not save favourites: {e}"), true);
+        if state.fav_save_job.is_some() {
+            state.fav_dirty = Some(state.favourites.clone());
+        } else {
+            let current = state.favourites.clone();
+            start_favourites_save(app, &mut state, current);
         }
     }
     if let Some(id) = actions.toggle_sel {
@@ -313,29 +345,40 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         state.loaded = false;
         state.error = None;
     }
-    if actions.queue_selected {
+    if actions.queue_selected && state.queue_job.is_none() {
         let mut ids: Vec<i64> = state.selected.iter().copied().collect();
         ids.sort_unstable();
         if !ids.is_empty() {
-            match app.db.enqueue_games(profile, &ids) {
-                Ok(0) => {
-                    let msg = "Those games are already in the review queue.".to_string();
-                    app.toast(msg.clone(), false);
-                    state.notice = Some(msg);
-                }
-                Ok(n) => {
-                    let msg = format!("{n} game(s) added to the review queue.");
-                    app.toast(msg.clone(), false);
-                    state.notice = Some(msg);
-                    state.selected.clear();
-                    state.loaded = false;
-                }
-                Err(e) => {
-                    state.notice = None;
-                    app.toast(format!("Could not add games to the queue: {e}"), true);
-                }
-            }
+            state.notice = Some("Adding selected games to the review queue…".into());
+            state.queue_job = Some(app.db_job(move |db| {
+                db.enqueue_games(profile, &ids)
+                    .map_err(|e| format!("Could not add games to the queue: {e}"))
+            }));
         }
+    }
+    pump_catalog_jobs(app, &mut state);
+
+    // Start PGN replay parses for rows that asked for one this frame.
+    let requests = std::mem::take(&mut state.replay_requests);
+    if !requests.is_empty() {
+        let mut started = Vec::new();
+        for id in requests {
+            if state.replay_pending.contains(&id) || state.replays.contains_key(&id) {
+                continue;
+            }
+            let Some(pgn) = state
+                .rows
+                .iter()
+                .find(|r| r.id == id)
+                .map(|r| r.pgn.clone())
+            else {
+                continue;
+            };
+            state.replay_pending.insert(id);
+            let job = app.io_job(move || replay_final(&pgn));
+            started.push((id, job));
+        }
+        state.replay_jobs.extend(started);
     }
 
     let review = actions.review;
@@ -358,6 +401,61 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         app.navigate(Route::ReviewQueue, ui.ctx());
     } else if review.is_some() {
         app.navigate(Route::GameReview, ui.ctx());
+    }
+}
+
+fn start_favourites_save(app: &mut App, state: &mut CatalogUi, favourites: HashSet<i64>) {
+    let profile = app.active_profile;
+    state.fav_save_job = Some(app.db_job(move |db| {
+        db.set_setting(profile, FAVOURITES_KEY, &encode_favourites(&favourites))
+            .map_err(|e| format!("Could not save favourites: {e}"))
+    }));
+}
+
+/// Apply finished favourites, queue and replay results.
+fn pump_catalog_jobs(app: &mut App, state: &mut CatalogUi) {
+    if let Some(job) = state.fav_save_job.as_mut() {
+        if let Some(result) = job.poll() {
+            state.fav_save_job = None;
+            if let Err(e) = result {
+                app.toast(e, true);
+            } else if let Some(next) = state.fav_dirty.take() {
+                start_favourites_save(app, state, next);
+            }
+        }
+    }
+    if let Some(job) = state.queue_job.as_mut() {
+        if let Some(result) = job.poll() {
+            state.queue_job = None;
+            match result {
+                Ok(0) => {
+                    let msg = "Those games are already in the review queue.".to_string();
+                    app.toast(msg.clone(), false);
+                    state.notice = Some(msg);
+                }
+                Ok(n) => {
+                    let msg = format!("{n} game(s) added to the review queue.");
+                    app.toast(msg.clone(), false);
+                    state.notice = Some(msg);
+                    state.selected.clear();
+                    state.loaded = false;
+                }
+                Err(e) => {
+                    state.notice = None;
+                    app.toast(e, true);
+                }
+            }
+        }
+    }
+    let mut i = 0;
+    while i < state.replay_jobs.len() {
+        if let Some(result) = state.replay_jobs[i].1.poll() {
+            let (id, _) = state.replay_jobs.remove(i);
+            state.replay_pending.remove(&id);
+            state.replays.insert(id, result);
+        } else {
+            i += 1;
+        }
     }
 }
 
@@ -732,6 +830,8 @@ fn draw_list(ui: &mut Ui, theme: &Theme, state: &mut CatalogUi, actions: &mut Ac
     let CatalogUi {
         rows,
         replays,
+        replay_pending,
+        replay_requests,
         pieces,
         favourites,
         selected,
@@ -769,21 +869,38 @@ fn draw_list(ui: &mut Ui, theme: &Theme, state: &mut CatalogUi, actions: &mut Ac
         let (thumb_rect, thumb_resp) =
             child.allocate_exact_size(vec2(THUMB, THUMB), Sense::click());
         let (plies, checkmate, stalemate) = {
-            let replay = replays.entry(row.id).or_insert_with(|| replay_final(&row.pgn));
-            let start = shakmaty::Board::new();
-            let board = replay.as_ref().map(|r| &r.board).unwrap_or(&start);
-            board::thumbnail(
-                child.painter(),
-                theme,
-                pieces,
-                child.ctx(),
-                board,
-                thumb_rect,
-                row.player_colour == Some(PieceColour::Black),
-            );
-            match replay {
-                Some(r) => (Some(r.plies), r.checkmate, r.stalemate),
-                None => (None, false, false),
+            if !replays.contains_key(&row.id) {
+                if !replay_pending.contains(&row.id) {
+                    replay_requests.push(row.id);
+                }
+                let start = shakmaty::Board::new();
+                board::thumbnail(
+                    child.painter(),
+                    theme,
+                    pieces,
+                    child.ctx(),
+                    &start,
+                    thumb_rect,
+                    row.player_colour == Some(PieceColour::Black),
+                );
+                (None, false, false)
+            } else {
+                let replay = replays.get(&row.id).and_then(|r| r.as_ref());
+                let start = shakmaty::Board::new();
+                let board = replay.map(|r| &r.board).unwrap_or(&start);
+                board::thumbnail(
+                    child.painter(),
+                    theme,
+                    pieces,
+                    child.ctx(),
+                    board,
+                    thumb_rect,
+                    row.player_colour == Some(PieceColour::Black),
+                );
+                match replay {
+                    Some(r) => (Some(r.plies), r.checkmate, r.stalemate),
+                    None => (None, false, false),
+                }
             }
         };
         if thumb_resp.hovered() {
@@ -946,6 +1063,8 @@ fn draw_grid(ui: &mut Ui, theme: &Theme, state: &mut CatalogUi, actions: &mut Ac
     let CatalogUi {
         rows,
         replays,
+        replay_pending,
+        replay_requests,
         pieces,
         favourites,
         selected,
@@ -1005,21 +1124,38 @@ fn draw_grid(ui: &mut Ui, theme: &Theme, state: &mut CatalogUi, actions: &mut Ac
                     let (thumb_rect, thumb_resp) =
                         ui.allocate_exact_size(vec2(GRID_THUMB, GRID_THUMB), Sense::click());
                     meta = {
-                        let replay = replays.entry(row.id).or_insert_with(|| replay_final(&row.pgn));
-                        let start = shakmaty::Board::new();
-                        let board = replay.as_ref().map(|r| &r.board).unwrap_or(&start);
-                        board::thumbnail(
-                            ui.painter(),
-                            theme,
-                            pieces,
-                            ui.ctx(),
-                            board,
-                            thumb_rect,
-                            row.player_colour == Some(PieceColour::Black),
-                        );
-                        match replay {
-                            Some(r) => (Some(r.plies), r.checkmate, r.stalemate),
-                            None => (None, false, false),
+                        if !replays.contains_key(&row.id) {
+                            if !replay_pending.contains(&row.id) {
+                                replay_requests.push(row.id);
+                            }
+                            let start = shakmaty::Board::new();
+                            board::thumbnail(
+                                ui.painter(),
+                                theme,
+                                pieces,
+                                ui.ctx(),
+                                &start,
+                                thumb_rect,
+                                row.player_colour == Some(PieceColour::Black),
+                            );
+                            (None, false, false)
+                        } else {
+                            let replay = replays.get(&row.id).and_then(|r| r.as_ref());
+                            let start = shakmaty::Board::new();
+                            let board = replay.map(|r| &r.board).unwrap_or(&start);
+                            board::thumbnail(
+                                ui.painter(),
+                                theme,
+                                pieces,
+                                ui.ctx(),
+                                board,
+                                thumb_rect,
+                                row.player_colour == Some(PieceColour::Black),
+                            );
+                            match replay {
+                                Some(r) => (Some(r.plies), r.checkmate, r.stalemate),
+                                None => (None, false, false),
+                            }
                         }
                     };
                     if thumb_resp.hovered() {

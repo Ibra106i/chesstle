@@ -31,6 +31,7 @@ use crate::engine::{
     GauntletConfig, GauntletEvent, PairingResult, StrengthBand, StrengthPlan,
     MAX_MARGIN_FOR_MEASUREMENT, MIN_GAMES_FOR_MEASUREMENT,
 };
+use crate::jobs::Job;
 use crate::ui::widgets::{self, ButtonKind};
 
 const GAME_CHOICES: [u32; 4] = [8, 12, 20, 32];
@@ -52,6 +53,43 @@ pub struct CalibrationState {
     error: Option<String>,
     chesscom_input: String,
     fide_input: String,
+    map_job: Option<Job<Result<String, String>>>,
+    map_busy: Option<&'static str>,
+    /// Opening a calibration run row on a worker before the gauntlet starts.
+    start_job: Option<Job<Result<(i64, Vec<RatingPoint>), String>>>,
+    start_request: Option<StartRequest>,
+    /// Storing a finished gauntlet report and its map point on a worker.
+    report_job: Option<Job<Result<String, String>>>,
+    /// Storing or removing the player's anchor on a worker.
+    anchor_job: Option<Job<Result<String, String>>>,
+    /// Parsed calibration history, loaded and parsed off the interface thread.
+    history: Vec<HistoryEntry>,
+    history_profile: i64,
+    history_generation: u64,
+    history_loaded: bool,
+    history_job: Option<Job<Result<(i64, u64, Vec<HistoryEntry>), String>>>,
+    history_error: Option<String>,
+}
+
+/// Everything needed to start a gauntlet once its run row is open.
+struct StartRequest {
+    binary: crate::engine::EngineBinary,
+    config: GauntletConfig,
+    anchor: u32,
+    tested_blunder: f32,
+    opponent_blunder: f32,
+    total: u32,
+}
+
+/// One history row with its report already parsed on a worker.
+#[derive(Clone)]
+struct HistoryEntry {
+    id: i64,
+    started_at: i64,
+    games: u32,
+    finished: bool,
+    tested_bot: Option<i64>,
+    measured_elo: Option<u32>,
 }
 
 impl CalibrationState {
@@ -79,7 +117,39 @@ impl CalibrationState {
             error: None,
             chesscom_input: String::new(),
             fide_input: String::new(),
+            map_job: None,
+            map_busy: None,
+            start_job: None,
+            start_request: None,
+            report_job: None,
+            anchor_job: None,
+            history: Vec::new(),
+            history_profile: 0,
+            history_generation: 0,
+            history_loaded: false,
+            history_job: None,
+            history_error: None,
         }
+    }
+
+    /// A visible loading label for whichever blocking operation is in flight.
+    fn busy(&self) -> Option<&'static str> {
+        if let Some(label) = self.map_busy {
+            return Some(label);
+        }
+        if self.start_job.is_some() || self.start_request.is_some() {
+            return Some("Opening calibration run…");
+        }
+        if self.report_job.is_some() {
+            return Some("Saving gauntlet result…");
+        }
+        if self.anchor_job.is_some() {
+            return Some("Saving anchor…");
+        }
+        if self.history_job.is_some() {
+            return Some("Loading history…");
+        }
+        None
     }
 
     fn config(&self, ladder: &[Bot]) -> Option<GauntletConfig> {
@@ -108,6 +178,9 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         app.calibration = Some(CalibrationState::new(&ladder));
     }
     poll(app, ui);
+    pump_jobs(app);
+    pump_map_job(app);
+    ensure_history(app);
 
     let range = app.engine.engine_info().and_then(|i| i.elo_range());
     let can_run = range.is_some() && app.engine.is_ready(crate::engine::EngineRole::Opponent);
@@ -118,10 +191,22 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         "Calibration",
         "Measure the ladder against itself, then anchor the map to your own ratings.",
         |ui| {
-            if widgets::button(ui, &theme, "Export map", ButtonKind::Secondary).clicked() {
+            let busy = app.calibration.as_ref().and_then(|s| s.busy());
+            if let Some(label) = busy {
+                widgets::chip(ui, &theme, label, theme.accent.c());
+            }
+            let map_busy = app
+                .calibration
+                .as_ref()
+                .is_some_and(|s| s.map_job.is_some());
+            if widgets::button(ui, &theme, "Export map", ButtonKind::Secondary).clicked()
+                && !map_busy
+            {
                 export_map(app, ui);
             }
-            if widgets::button(ui, &theme, "Import map", ButtonKind::Secondary).clicked() {
+            if widgets::button(ui, &theme, "Import map", ButtonKind::Secondary).clicked()
+                && !map_busy
+            {
                 import_map(app, ui);
             }
         },
@@ -198,7 +283,12 @@ fn poll(app: &mut App, ui: &egui::Ui) {
             let Some(run_id) = run_id else {
                 return;
             };
-            match apply_report(&app.db, run_id, &report) {
+            let report = *report;
+            if let Some(state) = app.calibration.as_mut() {
+                state.report = Some(report.clone());
+            }
+            let to_apply = report.clone();
+            let job = app.db_job(move |db| match apply_report(db, run_id, &to_apply) {
                 Ok(applied) => {
                     let message = match (applied.bot_updated, applied.point) {
                         (true, Some(point)) => format!(
@@ -208,12 +298,12 @@ fn poll(app: &mut App, ui: &egui::Ui) {
                         (true, None) => "Measured the bot; the map already held that point".into(),
                         _ => "Run recorded. The sample was not strong enough to move any rating".into(),
                     };
-                    app.toast(message, false);
+                    Ok(message)
                 }
-                Err(e) => app.toast(format!("Could not store the run: {e}"), true),
-            }
+                Err(e) => Err(format!("Could not store the run: {e}")),
+            });
             if let Some(state) = app.calibration.as_mut() {
-                state.report = Some(*report);
+                state.report_job = Some(job);
             }
             ui.ctx().request_repaint();
         }
@@ -225,6 +315,100 @@ fn poll(app: &mut App, ui: &egui::Ui) {
             }
             app.toast(format!("Gauntlet failed: {message}"), true);
             ui.ctx().request_repaint();
+        }
+    }
+}
+
+/// Poll the calibration screen's worker jobs and apply their results.
+fn pump_jobs(app: &mut App) {
+    let start_done = app.calibration.as_mut().and_then(|state| {
+        let job = state.start_job.as_mut()?;
+        let result = job.poll()?;
+        state.start_job = None;
+        Some(result)
+    });
+    if let Some(result) = start_done {
+        let request = app
+            .calibration
+            .as_mut()
+            .and_then(|state| state.start_request.take());
+        match (result, request) {
+            (Ok((run_id, before)), Some(request)) => {
+                let gauntlet = crate::engine::spawn(
+                    request.binary,
+                    request.config,
+                    before,
+                    request.anchor,
+                    request.tested_blunder,
+                    request.opponent_blunder,
+                );
+                if let Some(state) = app.calibration.as_mut() {
+                    state.gauntlet = Some(gauntlet);
+                    state.run_id = Some(run_id);
+                    state.progress = PairingResult::default();
+                    state.total = request.total;
+                    state.error = None;
+                    state.report = None;
+                }
+                app.toast("Gauntlet started", false);
+            }
+            (Err(e), _) => app.toast(e, true),
+            (Ok(_), None) => {}
+        }
+    }
+
+    let report_done = app.calibration.as_mut().and_then(|state| {
+        let job = state.report_job.as_mut()?;
+        let result = job.poll()?;
+        state.report_job = None;
+        Some(result)
+    });
+    if let Some(result) = report_done {
+        match result {
+            Ok(message) => app.toast(message, false),
+            Err(e) => app.toast(e, true),
+        }
+    }
+
+    let anchor_done = app.calibration.as_mut().and_then(|state| {
+        let job = state.anchor_job.as_mut()?;
+        let result = job.poll()?;
+        state.anchor_job = None;
+        Some(result)
+    });
+    if let Some(result) = anchor_done {
+        match result {
+            Ok(message) => app.toast(message, false),
+            Err(e) => app.toast(e, true),
+        }
+    }
+
+    let history_done = app.calibration.as_mut().and_then(|state| {
+        let job = state.history_job.as_mut()?;
+        let result = job.poll()?;
+        state.history_job = None;
+        Some(result)
+    });
+    if let Some(result) = history_done {
+        match result {
+            Ok((profile, generation, entries)) => {
+                if let Some(state) = app.calibration.as_mut() {
+                    if profile == app.active_profile && state.history_generation == generation {
+                        state.history = entries;
+                        state.history_loaded = true;
+                        state.history_error = None;
+                    } else if profile == app.active_profile {
+                        // A write landed while the history was loading: reload.
+                        state.history_loaded = false;
+                    }
+                }
+            }
+            Err(e) => {
+                if let Some(state) = app.calibration.as_mut() {
+                    state.history_error = Some(e);
+                    state.history_loaded = true;
+                }
+            }
         }
     }
 }
@@ -386,18 +570,31 @@ fn gauntlet_card(
                     action = Some(CalibAction::Stop);
                 }
             } else {
+                let pending = state.start_job.is_some()
+                    || state.start_request.is_some()
+                    || state.report_job.is_some();
                 ui.horizontal(|ui| {
                     let distinct = state.tested != state.opponent;
                     let known = ladder.iter().any(|b| b.id == state.tested)
                         && ladder.iter().any(|b| b.id == state.opponent);
-                    if widgets::button(ui, theme, "Run gauntlet", ButtonKind::Primary).clicked() {
-                        action = Some(if !can_run {
-                            CalibAction::Toast("The engine is still starting".into(), true)
-                        } else if !distinct || !known {
-                            CalibAction::Toast("Pick two different bots first".into(), true)
-                        } else {
-                            CalibAction::Start
-                        });
+                    ui.add_enabled_ui(!pending, |ui| {
+                        if widgets::button(ui, theme, "Run gauntlet", ButtonKind::Primary).clicked()
+                        {
+                            action = Some(if !can_run {
+                                CalibAction::Toast("The engine is still starting".into(), true)
+                            } else if !distinct || !known {
+                                CalibAction::Toast("Pick two different bots first".into(), true)
+                            } else {
+                                CalibAction::Start
+                            });
+                        }
+                    });
+                    if pending {
+                        ui.label(
+                            RichText::new("finishing the previous result")
+                                .font(fonts::mono(10.0))
+                                .color(theme.accent.c()),
+                        );
                     }
                     if !can_run {
                         ui.label(
@@ -546,36 +743,40 @@ fn start(app: &mut App) {
         return;
     };
 
-    let run_id = match app.db.start_calibration_run(app.active_profile) {
-        Ok(id) => id,
-        Err(e) => {
-            app.toast(format!("Could not open a calibration run: {e}"), true);
-            return;
-        }
-    };
-    let before = app
-        .db
-        .rating_curve()
-        .map(|c| c.points().to_vec())
-        .unwrap_or_default();
-
-    let gauntlet = crate::engine::spawn(
-        binary,
-        config,
-        before,
-        anchor,
-        tested_blunder,
-        opponent_blunder,
-    );
-    if let Some(state) = app.calibration.as_mut() {
-        state.gauntlet = Some(gauntlet);
-        state.run_id = Some(run_id);
-        state.progress = PairingResult::default();
-        state.total = GAME_CHOICES[state.games];
-        state.error = None;
-        state.report = None;
+    if app
+        .calibration
+        .as_ref()
+        .is_some_and(|state| state.start_job.is_some() || state.report_job.is_some())
+    {
+        return;
     }
-    app.toast("Gauntlet started", false);
+    let total = app
+        .calibration
+        .as_ref()
+        .map(|state| GAME_CHOICES[state.games])
+        .unwrap_or(GAME_CHOICES[1]);
+    let profile = app.active_profile;
+    let job = app.db_job(move |db| {
+        let run_id = db
+            .start_calibration_run(profile)
+            .map_err(|e| format!("Could not open a calibration run: {e}"))?;
+        let before = db
+            .rating_curve()
+            .map(|c| c.points().to_vec())
+            .unwrap_or_default();
+        Ok((run_id, before))
+    });
+    if let Some(state) = app.calibration.as_mut() {
+        state.start_request = Some(StartRequest {
+            binary,
+            config,
+            anchor,
+            tested_blunder,
+            opponent_blunder,
+            total,
+        });
+        state.start_job = Some(job);
+    }
 }
 
 fn result_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, ladder: &[Bot]) {
@@ -874,23 +1075,33 @@ fn anchor_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, la
         }
 
         ui.add_space(10.0);
+        let anchor_busy = state.anchor_job.is_some();
         ui.horizontal(|ui| {
             let ready = performance.is_some() && chesscom.is_some() && fide.is_some();
-            if widgets::button(ui, theme, "Apply anchor", ButtonKind::Primary).clicked() {
-                action = Some(match (performance.is_some(), chesscom, fide) {
-                    (true, Some(c), Some(f)) => AnchorAction::Apply { chesscom: c, fide: f },
-                    (false, ..) => AnchorAction::Toast(format!(
-                        "Play at least {MIN_GAMES_FOR_MEASUREMENT} finished games against the ladder before anchoring"
-                    )),
-                    _ => AnchorAction::Toast(
-                        "Both ratings must be numbers between 100 and 4000".into(),
-                    ),
-                });
-            }
-            if stored.is_some()
-                && widgets::button(ui, theme, "Remove", ButtonKind::Ghost).clicked()
-            {
-                action = Some(AnchorAction::Clear);
+            ui.add_enabled_ui(!anchor_busy, |ui| {
+                if widgets::button(ui, theme, "Apply anchor", ButtonKind::Primary).clicked() {
+                    action = Some(match (performance.is_some(), chesscom, fide) {
+                        (true, Some(c), Some(f)) => AnchorAction::Apply { chesscom: c, fide: f },
+                        (false, ..) => AnchorAction::Toast(format!(
+                            "Play at least {MIN_GAMES_FOR_MEASUREMENT} finished games against the ladder before anchoring"
+                        )),
+                        _ => AnchorAction::Toast(
+                            "Both ratings must be numbers between 100 and 4000".into(),
+                        ),
+                    });
+                }
+                if stored.is_some()
+                    && widgets::button(ui, theme, "Remove", ButtonKind::Ghost).clicked()
+                {
+                    action = Some(AnchorAction::Clear);
+                }
+            });
+            if anchor_busy {
+                ui.label(
+                    RichText::new("saving anchor…")
+                        .font(fonts::mono(9.0))
+                        .color(theme.accent.c()),
+                );
             }
             if !ready {
                 ui.label(
@@ -919,11 +1130,32 @@ fn anchor_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, la
     };
     match action {
         AnchorAction::Toast(message) => app.toast(message, true),
-        AnchorAction::Clear => match app.db.clear_anchor(app.active_profile) {
-            Ok(()) => app.toast("Anchor removed; the map keeps its points", false),
-            Err(e) => app.toast(format!("Could not remove the anchor: {e}"), true),
-        },
+        AnchorAction::Clear => {
+            if app
+                .calibration
+                .as_ref()
+                .is_some_and(|state| state.anchor_job.is_some())
+            {
+                return;
+            }
+            let profile = app.active_profile;
+            let job = app.db_job(move |db| {
+                db.clear_anchor(profile)
+                    .map(|_| "Anchor removed; the map keeps its points".to_string())
+                    .map_err(|e| format!("Could not remove the anchor: {e}"))
+            });
+            if let Some(state) = app.calibration.as_mut() {
+                state.anchor_job = Some(job);
+            }
+        }
         AnchorAction::Apply { chesscom, fide } => {
+            if app
+                .calibration
+                .as_ref()
+                .is_some_and(|state| state.anchor_job.is_some())
+            {
+                return;
+            }
             let Some(p) = performance else {
                 app.toast(
                     format!(
@@ -937,33 +1169,34 @@ fn anchor_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, la
                 app.toast("Both ratings must be between 100 and 4000", true);
                 return;
             }
-            let point = RatingPoint {
-                stockfish: p.elo,
-                chesscom,
-                fide,
-                calibrated: true,
-            };
-            let mut curve = app.db.rating_curve().unwrap_or_default();
-            curve.set(point);
-            // Never write a point that would make the map inconsistent.
-            if let Err(e) = curve.validate() {
-                app.toast(format!("That anchor breaks the map: {e}"), true);
-                return;
-            }
-            let anchor = crate::data::calibration::Anchor {
-                stockfish: p.elo,
-                chesscom,
-                fide,
-                games: p.games,
-            };
-            let written = app.db.set_rating_point(point);
-            let written = written.and_then(|_| app.db.set_anchor(app.active_profile, anchor));
-            match written {
-                Ok(()) => app.toast(
-                    format!("Map anchored at SF {} → Chess.com {chesscom}, FIDE {fide}", p.elo),
-                    false,
-                ),
-                Err(e) => app.toast(format!("Could not store the anchor: {e}"), true),
+            let (elo, games) = (p.elo, p.games);
+            let profile = app.active_profile;
+            let job = app.db_job(move |db| {
+                let point = RatingPoint {
+                    stockfish: elo,
+                    chesscom,
+                    fide,
+                    calibrated: true,
+                };
+                let mut curve = db.rating_curve().unwrap_or_default();
+                curve.set(point);
+                // Never write a point that would make the map inconsistent.
+                curve
+                    .validate()
+                    .map_err(|e| format!("That anchor breaks the map: {e}"))?;
+                let anchor = crate::data::calibration::Anchor {
+                    stockfish: elo,
+                    chesscom,
+                    fide,
+                    games,
+                };
+                db.set_rating_point(point)
+                    .and_then(|_| db.set_anchor(profile, anchor))
+                    .map(|_| format!("Map anchored at SF {elo} → Chess.com {chesscom}, FIDE {fide}"))
+                    .map_err(|e| format!("Could not store the anchor: {e}"))
+            });
+            if let Some(state) = app.calibration.as_mut() {
+                state.anchor_job = Some(job);
             }
         }
     }
@@ -1009,11 +1242,93 @@ fn played_totals(app: &App, ladder: &[Bot]) -> (u32, usize) {
     (games, bots)
 }
 
+/// Keep the parsed history fresh whenever the profile or any database write
+/// changes, doing the read and JSON parse on a worker.
+fn ensure_history(app: &mut App) {
+    let profile = app.active_profile;
+    let generation = crate::data::mutation_generation();
+    let should_load = {
+        let Some(state) = app.calibration.as_mut() else {
+            return;
+        };
+        if state.history_profile != profile {
+            state.history_profile = profile;
+            state.history_loaded = false;
+            state.history.clear();
+            state.history_job = None;
+            state.history_error = None;
+        }
+        if state.history_job.is_some() {
+            return;
+        }
+        if state.history_loaded && state.history_generation == generation {
+            return;
+        }
+        state.history_generation = generation;
+        true
+    };
+    if !should_load {
+        return;
+    }
+    let job = app.db_job(move |db| {
+        let runs = db
+            .calibration_runs(profile, 6)
+            .map_err(|e| format!("Could not read calibration history: {e}"))?;
+        let entries = runs
+            .into_iter()
+            .map(|run| {
+                let report: Option<CalibrationReport> = run
+                    .result_json
+                    .as_deref()
+                    .and_then(|j| serde_json::from_str(j).ok());
+                HistoryEntry {
+                    id: run.id,
+                    started_at: run.started_at,
+                    games: run.games,
+                    finished: run.finished_at.is_some(),
+                    tested_bot: report.as_ref().and_then(|r| r.config.tested_bot),
+                    measured_elo: report.as_ref().and_then(|r| r.measured_elo),
+                }
+            })
+            .collect::<Vec<_>>();
+        Ok((profile, generation, entries))
+    });
+    if let Some(state) = app.calibration.as_mut() {
+        state.history_job = Some(job);
+    }
+}
+
 fn history_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, ladder: &[Bot]) {
-    let runs = app.db.calibration_runs(app.active_profile, 6).unwrap_or_default();
+    let (runs, loading, error) = app
+        .calibration
+        .as_ref()
+        .map(|state| {
+            (
+                state.history.clone(),
+                state.history_job.is_some() || !state.history_loaded,
+                state.history_error.clone(),
+            )
+        })
+        .unwrap_or_default();
     widgets::card(ui, theme, 18.0, |ui| {
         widgets::section_label(ui, theme, "History");
         ui.add_space(6.0);
+        if let Some(error) = error {
+            ui.label(
+                RichText::new(error)
+                    .font(FontId::proportional(11.0))
+                    .color(theme.bad.c()),
+            );
+            return;
+        }
+        if runs.is_empty() && loading {
+            ui.label(
+                RichText::new("Loading calibration history…")
+                    .font(FontId::proportional(11.0))
+                    .color(theme.accent.c()),
+            );
+            return;
+        }
         if runs.is_empty() {
             ui.label(
                 RichText::new("No calibration runs stored for this profile.")
@@ -1023,19 +1338,13 @@ fn history_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, l
             return;
         }
         for run in runs {
-            let report: Option<CalibrationReport> = run
-                .result_json
-                .as_deref()
-                .and_then(|j| serde_json::from_str(j).ok());
-            let name = report
-                .as_ref()
-                .and_then(|r| r.config.tested_bot)
+            let name = run
+                .tested_bot
                 .and_then(|id| ladder.iter().find(|b| b.id == id))
                 .map(|b| b.name.clone())
                 .unwrap_or_else(|| format!("run #{}", run.id));
-            let measured = report
-                .as_ref()
-                .and_then(|r| r.measured_elo)
+            let measured = run
+                .measured_elo
                 .map(|e| format!("SF {e}"))
                 .unwrap_or_else(|| "no rating".into());
             ui.horizontal(|ui| {
@@ -1050,11 +1359,7 @@ fn history_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, l
                             "{} · {} games{}",
                             pgn_date_from_unix(run.started_at.max(0) as u64),
                             run.games,
-                            if run.finished_at.is_some() {
-                                ""
-                            } else {
-                                " · unfinished"
-                            }
+                            if run.finished { "" } else { " · unfinished" }
                         ))
                         .font(fonts::mono(9.5))
                         .color(theme.text_dim.c()),
@@ -1064,7 +1369,7 @@ fn history_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, l
                     ui.label(
                         RichText::new(measured)
                             .font(fonts::mono(10.5))
-                            .color(if report.as_ref().is_some_and(|r| r.measured_elo.is_some()) {
+                            .color(if run.measured_elo.is_some() {
                                 theme.accent.c()
                             } else {
                                 theme.text_dim.c()
@@ -1079,14 +1384,25 @@ fn history_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, l
     });
 }
 
+fn pump_map_job(app: &mut App) {
+    let done = app.calibration.as_mut().and_then(|state| {
+        let job = state.map_job.as_mut()?;
+        let result = job.poll()?;
+        state.map_job = None;
+        state.map_busy = None;
+        Some(result)
+    });
+    match done {
+        Some(Ok(message)) => app.toast(message, false),
+        Some(Err(e)) => app.toast(e, true),
+        None => {}
+    }
+}
+
 fn export_map(app: &mut App, ui: &egui::Ui) {
-    let json = match app.db.export_rating_map("exported from the calibration tool") {
-        Ok(j) => j,
-        Err(e) => {
-            app.toast(format!("Could not read the map: {e}"), true);
-            return;
-        }
-    };
+    if app.calibration.as_ref().is_some_and(|s| s.map_job.is_some()) {
+        return;
+    }
     let name = format!("rating-map-{}.json", pgn_date_from_unix(crate::data::now() as u64));
     let Some(path) = rfd::FileDialog::new()
         .set_file_name(&name)
@@ -1095,31 +1411,43 @@ fn export_map(app: &mut App, ui: &egui::Ui) {
     else {
         return;
     };
-    match std::fs::write(&path, json.as_bytes()) {
-        Ok(()) => app.toast(format!("Saved {}", path.display()), false),
-        Err(e) => app.toast(format!("Could not write the map: {e}"), true),
+    let job = app.db_job(move |db| {
+        let json = db
+            .export_rating_map("exported from the calibration tool")
+            .map_err(|e| format!("Could not read the map: {e}"))?;
+        std::fs::write(&path, json.as_bytes())
+            .map_err(|e| format!("Could not write the map: {e}"))?;
+        Ok(format!("Saved {}", path.display()))
+    });
+    if let Some(state) = app.calibration.as_mut() {
+        state.map_job = Some(job);
+        state.map_busy = Some("Exporting map…");
     }
     ui.ctx().request_repaint();
 }
 
 fn import_map(app: &mut App, ui: &egui::Ui) {
+    if app.calibration.as_ref().is_some_and(|s| s.map_job.is_some()) {
+        return;
+    }
     let Some(path) = rfd::FileDialog::new()
         .add_filter("JSON", &["json"])
         .pick_file()
     else {
         return;
     };
-    let text = match std::fs::read_to_string(&path) {
-        Ok(t) => t,
-        Err(e) => {
-            app.toast(format!("Could not read that file: {e}"), true);
-            return;
-        }
-    };
-    // The import validates the whole file before writing anything.
-    match app.db.import_rating_map(&text) {
-        Ok(n) => app.toast(format!("Imported {n} mapping points"), false),
-        Err(e) => app.toast(format!("Import rejected: {e}"), true),
+    let job = app.db_job(move |db| {
+        let text = std::fs::read_to_string(&path)
+            .map_err(|e| format!("Could not read that file: {e}"))?;
+        // The import validates the whole file before writing anything.
+        let n = db
+            .import_rating_map(&text)
+            .map_err(|e| format!("Import rejected: {e}"))?;
+        Ok(format!("Imported {n} mapping points"))
+    });
+    if let Some(state) = app.calibration.as_mut() {
+        state.map_job = Some(job);
+        state.map_busy = Some("Importing map…");
     }
     ui.ctx().request_repaint();
 }

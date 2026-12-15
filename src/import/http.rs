@@ -83,6 +83,7 @@ impl Default for UreqTransport {
 
 impl Transport for UreqTransport {
     fn get(&self, url: &str, headers: &[(&str, String)]) -> Result<HttpResponse, ImportError> {
+        crate::ui_thread_guard!("network GET");
         let mut request = self.agent.get(url);
         for (name, value) in headers {
             request = request.header(*name, value.as_str());

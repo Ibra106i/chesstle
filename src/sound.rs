@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
 
 use crate::data::Db;
 
@@ -148,6 +149,7 @@ impl Backend {
 
 /// Looks for the first usable player on `PATH`.
 pub fn discover() -> Option<Backend> {
+        crate::ui_thread_guard!("sound backend discovery (fs)");
     if let Some(p) = find_in_path("pw-play") {
         return Some(Backend::PipeWire(p));
     }
@@ -192,7 +194,8 @@ pub struct SoundPlayer {
     config: SoundConfig,
     dir: PathBuf,
     /// Files already written this session, so a blip costs no disk check.
-    written: BTreeMap<(String, u8), PathBuf>,
+    /// Shared with the playback worker, which owns all file I/O.
+    written: Arc<Mutex<BTreeMap<(String, u8), PathBuf>>>,
 }
 
 impl SoundPlayer {
@@ -201,7 +204,7 @@ impl SoundPlayer {
             backend: discover(),
             config,
             dir: std::env::temp_dir().join("chess-trainer-sounds"),
-            written: BTreeMap::new(),
+            written: Arc::new(Mutex::new(BTreeMap::new())),
         }
     }
 
@@ -224,53 +227,67 @@ impl SoundPlayer {
         self.backend.is_some()
     }
 
-    /// Play one sound. Never blocks: the child is reaped on its own thread.
+    /// Play one sound. Never blocks: synthesising/writing the cached WAV,
+    /// spawning the player and reaping it all happen on a throwaway thread, so
+    /// a move never touches the filesystem on the interface thread.
     pub fn play(&self, kind: SoundKind) {
         if !self.config.enabled || self.config.volume < 0.02 {
             return;
         }
-        let Some(backend) = &self.backend else {
+        let Some(backend) = self.backend.clone() else {
             return;
         };
         let bucket = (self.config.volume.clamp(0.0, 1.0) * 20.0).round() as u8;
-        let Some(file) = self.file_for(kind, bucket) else {
-            return;
-        };
-        let (program, args) = backend.command(&file);
-        let Ok(mut child) = Command::new(program)
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-        else {
-            return;
-        };
-        // Reap the child off the UI thread so quick moves cannot pile up
-        // zombies while the frame keeps painting.
-        std::thread::spawn(move || {
-            let _ = child.wait();
-        });
+        let dir = self.dir.clone();
+        let written = Arc::clone(&self.written);
+        let _ = std::thread::Builder::new()
+            .name("ct-sound".into())
+            .spawn(move || {
+                let Some(file) = sound_file(&dir, &written, kind, bucket) else {
+                    return;
+                };
+                let (program, args) = backend.command(&file);
+                let Ok(mut child) = Command::new(program)
+                    .args(args)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                else {
+                    return;
+                };
+                let _ = child.wait();
+            });
     }
+}
 
-    fn file_for(&self, kind: SoundKind, bucket: u8) -> Option<PathBuf> {
-        let key = (kind.key().to_string(), bucket);
-        if let Some(path) = self.written.get(&key) {
+fn sound_file(
+    dir: &Path,
+    written: &Mutex<BTreeMap<(String, u8), PathBuf>>,
+    kind: SoundKind,
+    bucket: u8,
+) -> Option<PathBuf> {
+    let key = (kind.key().to_string(), bucket);
+    if let Ok(map) = written.lock() {
+        if let Some(path) = map.get(&key) {
             return Some(path.clone());
         }
-        std::fs::create_dir_all(&self.dir).ok()?;
-        let path = self.dir.join(format!("{}-{bucket}.wav", kind.key()));
-        let volume = bucket as f32 / 20.0;
-        let bytes = wav_bytes(kind, volume);
-        let present = std::fs::metadata(&path)
-            .map(|m| m.len() as usize == bytes.len())
-            .unwrap_or(false);
-        if !present {
-            let mut file = std::fs::File::create(&path).ok()?;
-            file.write_all(&bytes).ok()?;
-        }
-        Some(path)
     }
+    std::fs::create_dir_all(dir).ok()?;
+    let path = dir.join(format!("{}-{bucket}.wav", kind.key()));
+    let volume = bucket as f32 / 20.0;
+    let bytes = wav_bytes(kind, volume);
+    let present = std::fs::metadata(&path)
+        .map(|m| m.len() as usize == bytes.len())
+        .unwrap_or(false);
+    if !present {
+        let mut file = std::fs::File::create(&path).ok()?;
+        file.write_all(&bytes).ok()?;
+    }
+    if let Ok(mut map) = written.lock() {
+        map.insert(key, path.clone());
+    }
+    Some(path)
 }
 
 /// Render one sound to a mono 16-bit PCM WAV.

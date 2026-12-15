@@ -16,7 +16,8 @@ use egui::{Align2, Color32, FontId, RichText, Sense, Stroke, pos2, vec2};
 use shakmaty::Position;
 
 use crate::app::shell::page_header;
-use crate::app::App;
+use crate::app::{App, Route};
+use crate::jobs::Job;
 use crate::assets::fonts;
 use crate::assets::pieces::PieceArt;
 use crate::chess_core::tree::AnalysisTree;
@@ -457,6 +458,8 @@ pub struct FreeBoard {
     pub tablebase_error: Option<String>,
     /// FEN the last report was probed from, so a frame does not re-probe.
     pub probed_fen: Option<String>,
+    /// Background FEN/PGN parse from the FEN/PGN tab.
+    pub io_job: Option<Job<FreeParseResult>>,
 }
 
 impl Default for FreeBoard {
@@ -487,6 +490,7 @@ impl Default for FreeBoard {
             tablebase: None,
             tablebase_error: None,
             probed_fen: None,
+            io_job: None,
         }
     }
 }
@@ -510,6 +514,8 @@ pub struct ExplorerState {
     pub loaded: bool,
     /// The sample mined into a position index on a worker thread.
     pub index: Option<crate::learn::options::ExplorerIndex>,
+    /// Background read of this profile's stored PGNs.
+    pub sample_job: Option<Job<Result<Vec<String>, String>>>,
     pub building: Option<std::sync::mpsc::Receiver<crate::learn::options::ExplorerIndex>>,
     pub report: Option<crate::learn::options::ExplorerReport>,
     /// FEN the report belongs to, so a frame never re-walks the sample.
@@ -545,11 +551,49 @@ pub struct ReviewScreen {
     /// The settings panel and the config it edits, loaded on first open.
     pub show_settings: bool,
     pub config: Option<ReviewConfig>,
+    pub config_job: Option<Job<Result<(i64, ReviewConfig), String>>>,
     pub config_error: Option<String>,
     pub config_saved: bool,
     pieces: PieceArt,
     pieces_rev: Option<u64>,
     pub free: FreeBoard,
+    /// Worker jobs and loading state for every blocking operation.
+    pub games_job: Option<Job<Result<GamesLoaded, String>>>,
+    pub unreviewed: Option<i64>,
+    pub open_job: Option<Job<Result<OpenOutcome, String>>>,
+    pub opening: bool,
+    pub pending_job: Option<Job<Result<Box<ReviewRun>, String>>>,
+    pub persist_job: Option<Job<Result<(), String>>>,
+    pub persisting_for: Option<i64>,
+    pub batch_job: Option<Job<Result<Vec<i64>, String>>>,
+    pub paste_job: Option<Job<crate::shortcuts::PasteOutcome>>,
+    /// Latest stored review per game id, loaded with the games page.
+    pub game_reviews: std::collections::HashMap<i64, Option<StoredReview>>,
+}
+
+/// A page of stored games with each game's latest stored review.
+pub struct GamesLoaded {
+    pub rows: Vec<(GameSummary, Option<StoredReview>)>,
+    pub unreviewed: i64,
+}
+
+/// What opening a stored game produced on the worker.
+pub enum OpenOutcome {
+    Stored(ReviewView),
+    Run(Box<ReviewRun>),
+}
+
+/// What parsing FEN/PGN in the free board produced.
+pub enum FreeParseResult {
+    Pgn {
+        tree: AnalysisTree,
+        warnings: Vec<String>,
+    },
+    Fen {
+        tree: AnalysisTree,
+        fen: String,
+    },
+    Error(String),
 }
 
 impl Default for ReviewScreen {
@@ -578,33 +622,80 @@ impl Default for ReviewScreen {
             explorer: ExplorerState::default(),
             show_settings: false,
             config: None,
+            config_job: None,
             config_error: None,
             config_saved: false,
             pieces: PieceArt::new(),
             pieces_rev: None,
             free: FreeBoard::default(),
+            games_job: None,
+            unreviewed: None,
+            open_job: None,
+            opening: false,
+            pending_job: None,
+            persist_job: None,
+            persisting_for: None,
+            batch_job: None,
+            paste_job: None,
+            game_reviews: std::collections::HashMap::new(),
         }
     }
 }
 
 impl ReviewScreen {
-    pub fn refresh_games(&mut self, app: &App) {
-        match app.db.recent_game_ids(app.active_profile, 30) {
-            Ok(games) => {
-                self.games = games;
-                self.games_loaded = true;
-            }
-            Err(e) => self.error = Some(format!("could not list stored games: {e}")),
+    /// Read and parse the profile's review settings on a worker the first time
+    /// the settings panel opens.
+    fn ensure_config(&mut self, app: &mut App) {
+        if self.config.is_some() || self.config_job.is_some() {
+            return;
         }
+        let profile = app.active_profile;
+        let job = app.db_job(move |db| Ok((profile, ReviewConfig::load(db, profile))));
+        self.config_job = Some(job);
+        app.ctx.request_repaint();
+    }
+
+    pub fn refresh_games(&mut self, app: &mut App) {
+        if self.games_job.is_some() {
+            return;
+        }
+        let profile = app.active_profile;
+        let job = app.db_job(move |db| {
+            let games = db
+                .recent_game_ids(profile, 30)
+                .map_err(|e| format!("could not list stored games: {e}"))?;
+            let mut rows = Vec::with_capacity(games.len());
+            for game in games {
+                let stored = db.latest_review(game.id).ok().flatten();
+                rows.push((game, stored));
+            }
+            let unreviewed = db.unreviewed_count(profile).unwrap_or_default();
+            Ok(GamesLoaded { rows, unreviewed })
+        });
+        self.games_job = Some(job);
+        app.ctx.request_repaint();
     }
 
     /// Load the explorer's sample once, from this profile's own games.
-    fn refresh_explorer(&mut self, app: &App) {
-        if self.explorer.loaded {
+    fn refresh_explorer(&mut self, app: &mut App) {
+        if self.explorer.loaded || self.explorer.sample_job.is_some() {
             return;
         }
+        // The sample is read once per screen visit; whether the read succeeds
+        // or fails, it is not retried every frame.
         self.explorer.loaded = true;
-        match app.db.recent_pgns(app.active_profile, 500) {
+        let profile = app.active_profile;
+        let job = app.db_job(move |db| {
+            db.recent_pgns(profile, 500)
+                .map_err(|e| format!("could not read the games for the explorer: {e}"))
+        });
+        self.explorer.sample_job = Some(job);
+        app.ctx.request_repaint();
+    }
+
+    /// Start building the explorer index from a freshly loaded sample.
+    fn apply_explorer_sample(&mut self, result: Result<Vec<String>, String>) {
+        match result {
             Ok(pgns) => {
                 if pgns.is_empty() {
                     self.explorer.index = Some(crate::learn::options::ExplorerIndex::default());
@@ -618,10 +709,7 @@ impl ReviewScreen {
                 }
                 self.explorer.sample = pgns;
             }
-            Err(e) => {
-                self.explorer.error =
-                    Some(format!("could not read the games for the explorer: {e}"))
-            }
+            Err(e) => self.explorer.error = Some(e),
         }
     }
 
@@ -692,13 +780,16 @@ impl ReviewScreen {
         }
     }
 
-    /// Open one stored game: a full pass is read back, anything else reviewed.
+    /// Open one stored game off the UI thread: a full pass is read back,
+    /// anything else is parsed and prepared as a review run.
     pub fn open_game(&mut self, app: &mut App, id: i64) {
         app.review_events.clear();
         self.selected = Some(id);
         self.view = None;
         self.run = None;
         self.retry = None;
+        self.pending = None;
+        self.pending_job = None;
         self.ply = 0;
         self.focus = None;
         self.error = None;
@@ -706,53 +797,61 @@ impl ReviewScreen {
         self.show_best_line = false;
         self.autoplay = false;
         self.autoplay_next = 0.0;
-        let pgn = match app.db.game_pgn(app.active_profile, id) {
-            Ok(Some(pgn)) => pgn,
-            Ok(None) => {
-                self.error = Some("that game is not in this profile".into());
-                return;
+        let profile = app.active_profile;
+        let job = app.db_job(move |db| {
+            let pgn = match db.game_pgn(profile, id) {
+                Ok(Some(pgn)) => pgn,
+                Ok(None) => return Err("that game is not in this profile".into()),
+                Err(e) => return Err(format!("could not read the game: {e}")),
+            };
+            // A completed pass is a read, not a recalculation.
+            match db.latest_review(id) {
+                Ok(Some(stored)) if stored.accuracy_white.is_some() => {
+                    let rows = db.review_moves(stored.id).unwrap_or_default();
+                    return ReviewView::from_stored(&pgn, &stored, &rows)
+                        .map(OpenOutcome::Stored)
+                        .map_err(|e| format!("stored review unreadable: {e}"));
+                }
+                Ok(_) => {}
+                Err(e) => return Err(format!("could not read the stored review: {e}")),
+            }
+            // Nothing complete yet: parse it and start a full pass.
+            let config = ReviewConfig::load(db, profile);
+            ReviewRun::from_pgn(id, &pgn, config)
+                .map(|run| OpenOutcome::Run(Box::new(run)))
+        });
+        self.open_job = Some(job);
+        self.opening = true;
+        app.ctx.request_repaint();
+    }
+
+    fn apply_open(&mut self, app: &mut App, result: Result<OpenOutcome, String>) {
+        self.opening = false;
+        match result {
+            Ok(OpenOutcome::Stored(view)) => {
+                self.ply = view.last_ply();
+                self.view = Some(view);
+            }
+            Ok(OpenOutcome::Run(run)) => {
+                match app.engine.engine_info().cloned() {
+                    Some(info) => {
+                        let mut run = *run;
+                        run.attach_engine(info);
+                        app.engine.stop(EngineRole::Coach);
+                        app.engine.new_game(EngineRole::Coach);
+                        self.persisted_for = None;
+                        self.run = Some(run);
+                    }
+                    None => {
+                        self.pending = Some(run.game_id);
+                        self.error = None;
+                    }
+                }
             }
             Err(e) => {
-                self.error = Some(format!("could not read the game: {e}"));
-                return;
+                tracing::warn!("could not open the review: {e}");
+                self.error = Some(e);
             }
-        };
-
-        // A completed pass is a read, not a recalculation.
-        match app.db.latest_review(id) {
-            Ok(Some(stored)) if stored.accuracy_white.is_some() => {
-                let rows = app.db.review_moves(stored.id).unwrap_or_default();
-                match ReviewView::from_stored(&pgn, &stored, &rows) {
-                    Ok(view) => {
-                        self.ply = view.last_ply();
-                        self.view = Some(view);
-                    }
-                    Err(e) => self.error = Some(format!("stored review unreadable: {e}")),
-                }
-                return;
-            }
-            Ok(_) => {}
-            Err(e) => self.error = Some(format!("could not read the stored review: {e}")),
-        }
-
-        // Nothing complete yet: start a full pass.
-        let config = ReviewConfig::load(&app.db, app.active_profile);
-        match ReviewRun::from_pgn(id, &pgn, config) {
-            Ok(mut run) => {
-                match app.engine.engine_info().cloned() {
-                    Some(info) => run.attach_engine(info),
-                    None => {
-                        self.pending = Some(id);
-                        self.error = None;
-                        return;
-                    }
-                }
-                app.engine.stop(EngineRole::Coach);
-                app.engine.new_game(EngineRole::Coach);
-                self.persisted_for = None;
-                self.run = Some(run);
-            }
-            Err(e) => self.error = Some(e),
         }
     }
 
@@ -760,24 +859,233 @@ impl ReviewScreen {
         let Some(id) = self.pending else {
             return;
         };
-        let Some(info) = app.engine.engine_info().cloned() else {
+        if self.pending_job.is_some() {
             return;
-        };
+        }
+        if app.engine.engine_info().is_none() {
+            return;
+        }
         self.pending = None;
-        let Ok(Some(pgn)) = app.db.game_pgn(app.active_profile, id) else {
-            self.error = Some("the queued game disappeared".into());
-            return;
-        };
-        let config = ReviewConfig::load(&app.db, app.active_profile);
-        match ReviewRun::from_pgn(id, &pgn, config) {
-            Ok(mut run) => {
-                run.attach_engine(info);
-                app.engine.stop(EngineRole::Coach);
-                app.engine.new_game(EngineRole::Coach);
-                self.persisted_for = None;
-                self.run = Some(run);
+        let profile = app.active_profile;
+        let job = app.db_job(move |db| {
+            let pgn = match db.game_pgn(profile, id) {
+                Ok(Some(pgn)) => pgn,
+                Ok(None) => return Err("the queued game disappeared".into()),
+                Err(e) => return Err(format!("could not read the game: {e}")),
+            };
+            let config = ReviewConfig::load(db, profile);
+            ReviewRun::from_pgn(id, &pgn, config).map(Box::new)
+        });
+        self.pending_job = Some(job);
+        app.ctx.request_repaint();
+    }
+
+    /// Pump every background job once and apply any finished result. Loops so
+    /// a chain such as persist -> batch advance -> open finishes in one pass
+    /// when the in-memory test fallback returns ready jobs.
+    pub fn poll_io(&mut self, app: &mut App) {
+        loop {
+            let mut progressed = false;
+            if let Some(job) = self.config_job.as_mut() {
+                if let Some(result) = job.poll() {
+                    self.config_job = None;
+                    match result {
+                        Ok((profile, config)) if profile == app.active_profile => {
+                            self.config = Some(config);
+                            self.config_error = None;
+                        }
+                        Ok(_) => {}
+                        Err(e) => {
+                            self.config_error =
+                                Some(format!("could not load the settings: {e}"));
+                        }
+                    }
+                    progressed = true;
+                }
             }
-            Err(e) => self.error = Some(e),
+            if let Some(job) = self.games_job.as_mut() {
+                if let Some(result) = job.poll() {
+                    self.games_job = None;
+                    self.games_loaded = true;
+                    match result {
+                        Ok(loaded) => {
+                            self.games = loaded.rows.iter().map(|(g, _)| g.clone()).collect();
+                            self.game_reviews = loaded
+                                .rows
+                                .iter()
+                                .map(|(g, s)| (g.id, s.clone()))
+                                .collect();
+                            self.unreviewed = Some(loaded.unreviewed);
+                            self.error = None;
+                        }
+                        Err(e) => self.error = Some(e),
+                    }
+                    progressed = true;
+                }
+            }
+            if let Some(job) = self.explorer.sample_job.as_mut() {
+                if let Some(result) = job.poll() {
+                    self.explorer.sample_job = None;
+                    self.apply_explorer_sample(result);
+                    progressed = true;
+                }
+            }
+            if let Some(job) = self.open_job.as_mut() {
+                if let Some(result) = job.poll() {
+                    self.open_job = None;
+                    self.apply_open(app, result);
+                    progressed = true;
+                }
+            }
+            if let Some(job) = self.pending_job.as_mut() {
+                if let Some(result) = job.poll() {
+                    self.pending_job = None;
+                    match result {
+                        Ok(mut run) => {
+                            if let Some(info) = app.engine.engine_info().cloned() {
+                                run.attach_engine(info);
+                                app.engine.stop(EngineRole::Coach);
+                                app.engine.new_game(EngineRole::Coach);
+                                self.persisted_for = None;
+                                self.run = Some(*run);
+                            }
+                        }
+                        Err(e) => self.error = Some(e),
+                    }
+                    progressed = true;
+                }
+            }
+            if let Some(job) = self.persist_job.as_mut() {
+                if let Some(result) = job.poll() {
+                    self.persist_job = None;
+                    let game_id = self.persisting_for.take();
+                    match result {
+                        Ok(()) => {
+                            if let Some(id) = game_id {
+                                self.persisted_for = Some(id);
+                            }
+                            self.batch_advance(app, true);
+                            self.games_loaded = false;
+                        }
+                        Err(e) => {
+                            self.error = Some(format!("could not save the review: {e}"));
+                            self.batch_advance(app, true);
+                        }
+                    }
+                    progressed = true;
+                }
+            }
+            if let Some(job) = self.batch_job.as_mut() {
+                if let Some(result) = job.poll() {
+                    self.batch_job = None;
+                    match result {
+                        Ok(ids) if !ids.is_empty() => {
+                            let batch = BatchReview::new(ids);
+                            let first = batch.current_game();
+                            self.batch = Some(batch);
+                            if let Some(id) = first {
+                                self.open_game(app, id);
+                            }
+                        }
+                        Ok(_) => {
+                            self.error =
+                                Some("every stored game already has a full review".into());
+                        }
+                        Err(e) => self.error = Some(e),
+                    }
+                    progressed = true;
+                }
+            }
+            if let Some(job) = self.free.io_job.as_mut() {
+                if let Some(result) = job.poll() {
+                    self.free.io_job = None;
+                    self.apply_free_parse(result);
+                    progressed = true;
+                }
+            }
+            if let Some(job) = self.paste_job.as_mut() {
+                if let Some(outcome) = job.poll() {
+                    self.paste_job = None;
+                    let navigate = self.apply_paste(outcome);
+                    if navigate {
+                        let ctx = app.ctx.clone();
+                        app.navigate(Route::GameReview, &ctx);
+                    }
+                    progressed = true;
+                }
+            }
+            if !progressed {
+                break;
+            }
+        }
+    }
+
+    fn apply_free_parse(&mut self, result: FreeParseResult) {
+        match result {
+            FreeParseResult::Pgn { tree, warnings } => {
+                self.free.tree = tree;
+                self.free.eval = None;
+                self.free.probed_fen = None;
+                self.free.notice = Some(if warnings.is_empty() {
+                    "PGN imported.".to_string()
+                } else {
+                    format!(
+                        "PGN imported with {} note(s): {}",
+                        warnings.len(),
+                        warnings.join(" · ")
+                    )
+                });
+                self.free.error = None;
+                self.free.board.clear();
+            }
+            FreeParseResult::Fen { tree, fen } => {
+                self.free.tree = tree;
+                self.free.eval = None;
+                self.free.probed_fen = None;
+                self.free.fen_input = fen;
+                self.free.notice = Some("Position loaded from FEN.".into());
+                self.free.error = None;
+                self.free.board.clear();
+            }
+            FreeParseResult::Error(message) => self.free.error = Some(message),
+        }
+    }
+
+    pub(crate) fn apply_paste(&mut self, outcome: crate::shortcuts::PasteOutcome) -> bool {
+        match outcome {
+            crate::shortcuts::PasteOutcome::Pgn { tree, warnings } => {
+                self.free.tree = tree;
+                self.free.eval = None;
+                self.free.probed_fen = None;
+                self.free.notice = Some(if warnings.is_empty() {
+                    "PGN pasted and loaded.".to_string()
+                } else {
+                    format!(
+                        "PGN pasted with {} note(s): {}",
+                        warnings.len(),
+                        warnings.join(" · ")
+                    )
+                });
+                self.free.error = None;
+                self.free.board.clear();
+                self.tab = 1;
+                true
+            }
+            crate::shortcuts::PasteOutcome::Fen { tree, fen } => {
+                self.free.tree = tree;
+                self.free.eval = None;
+                self.free.probed_fen = None;
+                self.free.fen_input = fen;
+                self.free.notice = Some("FEN pasted and loaded.".into());
+                self.free.error = None;
+                self.free.board.clear();
+                self.tab = 1;
+                true
+            }
+            crate::shortcuts::PasteOutcome::Error { message, navigate } => {
+                self.free.error = Some(message);
+                navigate
+            }
         }
     }
 
@@ -917,8 +1225,12 @@ impl ReviewScreen {
         }
     }
 
-    /// Persist a finished pass, then show it and move a batch on.
+    /// Persist a finished pass off the UI thread, then show it and move a
+    /// batch on when the write lands.
     fn finish_pass(&mut self, app: &mut App) {
+        if self.persist_job.is_some() {
+            return;
+        }
         let Some(run) = self.run.as_ref() else {
             return;
         };
@@ -929,25 +1241,20 @@ impl ReviewScreen {
             return;
         }
         let view = ReviewView::from_outcome(&outcome);
-        match outcome.persist(&mut app.db, app.active_profile) {
-            Ok(_) => {
-                self.persisted_for = Some(outcome.game_id);
-                self.ply = view.last_ply();
-                self.view = Some(view);
-                self.run = None;
-                self.batch_advance(app, true);
-                // The queue length changed.
-                self.games_loaded = false;
-            }
-            Err(e) => {
-                self.error = Some(format!("could not save the review: {e}"));
-                // The in-memory pass is still worth showing.
-                self.ply = view.last_ply();
-                self.view = Some(view);
-                self.run = None;
-                self.batch_advance(app, true);
-            }
-        }
+        let profile = app.active_profile;
+        let game_id = outcome.game_id;
+        let job = app.db_job(move |db| {
+            outcome
+                .persist(db, profile)
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        });
+        self.persisting_for = Some(game_id);
+        self.persist_job = Some(job);
+        self.ply = view.last_ply();
+        self.view = Some(view);
+        self.run = None;
+        app.ctx.request_repaint();
     }
 
     fn batch_advance(&mut self, app: &mut App, success: bool) {
@@ -970,20 +1277,16 @@ impl ReviewScreen {
     }
 
     pub fn batch_start(&mut self, app: &mut App) {
-        match app.db.unreviewed_game_ids(app.active_profile, 40) {
-            Ok(ids) if !ids.is_empty() => {
-                let batch = BatchReview::new(ids);
-                let first = batch.current_game();
-                self.batch = Some(batch);
-                if let Some(id) = first {
-                    self.open_game(app, id);
-                }
-            }
-            Ok(_) => {
-                self.error = Some("every stored game already has a full review".into());
-            }
-            Err(e) => self.error = Some(format!("could not read the review queue: {e}")),
+        if self.batch_job.is_some() {
+            return;
         }
+        let profile = app.active_profile;
+        let job = app.db_job(move |db| {
+            db.unreviewed_game_ids(profile, 40)
+                .map_err(|e| format!("could not read the review queue: {e}"))
+        });
+        self.batch_job = Some(job);
+        app.ctx.request_repaint();
     }
 
     /// Point the review board at `ply`, clamped to what the pass covers.
@@ -1448,13 +1751,16 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, queue: bool) {
     let theme = app.theme().clone().with_board_skin(app.board_skin);
     let mut screen = app.review.take().unwrap_or_default();
     screen.sync_pieces(app);
+    screen.poll_io(app);
 
-    if !screen.games_loaded {
+    if !screen.games_loaded && screen.games_job.is_none() {
         screen.refresh_games(app);
     }
 
     // The latest game is what "Game Review" means; the queue lists instead.
-    if !queue && !screen.auto_selected && screen.selected.is_none() {
+    // Wait for the stored-games page before auto-selecting: the first frame
+    // has an empty list while the worker loads it.
+    if !queue && !screen.auto_selected && screen.games_loaded && screen.selected.is_none() {
         screen.auto_selected = true;
         if let Some(first) = screen.games.first().map(|g| g.id) {
             screen.open_game(app, first);
@@ -1524,10 +1830,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, queue: bool) {
                 batch_cancel = true;
             }
         } else {
-            let unreviewed = app
-                .db
-                .unreviewed_count(app.active_profile)
-                .unwrap_or_default();
+            let unreviewed = screen.unreviewed.unwrap_or_default();
             if unreviewed > 0 {
                 if widgets::button(
                     ui,
@@ -1557,6 +1860,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, queue: bool) {
         screen.show_settings = !screen.show_settings;
     }
     if screen.show_settings && tab == 0 {
+        screen.ensure_config(app);
         settings_card(app, ui, &theme, &mut screen);
         ui.add_space(widgets::GAP);
     }
@@ -1581,6 +1885,8 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, queue: bool) {
         screen.selected = None;
         screen.view = None;
         screen.run = None;
+        screen.open_job = None;
+        screen.opening = false;
         screen.retry = None;
         screen.pending = None;
         screen.tab = 0;
@@ -1598,7 +1904,31 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, queue: bool) {
     }
 
     if screen.tab == 0 {
-        if screen.selected.is_none()
+        if screen.selected.is_some()
+            && screen.view.is_none()
+            && screen.run.is_none()
+            && screen.pending.is_none()
+            && (screen.opening || screen.open_job.is_some() || screen.persist_job.is_some())
+        {
+            widgets::card(ui, &theme, 18.0, |ui| {
+                ui.label(
+                    RichText::new(if screen.persist_job.is_some() {
+                        "Saving review…"
+                    } else {
+                        "Loading game…"
+                    })
+                    .font(fonts::heading(15.0))
+                    .color(theme.text.c()),
+                );
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new("Reading the stored game and analysis in the background.")
+                        .font(FontId::proportional(12.0))
+                        .color(theme.text_dim.c()),
+                );
+            });
+            ui.ctx().request_repaint_after(Duration::from_millis(30));
+        } else if screen.selected.is_none()
             || (screen.view.is_none() && screen.run.is_none() && screen.pending.is_none())
         {
             game_list(app, ui, &theme, &mut screen);
@@ -1609,10 +1939,23 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, queue: bool) {
         free_board(app, ui, &theme, &mut screen);
     }
 
+    for _ in 0..4 {
+        screen.poll_io(app);
+    }
     if screen.autoplay {
         ui.ctx().request_repaint_after(Duration::from_millis(16));
     } else if screen.run.is_some() || screen.retry.as_ref().is_some_and(|r| r.request.is_some()) {
         ui.ctx().request_repaint_after(Duration::from_millis(50));
+    } else if screen.games_job.is_some()
+        || screen.open_job.is_some()
+        || screen.pending_job.is_some()
+        || screen.persist_job.is_some()
+        || screen.batch_job.is_some()
+        || screen.explorer.sample_job.is_some()
+        || screen.free.io_job.is_some()
+        || screen.paste_job.is_some()
+    {
+        ui.ctx().request_repaint_after(Duration::from_millis(30));
     }
     app.review = Some(screen);
 }
@@ -1621,7 +1964,22 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, queue: bool) {
 fn game_list(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, screen: &mut ReviewScreen) {
     let _span = tracing::trace_span!("review_game_list").entered();
     let mut open = None;
-    // Rows are read once per refresh below; per-frame work is virtualized later.
+    if !screen.games_loaded || screen.games_job.is_some() {
+        widgets::card(ui, theme, 18.0, |ui| {
+            ui.label(
+                RichText::new("Loading stored games…")
+                    .font(fonts::heading(15.0))
+                    .color(theme.text.c()),
+            );
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new("Reading your games and their stored reviews in the background.")
+                    .font(FontId::proportional(12.0))
+                    .color(theme.text_dim.c()),
+            );
+        });
+        return;
+    }
     if screen.games.is_empty() {
         widgets::card(ui, theme, 18.0, |ui| {
             ui.label(
@@ -1644,7 +2002,7 @@ fn game_list(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, scre
         .iter()
         .cloned()
         .map(|g| {
-            let stored = app.db.latest_review(g.id).ok().flatten();
+            let stored = screen.game_reviews.get(&g.id).cloned().flatten();
             (g, stored)
         })
         .collect();
@@ -2966,10 +3324,36 @@ fn settings_card(
     theme: &crate::theme::Theme,
     screen: &mut ReviewScreen,
 ) {
-    let mut cfg = screen
-        .config
-        .clone()
-        .unwrap_or_else(|| ReviewConfig::load(&app.db, app.active_profile));
+    let Some(mut cfg) = screen.config.clone() else {
+        let mut close = false;
+        widgets::card(ui, theme, 14.0, |ui| {
+            ui.horizontal(|ui| {
+                widgets::section_label(ui, theme, "Analysis settings");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if widgets::button(ui, theme, "Close", widgets::ButtonKind::Ghost).clicked() {
+                        close = true;
+                    }
+                });
+            });
+            if let Some(error) = &screen.config_error {
+                ui.label(
+                    RichText::new(error)
+                        .font(FontId::proportional(10.5))
+                        .color(theme.bad.c()),
+                );
+            } else {
+                ui.label(
+                    RichText::new("Loading the saved analysis settings…")
+                        .font(FontId::proportional(10.5))
+                        .color(theme.accent.c()),
+                );
+            }
+        });
+        if close {
+            screen.show_settings = false;
+        }
+        return;
+    };
     let mut changed = false;
     let mut close = false;
 
@@ -3177,7 +3561,9 @@ fn settings_card(
             .and_then(|_| cfg.accuracy.validate());
         match valid {
             Ok(()) => {
-                cfg.save(&app.db, app.active_profile);
+                let profile = app.active_profile;
+                let to_save = cfg.clone();
+                app.spawn_db_bg(move |db| to_save.save(db, profile));
                 screen.config_error = None;
                 screen.config_saved = true;
             }
@@ -3380,6 +3766,7 @@ fn free_board(
     let mut analyse = false;
     let mut load_tables = false;
     let mut flip = screen.free.flip;
+    let mut free_action: Option<FreeIoAction> = None;
 
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {
@@ -3604,7 +3991,7 @@ fn free_board(
                             }
                         }
                         2 => load_tables = free_tables_tab(ui, theme, &mut screen.free),
-                        3 => free_io_tab(ui, theme, &mut screen.free),
+                        3 => free_action = free_io_tab(ui, theme, &mut screen.free),
                         _ => free_lines_tab(ui, theme, &mut screen.free, &mut after_change),
                     }
                 });
@@ -3612,6 +3999,26 @@ fn free_board(
     });
 
     screen.free.flip = flip;
+    if let Some(action) = free_action {
+        let job = match action {
+            FreeIoAction::FEN => {
+                let fen = screen.free.fen_input.clone();
+                app.io_job(move || match AnalysisTree::from_fen(&fen) {
+                    Ok(tree) => FreeParseResult::Fen { tree, fen },
+                    Err(e) => FreeParseResult::Error(format!("That FEN did not parse: {e}")),
+                })
+            }
+            FreeIoAction::PGN => {
+                let pgn = screen.free.pgn_input.clone();
+                app.io_job(move || match AnalysisTree::from_pgn(&pgn) {
+                    Ok((tree, warnings)) => FreeParseResult::Pgn { tree, warnings },
+                    Err(e) => FreeParseResult::Error(format!("That PGN did not parse: {e}")),
+                })
+            }
+        };
+        screen.free.io_job = Some(job);
+        ui.ctx().request_repaint();
+    }
     if load_tables {
         screen.tablebase_load();
     }
@@ -3627,6 +4034,12 @@ fn free_board(
         let fen = screen.free.tree.current_fen();
         if screen.free.probed_fen.as_deref() != Some(fen.as_str()) {
             screen.tablebase_probe();
+        }
+    }
+    if let Some(job) = screen.free.io_job.as_mut() {
+        if let Some(result) = job.poll() {
+            screen.free.io_job = None;
+            screen.apply_free_parse(result);
         }
     }
     if analyse && !busy {
@@ -3898,24 +4311,26 @@ fn free_tables_tab(
     load
 }
 
-fn free_io_tab(ui: &mut egui::Ui, theme: &crate::theme::Theme, free: &mut FreeBoard) {
+/// What the FEN/PGN tab asked the caller to parse off-thread.
+enum FreeIoAction {
+    FEN,
+    PGN,
+}
+
+fn free_io_tab(ui: &mut egui::Ui, theme: &crate::theme::Theme, free: &mut FreeBoard) -> Option<FreeIoAction> {
+    let mut action = None;
+    let parsing = free.io_job.is_some();
     widgets::card(ui, theme, 12.0, |ui| {
         widgets::section_label(ui, theme, "FEN");
         ui.add_space(4.0);
         widgets::text_field(ui, theme, &mut free.fen_input, "Paste a FEN", false);
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            if widgets::button(ui, theme, "Load FEN", widgets::ButtonKind::Secondary).clicked() {
-                match AnalysisTree::from_fen(&free.fen_input) {
-                    Ok(tree) => {
-                        free.tree = tree;
-                        free.eval = None;
-                        free.probed_fen = None;
-                        free.notice = Some("Position loaded from FEN.".into());
-                        free.error = None;
-                    }
-                    Err(e) => free.error = Some(format!("That FEN did not parse: {e}")),
-                }
+            let fen_label = if parsing { "Loading…" } else { "Load FEN" };
+            if widgets::button(ui, theme, fen_label, widgets::ButtonKind::Secondary).clicked()
+                && !parsing
+            {
+                action = Some(FreeIoAction::FEN);
             }
             if widgets::button(ui, theme, "Fill current FEN", widgets::ButtonKind::Ghost)
                 .clicked()
@@ -3940,25 +4355,11 @@ fn free_io_tab(ui: &mut egui::Ui, theme: &crate::theme::Theme, free: &mut FreeBo
         widgets::text_area(ui, theme, &mut free.pgn_input, 10, fonts::mono(10.0), width);
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            if widgets::button(ui, theme, "Import PGN", widgets::ButtonKind::Secondary).clicked() {
-                match AnalysisTree::from_pgn(&free.pgn_input) {
-                    Ok((tree, warnings)) => {
-                        free.tree = tree;
-                        free.eval = None;
-                        free.probed_fen = None;
-                        free.notice = Some(if warnings.is_empty() {
-                            "PGN imported.".to_string()
-                        } else {
-                            format!(
-                                "PGN imported with {} note(s): {}",
-                                warnings.len(),
-                                warnings.join(" · ")
-                            )
-                        });
-                        free.error = None;
-                    }
-                    Err(e) => free.error = Some(format!("That PGN did not parse: {e}")),
-                }
+            let pgn_label = if parsing { "Importing…" } else { "Import PGN" };
+            if widgets::button(ui, theme, pgn_label, widgets::ButtonKind::Secondary).clicked()
+                && !parsing
+            {
+                action = Some(FreeIoAction::PGN);
             }
             if widgets::button(ui, theme, "Export tree", widgets::ButtonKind::Ghost).clicked() {
                 let pgn = free
@@ -3969,7 +4370,15 @@ fn free_io_tab(ui: &mut egui::Ui, theme: &crate::theme::Theme, free: &mut FreeBo
                 ui.ctx().copy_text(pgn);
             }
         });
+        if parsing {
+            ui.label(
+                RichText::new("Parsing in the background…")
+                    .font(FontId::proportional(11.0))
+                    .color(theme.accent.c()),
+            );
+        }
     });
+    action
 }
 
 

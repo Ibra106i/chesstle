@@ -6,6 +6,7 @@ mod chess_core;
 mod data;
 mod engine;
 mod import;
+mod jobs;
 mod learn;
 mod perf;
 mod review;
@@ -14,6 +15,7 @@ mod shortcuts;
 mod sound;
 mod theme;
 mod ui;
+mod ui_thread;
 
 use tracing_subscriber::EnvFilter;
 

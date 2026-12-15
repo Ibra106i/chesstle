@@ -384,20 +384,22 @@ impl Db {
 
     /// The latest value recorded for each category.
     pub fn latest_ratings(&self, account_id: i64) -> Result<Vec<(String, i64)>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT category, rating FROM account_ratings r
-             WHERE account_id = ?1 AND rating IS NOT NULL
-               AND id = (SELECT id FROM account_ratings
-                         WHERE account_id = ?1 AND category = r.category
-                         ORDER BY recorded_at DESC, id DESC LIMIT 1)
-             ORDER BY category",
-        )?;
-        let rows = stmt
-            .query_map(params![account_id], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(rows)
+        self.cached(("latest_ratings", 0, account_id), |conn| {
+            let mut stmt = conn.prepare(
+                "SELECT category, rating FROM account_ratings r
+                 WHERE account_id = ?1 AND rating IS NOT NULL
+                   AND id = (SELECT id FROM account_ratings
+                             WHERE account_id = ?1 AND category = r.category
+                             ORDER BY recorded_at DESC, id DESC LIMIT 1)
+                 ORDER BY category",
+            )?;
+            let rows = stmt
+                .query_map(params![account_id], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
+        })
     }
 
     // ---- sync runs ------------------------------------------------------

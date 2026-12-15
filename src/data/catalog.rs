@@ -626,12 +626,14 @@ pub fn filter_counts(
 pub const FAVOURITES_KEY: &str = "catalog.favourites";
 
 pub fn parse_favourites(text: Option<&str>) -> std::collections::HashSet<i64> {
+    crate::ui_thread_guard!("favourites JSON parse");
     text.and_then(|t| serde_json::from_str::<Vec<i64>>(t).ok())
         .map(|ids| ids.into_iter().collect())
         .unwrap_or_default()
 }
 
 pub fn encode_favourites(set: &std::collections::HashSet<i64>) -> String {
+    crate::ui_thread_guard!("favourites JSON encode");
     let mut ids: Vec<i64> = set.iter().copied().collect();
     ids.sort_unstable();
     serde_json::to_string(&ids).unwrap_or_else(|_| "[]".into())

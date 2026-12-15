@@ -412,6 +412,7 @@ impl ReviewRun {
     /// A game that cannot be replayed in full is rejected with the first move
     /// that failed, rather than reviewed as a truncated game.
     pub fn from_pgn(game_id: i64, pgn: &str, config: ReviewConfig) -> Result<Self, String> {
+        crate::ui_thread_guard!("ReviewRun::from_pgn");
         let parsed = crate::chess_core::parse_pgn(pgn).map_err(|e| e.to_string())?;
         let first = parsed.first().ok_or("the PGN contains no game")?;
         let start = match &first.start_fen {

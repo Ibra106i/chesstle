@@ -279,6 +279,7 @@ fn executable_name() -> &'static str {
 /// The bundled build wins so every install plays against the same engine
 /// version, which keeps review results comparable across machines.
 pub fn discover() -> Option<EngineBinary> {
+        crate::ui_thread_guard!("engine discovery (fs)");
     if let Some(platform) = bundled_platform_dir() {
         for base in bundled_roots() {
             let candidate = base.join(platform).join(executable_name());
