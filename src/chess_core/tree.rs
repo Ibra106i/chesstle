@@ -307,6 +307,89 @@ impl AnalysisTree {
         true
     }
 
+    /// Move to the previous (`delta < 0`) or next (`delta > 0`) sibling of the
+    /// current move, keeping the path up to the parent intact. This is the
+    /// analysis board's Up/Down variation navigation.
+    pub fn step_sibling(&mut self, delta: isize) -> bool {
+        let Some(&current) = self.path.last() else {
+            return false;
+        };
+        let parent = self.nodes[current].parent;
+        let siblings: Vec<usize> = if parent == ROOT {
+            self.roots.clone()
+        } else {
+            self.nodes[parent].children.clone()
+        };
+        let Some(pos) = siblings.iter().position(|&i| i == current) else {
+            return false;
+        };
+        let next = pos as isize + delta;
+        if next < 0 || next >= siblings.len() as isize {
+            return false;
+        }
+        let replacement = siblings[next as usize];
+        if let Some(last) = self.path.last_mut() {
+            *last = replacement;
+        }
+        true
+    }
+
+    /// Delete the current move and every variation below it. The current
+    /// position becomes the move's parent. Returns `false` at the start
+    /// position where there is nothing to delete.
+    pub fn delete_current(&mut self) -> bool {
+        let Some(&target) = self.path.last() else {
+            return false;
+        };
+        if target >= self.nodes.len() {
+            return false;
+        }
+        let len = self.nodes.len();
+        let mut doomed = vec![false; len];
+        let mut stack = vec![target];
+        while let Some(index) = stack.pop() {
+            if index >= len || doomed[index] {
+                continue;
+            }
+            doomed[index] = true;
+            stack.extend(self.nodes[index].children.iter().copied());
+        }
+
+        // Compact the node list, remapping every surviving index.
+        let mut map = vec![usize::MAX; len];
+        let mut nodes = Vec::with_capacity(len);
+        for old in 0..len {
+            if !doomed[old] {
+                map[old] = nodes.len();
+                nodes.push(self.nodes[old].clone());
+            }
+        }
+        for node in &mut nodes {
+            node.parent = if node.parent == ROOT {
+                ROOT
+            } else {
+                map[node.parent]
+            };
+            node.children.retain(|c| *c < len && map[*c] != usize::MAX);
+            for child in &mut node.children {
+                *child = map[*child];
+            }
+        }
+        self.roots.retain(|r| *r < len && map[*r] != usize::MAX);
+        for root in &mut self.roots {
+            *root = map[*root];
+        }
+        self.path.pop();
+        let parent_path = std::mem::take(&mut self.path);
+        self.path = parent_path
+            .into_iter()
+            .filter(|p| *p < len && map[*p] != usize::MAX)
+            .map(|p| map[p])
+            .collect();
+        self.nodes = nodes;
+        true
+    }
+
     /// One edge deeper along the mainline, for the board's forward arrow.
     pub fn next_mainline(&self) -> Option<usize> {
         let parent = self.path.last().copied().unwrap_or(ROOT);
@@ -513,6 +596,50 @@ mod tests {
         tree.play_uci("e2e4").unwrap();
         assert_eq!(tree.ply(), 1);
         assert_eq!(tree.nodes[0].parent, ROOT);
+    }
+
+    #[test]
+    fn sibling_stepping_walks_variations_without_adding_nodes() {
+        let mut tree = tree();
+        assert!(tree.forward(), "e4");
+        assert!(tree.forward(), "e5");
+        let nodes_before = tree.nodes.len();
+        // e5 and c5 are siblings under e4: Up/Down walks between them in place.
+        assert_eq!(tree.current_node().unwrap().san, "e5");
+        assert!(tree.step_sibling(1));
+        assert_eq!(tree.current_node().unwrap().san, "c5");
+        assert!(!tree.step_sibling(1));
+        assert!(tree.step_sibling(-1));
+        assert_eq!(tree.current_node().unwrap().san, "e5");
+        // Back at e4, which is the only root: it has no siblings either side.
+        assert!(tree.back(), "back to e4");
+        assert_eq!(tree.current_node().unwrap().san, "e4");
+        assert!(!tree.step_sibling(1));
+        assert!(!tree.step_sibling(-1));
+        assert_eq!(tree.nodes.len(), nodes_before);
+        assert_eq!(tree.ply(), 1);
+    }
+
+    #[test]
+    fn deleting_a_variation_removes_its_subtree_and_returns_to_the_parent() {
+        let mut tree = tree();
+        let e4 = tree.roots[0];
+        let c5 = tree.nodes[e4].children[1];
+        tree.goto(c5);
+        assert_eq!(tree.current_node().unwrap().san, "c5");
+        let before = tree.nodes.len();
+        assert!(tree.delete_current());
+        assert_eq!(tree.nodes.len(), before - 2, "c5 and its Nf3 child are gone");
+        assert_eq!(tree.current_fen(), tree.nodes[e4].fen, "parent position is current");
+        assert_eq!(tree.ply(), 1);
+        assert_eq!(tree.nodes[tree.roots[0]].children.len(), 1, "e5 remains");
+        // Deleting the whole e4 root leaves an empty tree at the start position.
+        tree.to_start();
+        assert!(!tree.delete_current(), "nothing to delete at the start");
+        tree.goto(tree.roots[0]);
+        assert!(tree.delete_current());
+        assert!(tree.is_empty());
+        assert_eq!(tree.current_fen(), AnalysisTree::from_fen(&tree.start_fen).unwrap().start_fen);
     }
 
     #[test]

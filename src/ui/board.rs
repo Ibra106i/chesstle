@@ -54,6 +54,9 @@ pub struct BoardState {
     pub premove: Option<(Square, Square)>,
     /// Identity and start time of the current badge set, for the 120 ms pop-in.
     badge_anim: Option<(u64, f64)>,
+    /// Screen rect of the last board drawn, so shortcuts can tell when the
+    /// pointer is over the board (wheel navigation).
+    pub last_rect: Option<Rect>,
 }
 
 impl BoardState {
@@ -68,7 +71,19 @@ impl BoardState {
     }
 
     pub fn clear(&mut self) {
+        let rect = self.last_rect;
         *self = Self::default();
+        self.last_rect = rect;
+    }
+
+    /// Drop transient interaction state without losing the last-move highlight
+    /// or the board rect. Used by Escape to cancel a selection or premove.
+    pub fn cancel_interaction(&mut self) {
+        self.selected = None;
+        self.drag_from = None;
+        self.drag_piece = None;
+        self.pending_promotion = None;
+        self.premove = None;
     }
 }
 
@@ -131,6 +146,7 @@ pub fn show(
 ) -> (Response, Option<BoardAction>) {
     let side = size.max(160.0);
     let (rect, response) = ui.allocate_exact_size(vec2(side, side), Sense::click_and_drag());
+    state.last_rect = Some(rect);
     let square = side / 8.0;
     let painter = ui.painter_at(rect.expand(6.0));
     let grid = chess_core::squares(flip);

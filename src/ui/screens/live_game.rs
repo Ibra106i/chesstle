@@ -98,6 +98,9 @@ pub struct LiveGameState {
     /// Plies the reopened archive held when it was loaded. While the line is
     /// untouched its stored result still describes it, so a save keeps it.
     pub archived_ply: Option<usize>,
+    /// Read-only history position while browsing with Left/Right. `None` is
+    /// the live position; new moves and End snap back to it.
+    pub browse_ply: Option<usize>,
 }
 
 impl LiveGameState {
@@ -141,6 +144,7 @@ impl LiveGameState {
             rail_tab: 0,
             pgn_tags: None,
             archived_ply: None,
+            browse_ply: None,
         };
         state.apply_start();
         state
@@ -167,6 +171,7 @@ impl LiveGameState {
         self.thinking = false;
         self.saved_id = None;
         self.failures = 0;
+        self.browse_ply = None;
         self.started = Instant::now();
         self.candidates.clear();
         self.session = None;
@@ -210,7 +215,7 @@ impl LiveGameState {
 
     /// What the board accepts this frame.
     fn mode(&self) -> Mode {
-        if self.finished() {
+        if self.finished() || self.browse_ply.is_some() {
             Mode::Locked
         } else if self.is_player_turn() {
             Mode::Play {
@@ -314,6 +319,7 @@ impl LiveGameState {
         if let (Some(from), Some(to)) = (played_from, played_to) {
             self.board.note_move(from, to);
         }
+        self.browse_ply = None;
         self.coach.record(record);
         self.error = None;
         self.failures = 0;
@@ -360,6 +366,7 @@ impl LiveGameState {
         if let (Some(from), Some(to)) = (played_from, played_to) {
             self.board.note_move(from, to);
         }
+        self.browse_ply = None;
         self.coach.record(record);
         self.error = None;
         self.failures = 0;
@@ -406,8 +413,70 @@ impl LiveGameState {
             }
         }
         self.last_eval_white = None;
+        self.browse_ply = None;
         self.error = None;
         Ok(())
+    }
+
+    /// Point the board at a read-only history position. `None` returns to the
+    /// live position. The highlight follows the position being viewed.
+    pub fn set_browse_ply(&mut self, ply: Option<usize>) {
+        let live = self.game.ply();
+        let Some(mut target) = ply else {
+            self.browse_ply = None;
+            self.board.last_move = self
+                .game
+                .last_entry()
+                .and_then(|e| Some((chess_core::move_from(e.mv)?, chess_core::move_to(e.mv)?)));
+            return;
+        };
+        target = target.min(live);
+        if target >= live {
+            self.set_browse_ply(None);
+            return;
+        }
+        self.browse_ply = Some(target);
+        let viewed = self.game.position_at(target);
+        self.board.last_move = viewed
+            .last_entry()
+            .and_then(|e| Some((chess_core::move_from(e.mv)?, chess_core::move_to(e.mv)?)));
+        self.board.cancel_interaction();
+    }
+
+    /// Step the history browser by whole plies; reaching the live ply snaps
+    /// back to live.
+    pub fn browse_step(&mut self, delta: isize) -> bool {
+        let live = self.game.ply();
+        let current = self.browse_ply.unwrap_or(live) as isize;
+        let next = (current + delta).clamp(0, live as isize) as usize;
+        if delta > 0 && next >= live {
+            if self.browse_ply.is_none() {
+                return false;
+            }
+            self.set_browse_ply(None);
+            return true;
+        }
+        if self.browse_ply == Some(next) {
+            return false;
+        }
+        self.set_browse_ply(Some(next));
+        true
+    }
+
+    pub fn browse_home(&mut self) -> bool {
+        if self.browse_ply == Some(0) {
+            return false;
+        }
+        self.set_browse_ply(Some(0));
+        true
+    }
+
+    pub fn browse_end(&mut self) -> bool {
+        if self.browse_ply.is_none() {
+            return false;
+        }
+        self.set_browse_ply(None);
+        true
     }
 }
 
@@ -701,7 +770,7 @@ fn offer_draw(app: &mut App) {
 }
 
 /// Take back the player's last move and the opponent's reply.
-fn take_back(app: &mut App) {
+pub fn take_back(app: &mut App) {
     let saved = app.live.as_ref().and_then(|s| s.saved_id);
     let outcome = app.live.as_mut().map(|s| s.takeback());
     match outcome {
@@ -727,7 +796,12 @@ fn board_card(
     let mode = state.mode();
     let mut overlay = coach_overlay(state);
     overlay.animate = !app.perf.reduced_motion;
-    let opponent_pending = !state.finished() && !state.is_player_turn();
+    if state.browse_ply.is_some() {
+        // History browsing is read-only: no live hint arrow or badges.
+        overlay.arrow = None;
+        overlay.marks.clear();
+    }
+    let opponent_pending = !state.finished() && !state.is_player_turn() && state.browse_ply.is_none();
     let mut reset_pending = false;
 
     widgets::card(ui, theme, 14.0, |ui| {
@@ -771,6 +845,19 @@ fn board_card(
         if flip_now {
             state.flip = !state.flip;
         }
+        if let Some(ply) = state.browse_ply {
+            ui.add_space(4.0);
+            widgets::card(ui, theme, 8.0, |ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "Browsing move {ply} of {} · read-only · press End or play on to return to the game",
+                        state.game.ply()
+                    ))
+                    .font(egui::FontId::proportional(11.0))
+                    .color(theme.warn.c()),
+                );
+            });
+        }
         ui.add_space(8.0);
 
         let size = side.min(ui.available_width()).max(240.0);
@@ -789,11 +876,19 @@ fn board_card(
                 eval_bar(ui, theme, state, size);
                 ui.add_space(6.0);
             }
+            let browsed;
+            let shown = match state.browse_ply {
+                Some(ply) => {
+                    browsed = state.game.position_at(ply);
+                    &browsed
+                }
+                None => &state.game,
+            };
             let (_, got) = board::show(
                 ui,
                 theme,
                 &mut state.pieces,
-                &state.game,
+                shown,
                 state.flip,
                 size,
                 &mut state.board,
@@ -2188,7 +2283,7 @@ fn refresh_archive_tags(state: &LiveGameState, mut tags: PgnTags) -> PgnTags {
     tags
 }
 
-fn current_pgn(app: &App) -> String {
+pub fn current_pgn(app: &App) -> String {
     match &app.live {
         Some(state) => pgn_for(app, state),
         None => String::new(),
@@ -2452,6 +2547,7 @@ fn reopen(app: &mut App, id: i64) {
             // any session result it carried stays in the PGN, not in memory.
             state.session = None;
             state.confirm_resign = false;
+            state.browse_ply = None;
             state.marks.clear();
             state.coach.reset();
             state.coach.cover(state.game.ply());
@@ -2559,6 +2655,37 @@ mod tests {
         );
         assert!(!state.game.legal_moves().is_empty());
         assert_eq!(state.handicap.queen, true);
+    }
+
+    #[test]
+    fn browsing_history_is_read_only_and_returns_to_live() {
+        let mut state = state_after(&["e2e4", "e7e5", "g1f3", "b8c6"]);
+        assert_eq!(state.browse_ply, None);
+        assert!(state.browse_step(-1));
+        assert_eq!(state.browse_ply, Some(3));
+        assert_eq!(state.game.ply(), 4, "browsing never edits the game");
+        // A second Left steps further back; Home jumps to the start; End
+        // returns to the live position.
+        assert!(state.browse_step(-1));
+        assert_eq!(state.browse_ply, Some(2));
+        assert!(state.browse_step(-1));
+        assert_eq!(state.browse_ply, Some(1));
+        assert!(state.browse_home());
+        assert_eq!(state.browse_ply, Some(0));
+        assert!(state.browse_step(1));
+        assert_eq!(state.browse_ply, Some(1));
+        assert!(state.browse_end());
+        assert_eq!(state.browse_ply, None);
+        assert!(!state.browse_end());
+        // Asking for a ply at or beyond live snaps back to live.
+        state.set_browse_ply(Some(99));
+        assert_eq!(state.browse_ply, None);
+        state.set_browse_ply(Some(2));
+        assert_eq!(state.browse_ply, Some(2));
+        // A new move clears the browse position and resumes the game.
+        state.apply_uci_move("d2d4", false).expect("d4 is legal");
+        assert_eq!(state.browse_ply, None, "a new move snaps back to live");
+        assert_eq!(state.game.ply(), 5);
     }
 
     #[test]

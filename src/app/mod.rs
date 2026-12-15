@@ -50,6 +50,31 @@ pub enum Route {
 }
 
 impl Route {
+    /// Sidebar order exactly as drawn: the supplied routes with Game Catalog
+    /// inserted next to Accounts, then the additional routes except the catalog.
+    /// Ctrl+1..8 jump to the first eight of these.
+    pub const SIDEBAR: [Route; 19] = [
+        Route::Home,
+        Route::BotLadder,
+        Route::LiveGame,
+        Route::GameReview,
+        Route::Accounts,
+        Route::GameCatalog,
+        Route::Insights,
+        Route::Puzzles,
+        Route::BotBuilder,
+        Route::Training,
+        Route::Settings,
+        Route::LiveGameWood,
+        Route::ThemeEditor,
+        Route::LearnHome,
+        Route::PathwayMap,
+        Route::CourseCreator,
+        Route::LessonPlayer,
+        Route::Calibration,
+        Route::ReviewQueue,
+    ];
+
     pub const SUPPLIED: [Route; 12] = [
         Route::Home,
         Route::BotLadder,
@@ -359,6 +384,10 @@ pub struct App {
     pub toasts: Vec<(String, std::time::Instant, bool)>,
     pub show_shortcuts: bool,
     pub show_route_index: bool,
+    /// Own ~30 steps/s hold-repeat state for navigation keys.
+    pub key_repeat: crate::shortcuts::RepeatState,
+    /// Wheel delta accumulated while the pointer is over the active board.
+    pub wheel_accum: f32,
     editor: Option<crate::ui::screens::theme_editor::EditorState>,
     shot: Option<shot::Shotter>,
 }
@@ -441,6 +470,8 @@ impl App {
             toasts: Vec::new(),
             show_shortcuts: false,
             show_route_index: false,
+            key_repeat: crate::shortcuts::RepeatState::default(),
+            wheel_accum: 0.0,
             editor: None,
             shot: shot::Shotter::from_env(),
         };
@@ -966,4 +997,59 @@ fn describe_engine(binary: Option<crate::engine::EngineBinary>) -> EngineStatus 
         ),
     };
     status
+}
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use super::*;
+
+    /// A headless app backed by an in-memory database and no engine threads.
+    pub fn test_app() -> App {
+        let db = Db::open_in_memory().expect("in-memory db");
+        let profile = db.create_profile("Tester", "Knight").unwrap_or(1);
+        let profiles = db.profiles().unwrap_or_default();
+        App {
+            db,
+            profiles,
+            active_profile: profile,
+            profile_menu_open: false,
+            new_profile_name: String::new(),
+            rename_buffer: String::new(),
+            rename_seeded: false,
+            delete_confirm: None,
+            route: Route::Home,
+            themes: ThemeStore::new(),
+            perf: PerfConfig::default(),
+            monitor: Monitor::start(),
+            engine_status: EngineStatus::NotFound("test".into()),
+            engine: EngineManager::start(
+                None,
+                EngineMode::Single,
+                EngineOptions::coach(64, 1),
+            ),
+            engine_events: Vec::new(),
+            live: None,
+            review: None,
+            opponent: None,
+            calibration: None,
+            builder: None,
+            setup: None,
+            board_skin: BoardSkin::Theme,
+            sound: SoundPlayer::new(SoundConfig::default()),
+            pieces_custom: None,
+            pieces_revision: 0,
+            accounts_ui: AccountsUi::default(),
+            catalog_ui: CatalogUi::default(),
+            queue: crate::review::queue::QueueRunner::new(false, 0),
+            sync_job: None,
+            db_path: PathBuf::from(":memory:"),
+            toasts: Vec::new(),
+            show_shortcuts: false,
+            show_route_index: false,
+            key_repeat: crate::shortcuts::RepeatState::default(),
+            wheel_accum: 0.0,
+            editor: None,
+            shot: None,
+        }
+    }
 }

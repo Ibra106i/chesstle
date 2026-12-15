@@ -17,7 +17,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     ui.painter()
         .rect_filled(ui.max_rect(), egui::CornerRadius::ZERO, app.theme().bg.c());
 
-    handle_function_keys(app, ui.ctx());
+    crate::shortcuts::handle(app, ui.ctx());
     draw_sidebar(app, ui);
     draw_topbar(app, ui);
     draw_footer(app, ui);
@@ -38,101 +38,10 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         });
 
     draw_profile_menu(app, ui.ctx());
-    draw_shortcuts(app, ui.ctx());
+    crate::shortcuts::draw_sheet(app, ui.ctx());
     draw_game_setup(app, ui.ctx());
     draw_toasts(app, ui.ctx());
 }
-
-/// Function keys jump to the screens they are labelled with in the build
-/// spec, so the shortcut sheet describes keys that actually do something.
-fn handle_function_keys(app: &mut App, ctx: &egui::Context) {
-    let (home, live, ladder, calibration, escape) = ctx.input(|i| {
-        (
-            i.key_pressed(egui::Key::F1),
-            i.key_pressed(egui::Key::F3),
-            i.key_pressed(egui::Key::F6),
-            i.key_pressed(egui::Key::F8),
-            i.key_pressed(egui::Key::Escape),
-        )
-    });
-    let target = if home {
-        Some(Route::Home)
-    } else if live {
-        Some(Route::LiveGame)
-    } else if ladder {
-        Some(Route::BotLadder)
-    } else if calibration {
-        Some(Route::Calibration)
-    } else {
-        None
-    };
-    match target {
-        Some(route) => {
-            app.show_shortcuts = false;
-            app.navigate(route, ctx);
-        }
-        None if escape => app.show_shortcuts = false,
-        None => {}
-    }
-}
-
-fn draw_shortcuts(app: &mut App, ctx: &egui::Context) {
-    if !app.show_shortcuts {
-        return;
-    }
-    let theme = app.theme().clone();
-    egui::Window::new("shortcuts")
-        .id(egui::Id::unique("shortcuts-sheet"))
-        .title_bar(false)
-        .collapsible(false)
-        .resizable(false)
-        .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
-        .frame(
-            egui::Frame::NONE
-                .fill(theme.surface.c())
-                .stroke(Stroke::new(1.0, theme.glass_border.c()))
-                .corner_radius(CornerRadius::same(12))
-                .inner_margin(egui::Margin::same(18)),
-        )
-        .show(ctx, |ui| {
-            ui.set_width(300.0);
-            widgets::section_label(ui, &theme, "Keyboard");
-            ui.add_space(8.0);
-            for (key, action) in [
-                ("F1", "Home"),
-                ("F3", "Live Game"),
-                ("F6", "Bot Ladder"),
-                ("F8", "Calibration"),
-                ("Esc", "Close this sheet"),
-            ] {
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(key)
-                            .font(fonts::mono(11.0))
-                            .color(theme.accent.c()),
-                    );
-                    ui.with_layout(
-                        egui::Layout::right_to_left(egui::Align::Center),
-                        |ui| {
-                            ui.label(
-                                RichText::new(action)
-                                    .font(FontId::proportional(11.5))
-                                    .color(theme.text.c()),
-                            );
-                        },
-                    );
-                });
-                ui.add_space(4.0);
-            }
-            ui.add_space(4.0);
-            widgets::divider(ui, &theme);
-            ui.add_space(8.0);
-            if widgets::button(ui, &theme, "Close", ButtonKind::Ghost).clicked() {
-                app.show_shortcuts = false;
-            }
-        });
-}
-
 
 /// The new-game sheet: opponent, colour, time control and handicap. Drawn as
 /// a window so it can open over any screen, and every value it collects is

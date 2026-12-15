@@ -10,6 +10,7 @@ mod learn;
 mod perf;
 mod review;
 mod session;
+mod shortcuts;
 mod sound;
 mod theme;
 mod ui;

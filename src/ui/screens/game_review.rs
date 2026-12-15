@@ -30,6 +30,21 @@ use crate::review::pipeline::{
 use crate::review::{self, Classification, Judgement, PositionEval, Thresholds};
 use crate::ui::{board, widgets};
 
+/// Seconds between autoplay plies on the review board.
+pub const AUTOPLAY_PERIOD: f64 = 1.0;
+
+/// Keyboard navigation applied to the free analysis board's tree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FreeStep {
+    Back,
+    Forward,
+    Start,
+    End,
+    PrevVariation,
+    NextVariation,
+    Delete,
+}
+
 /// How a game's review is put on screen.
 #[derive(Clone, Debug)]
 pub struct ReviewView {
@@ -399,6 +414,9 @@ pub struct FreeBoard {
     pub notice: Option<String>,
     pub error: Option<String>,
     pub tab: usize,
+    /// H toggles the best-move arrow; B toggles the best-line strip.
+    pub show_hint: bool,
+    pub show_best_line: bool,
     pub tablebase_path: String,
     /// The loaded tables, once a directory has been added.
     pub tables: Option<shakmaty_syzygy::Tablebase<shakmaty::Chess>>,
@@ -425,6 +443,8 @@ impl Default for FreeBoard {
             notice: None,
             error: None,
             tab: 0,
+            show_hint: true,
+            show_best_line: false,
             tablebase_path: String::new(),
             tables: None,
             tablebase: None,
@@ -472,6 +492,11 @@ pub struct ReviewScreen {
     pub flip: bool,
     pub board: board::BoardState,
     pub overlay_best: bool,
+    /// B toggles the best-line strip under the board.
+    pub show_best_line: bool,
+    /// Space starts/stops a ~1 s/ply replay.
+    pub autoplay: bool,
+    pub autoplay_next: f64,
     pub error: Option<String>,
     pub retry: Option<RetryState>,
     pub batch: Option<BatchReview>,
@@ -503,6 +528,9 @@ impl Default for ReviewScreen {
             flip: false,
             board: board::BoardState::default(),
             overlay_best: false,
+            show_best_line: false,
+            autoplay: false,
+            autoplay_next: 0.0,
             error: None,
             retry: None,
             batch: None,
@@ -569,6 +597,7 @@ impl ReviewScreen {
 
     /// Stop everything engine-shaped this screen owns.
     pub fn leave(&mut self, app: &mut App) {
+        self.autoplay = false;
         if self.run.is_some() {
             app.engine.stop(EngineRole::Coach);
             self.run = None;
@@ -603,6 +632,9 @@ impl ReviewScreen {
         self.focus = None;
         self.error = None;
         self.overlay_best = false;
+        self.show_best_line = false;
+        self.autoplay = false;
+        self.autoplay_next = 0.0;
         let pgn = match app.db.game_pgn(app.active_profile, id) {
             Ok(Some(pgn)) => pgn,
             Ok(None) => {
@@ -884,10 +916,171 @@ impl ReviewScreen {
     }
 
     /// Point the review board at `ply`, clamped to what the pass covers.
+    /// Manual navigation stops autoplay.
     pub fn goto(&mut self, ply: usize) {
         let last = self.view.as_ref().map(ReviewView::last_ply).unwrap_or(0);
         self.ply = ply.min(last);
+        self.autoplay = false;
         self.board.clear();
+    }
+
+    /// Space: start or stop the replay. Starting from the last ply rewinds.
+    pub fn toggle_autoplay(&mut self, now: f64) {
+        if self.autoplay {
+            self.autoplay = false;
+            return;
+        }
+        if self.tab != 0 || self.retry.is_some() {
+            return;
+        }
+        let Some(view) = self.view.as_ref() else {
+            return;
+        };
+        if view.last_ply() == 0 {
+            return;
+        }
+        if self.ply >= view.last_ply() {
+            self.ply = 0;
+            self.board.clear();
+        }
+        self.autoplay = true;
+        self.autoplay_next = now + AUTOPLAY_PERIOD;
+    }
+
+    /// Advance one ply when the ~1 s timer is due. Returns true while running.
+    pub fn advance_autoplay(&mut self, now: f64) {
+        if !self.autoplay {
+            return;
+        }
+        if self.tab != 0 || self.retry.is_some() {
+            self.autoplay = false;
+            return;
+        }
+        let Some(last) = self.view.as_ref().map(ReviewView::last_ply) else {
+            self.autoplay = false;
+            return;
+        };
+        if self.ply >= last {
+            self.autoplay = false;
+            return;
+        }
+        if now >= self.autoplay_next {
+            self.ply = (self.ply + 1).min(last);
+            self.board.clear();
+            self.autoplay_next = now + AUTOPLAY_PERIOD;
+            if self.ply >= last {
+                self.autoplay = false;
+            }
+        }
+    }
+
+    /// Shift+Left/Right: step to the previous or next key moment position.
+    pub fn key_moment_step(&mut self, dir: isize) {
+        let Some(view) = self.view.as_ref() else {
+            return;
+        };
+        let moments = view.key_moments();
+        let Some((target_ply, move_ply)) = key_moment_target(&moments, self.ply, dir) else {
+            return;
+        };
+        self.focus = Some(move_ply);
+        self.goto(target_ply);
+    }
+
+    /// R: restart an active retry, or retry the nearest problem move at or
+    /// before the current ply (falling back to the first problem ahead).
+    pub fn shortcut_retry(&mut self, app: &mut App) {
+        self.autoplay = false;
+        if let Some(retry) = self.retry.as_mut() {
+            retry.game = Game::from_fen(&retry.fen).unwrap_or_else(|_| Game::new());
+            retry.attempt = None;
+            retry.attempt_san = None;
+            retry.last = None;
+            retry.result = None;
+            retry.error = None;
+            retry.request = None;
+            self.board.clear();
+            app.engine.stop(EngineRole::Coach);
+            return;
+        }
+        let Some(view) = self.view.as_ref() else {
+            return;
+        };
+        let index = nearest_problem_index(view, self.ply);
+        let Some(index) = index else {
+            return;
+        };
+        let Some(retry) = RetryState::new(view, index) else {
+            return;
+        };
+        let ply = view.moves[index].ply;
+        self.retry = Some(retry);
+        self.goto(ply);
+        app.engine.stop(EngineRole::Coach);
+        app.engine.new_game(EngineRole::Coach);
+    }
+
+    /// A: open the current reviewed position on the analysis board.
+    pub fn shortcut_analysis_here(&mut self, app: &mut App) {
+        self.autoplay = false;
+        let Some(view) = self.view.as_ref() else {
+            return;
+        };
+        let game = view.position_at(self.ply);
+        let ply = self.ply;
+        self.retry = None;
+        self.free.tree = AnalysisTree::from_game(&game);
+        self.free.tree.to_end();
+        self.free.eval = None;
+        self.free.probed_fen = None;
+        self.free.notice = Some(format!(
+            "Analysis board at move {ply} of the reviewed game. {} move(s) loaded.",
+            game.entries().len()
+        ));
+        self.free.error = None;
+        self.free.board.clear();
+        self.tab = 1;
+        let _ = app;
+    }
+
+    /// Keyboard/tree navigation on the free analysis board.
+    pub fn free_step(&mut self, app: &mut App, step: FreeStep) -> bool {
+        let changed = match step {
+            FreeStep::Back => self.free.tree.back(),
+            FreeStep::Forward => self.free.tree.forward(),
+            FreeStep::Start => {
+                if self.free.tree.is_at_start() {
+                    false
+                } else {
+                    self.free.tree.to_start();
+                    true
+                }
+            }
+            FreeStep::End => {
+                let mainline = self.free.tree.mainline_path();
+                if self.free.tree.path == mainline {
+                    false
+                } else {
+                    self.free.tree.path = mainline;
+                    true
+                }
+            }
+            FreeStep::PrevVariation => self.free.tree.step_sibling(-1),
+            FreeStep::NextVariation => self.free.tree.step_sibling(1),
+            FreeStep::Delete => self.free.tree.delete_current(),
+        };
+        if changed {
+            self.free.eval = None;
+            self.free.probed_fen = None;
+            self.free.notice = None;
+            self.free.board.clear();
+            let busy = self.run.is_some()
+                || self.retry.as_ref().is_some_and(|r| r.request.is_some());
+            if !busy {
+                self.free_analyze(app);
+            }
+        }
+        changed
     }
 
     fn board_overlay(&self) -> board::BoardOverlay {
@@ -910,24 +1103,18 @@ impl ReviewScreen {
                 }
             }
         }
-        if let Some(index) = self.focus {
-            if let Some(mv) = view.moves.get(index) {
-                if let Some(class) = mv.class {
-                    if let Some(position) = Game::from_fen(&view.fens[mv.ply.min(view.fens.len() - 1)])
-                        .ok()
-                    {
-                        if let Some(m) = chess_core::parse_uci(position.position(), &mv.uci) {
-                            if let Some(to) = chess_core::move_to(m) {
-                                overlay.marks.push(board::BoardMark {
-                                    from: chess_core::move_from(m),
-                                    to,
-                                    class,
-                                });
-                            }
-                        }
-                    }
-                }
-            }
+        if let Some(index) = self.focus
+            && let Some(mv) = view.moves.get(index)
+            && let Some(class) = mv.class
+            && let Ok(position) = Game::from_fen(&view.fens[mv.ply.min(view.fens.len() - 1)])
+            && let Some(m) = chess_core::parse_uci(position.position(), &mv.uci)
+            && let Some(to) = chess_core::move_to(m)
+        {
+            overlay.marks.push(board::BoardMark {
+                from: chess_core::move_from(m),
+                to,
+                class,
+            });
         }
         overlay
     }
@@ -1149,6 +1336,42 @@ fn judge_attempt(view: &ReviewView, retry: &RetryState, info: &SearchInfo) -> Op
     })
 }
 
+/// Position after the previous/next key moment relative to `ply`.
+/// Returns `(position_ply, move_ply)`; the move ply doubles as `focus`.
+fn key_moment_target(moments: &[usize], ply: usize, dir: isize) -> Option<(usize, usize)> {
+    if dir >= 0 {
+        moments
+            .iter()
+            .copied()
+            .find(|m| *m + 1 > ply)
+            .map(|m| (m + 1, m))
+    } else {
+        moments
+            .iter()
+            .copied()
+            .rev()
+            .find(|m| *m + 1 < ply)
+            .map(|m| (m + 1, m))
+    }
+}
+
+/// The nearest problem move at or before `ply`, falling back to the first
+/// problem ahead. Returns an index into `view.moves`.
+fn nearest_problem_index(view: &ReviewView, ply: usize) -> Option<usize> {
+    let mut ahead: Option<usize> = None;
+    for (index, mv) in view.moves.iter().enumerate() {
+        if !mv.class.is_some_and(Classification::is_problem) {
+            continue;
+        }
+        if mv.ply + 1 <= ply {
+            ahead = Some(index);
+        } else {
+            return Some(ahead.unwrap_or(index));
+        }
+    }
+    ahead
+}
+
 pub fn draw(app: &mut App, ui: &mut egui::Ui, queue: bool) {
     let theme = app.theme().clone().with_board_skin(app.board_skin);
     if app.review.is_none() {
@@ -1170,6 +1393,8 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, queue: bool) {
     }
 
     screen.pump(app);
+    let now = ui.input(|i| i.time);
+    screen.advance_autoplay(now);
     screen.refresh_explorer(app);
     screen.explorer_at(screen.ply);
 
@@ -1312,7 +1537,9 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, queue: bool) {
         free_board(app, ui, &theme, &mut screen);
     }
 
-    if screen.run.is_some() || screen.retry.as_ref().is_some_and(|r| r.request.is_some()) {
+    if screen.autoplay {
+        ui.ctx().request_repaint_after(Duration::from_millis(16));
+    } else if screen.run.is_some() || screen.retry.as_ref().is_some_and(|r| r.request.is_some()) {
         ui.ctx().request_repaint_after(Duration::from_millis(50));
     }
     app.review = Some(screen);
@@ -1772,6 +1999,27 @@ fn board_card(
                 .font(fonts::mono(9.5))
                 .color(theme.text_dim.c()),
         );
+        if screen.show_best_line {
+            let fen = &view.fens[screen.ply.min(view.fens.len().saturating_sub(1))];
+            let line = view
+                .evals
+                .get(screen.ply)
+                .and_then(Option::as_ref)
+                .and_then(PositionEval::best)
+                .map(|line| pv_san(fen, &line.pv, 12));
+            let text = match line {
+                Some(text) if !text.is_empty() => text,
+                _ => view
+                    .best_uci_at(screen.ply)
+                    .map(str::to_string)
+                    .unwrap_or_else(|| "no engine line for this position".into()),
+            };
+            ui.label(
+                RichText::new(format!("Best line: {text}"))
+                    .font(fonts::mono(10.0))
+                    .color(theme.accent.c()),
+            );
+        }
         if let Some(retry) = screen.retry.as_ref() {
             ui.add_space(6.0);
             retry_panel(ui, theme, retry);
@@ -3057,7 +3305,9 @@ fn free_board(
             let turn = game.turn();
             let overlay = {
                 let mut overlay = board::BoardOverlay::default();
-                if let Some(uci) = screen
+                if !screen.free.show_hint {
+                    // Hint arrow hidden with H.
+                } else if let Some(uci) = screen
                     .free
                     .eval
                     .as_ref()
@@ -3209,6 +3459,20 @@ fn free_board(
                         .font(fonts::mono(9.5))
                         .color(theme.text_dim.c()),
                 );
+                if screen.free.show_best_line {
+                    let text = screen
+                        .free
+                        .eval
+                        .as_ref()
+                        .and_then(PositionEval::best)
+                        .map(|line| pv_san(&fen, &line.pv, 12))
+                        .unwrap_or_else(|| "no engine line yet".into());
+                    ui.label(
+                        RichText::new(format!("Best line: {text}"))
+                            .font(fonts::mono(10.0))
+                            .color(theme.accent.c()),
+                    );
+                }
             });
             ui.add_space(widgets::GAP);
             if let Some(notice) = &screen.free.notice {
@@ -3764,6 +4028,20 @@ mod tests {
         // The blunder lost the most, the inaccuracy second; best and book are
         // not problems and never appear.
         assert_eq!(view.key_moments(), vec![2, 3]);
+    }
+
+    #[test]
+    fn shift_arrows_step_between_key_moments_and_r_retries_the_nearest_problem() {
+        let view = ReviewView::from_stored(PGN, &stored(), &rows()).expect("stored view");
+        let moments = view.key_moments();
+        assert_eq!(key_moment_target(&moments, 0, 1), Some((3, 2)));
+        assert_eq!(key_moment_target(&moments, 3, 1), Some((4, 3)));
+        assert_eq!(key_moment_target(&moments, 4, 1), None);
+        assert_eq!(key_moment_target(&moments, 4, -1), Some((3, 2)));
+        assert_eq!(key_moment_target(&moments, 3, -1), None);
+        assert_eq!(nearest_problem_index(&view, 0), Some(2));
+        assert_eq!(nearest_problem_index(&view, 3), Some(2));
+        assert_eq!(nearest_problem_index(&view, 4), Some(3));
     }
 
     #[test]

@@ -1,0 +1,1124 @@
+//! One keyboard shortcut table and one global handler.
+//!
+//! Every shortcut the application knows about is listed in [`SHORTCUTS`].
+//! The cheat-sheet (`?`) and Settings → Keyboard both render that table, so a
+//! documented key and a working key cannot drift apart.
+
+use std::time::Duration;
+
+use egui::{Align2, Context, CornerRadius, Event, FontId, Key, Modifiers, MouseWheelUnit, RichText, Stroke, vec2};
+
+use crate::app::{App, Route};
+use crate::assets::fonts;
+use crate::chess_core::tree::AnalysisTree;
+use crate::chess_core::PgnTags;
+use crate::ui::screens::game_review::{FreeStep, ReviewScreen};
+use crate::ui::widgets::{self, ButtonKind};
+
+/// Rows for the cheat-sheet and Settings → Keyboard, in display order.
+pub struct ShortcutSection {
+    pub title: &'static str,
+    pub rows: &'static [(&'static str, &'static str)],
+}
+
+pub const SHORTCUTS: &[ShortcutSection] = &[
+    ShortcutSection {
+        title: "Navigation",
+        rows: &[
+            ("F1", "Home"),
+            ("F3", "Live Game"),
+            ("F6", "Bot Ladder"),
+            ("F8", "Calibration"),
+            ("F", "Flip the active board"),
+            ("N", "New game"),
+            ("Ctrl+1 … Ctrl+8", "First eight sidebar pages"),
+            ("?", "Keyboard shortcut sheet"),
+            ("Esc", "Cancel selection or close overlay"),
+        ],
+    },
+    ShortcutSection {
+        title: "Moves and history",
+        rows: &[
+            ("← / →", "Previous / next move"),
+            ("↑ / Home", "Start of the line"),
+            ("↓ / End", "End of the line"),
+            ("Hold ← / →", "Repeat navigation about 30 steps/s"),
+            ("Mouse wheel over board", "Step backwards / forwards"),
+            ("Shift+← / Shift+→", "Previous / next key moment (Review)"),
+            ("↑ / ↓", "Previous / next variation (analysis board)"),
+            ("Delete", "Delete the current variation (analysis board)"),
+        ],
+    },
+    ShortcutSection {
+        title: "Review and analysis",
+        rows: &[
+            ("Space", "Start / stop autoplay"),
+            ("H", "Show / hide hint arrow"),
+            ("B", "Show / hide best-line strip"),
+            ("R", "Retry this mistake"),
+            ("A", "Analyse this position on the free board"),
+        ],
+    },
+    ShortcutSection {
+        title: "Live game",
+        rows: &[
+            ("← / →", "Browse history read-only"),
+            ("End", "Return to the live position"),
+            ("Ctrl+Z", "Take back the last two plies"),
+        ],
+    },
+    ShortcutSection {
+        title: "Clipboard",
+        rows: &[
+            ("Ctrl+C", "Copy FEN"),
+            ("Ctrl+Shift+C", "Copy PGN"),
+            ("Ctrl+V", "Paste FEN or PGN into the analysis board"),
+        ],
+    },
+];
+
+/// ~30 steps/s repeat for held navigation keys.
+#[derive(Clone, Debug, Default)]
+pub struct RepeatState {
+    held: Option<(Key, bool)>,
+    next_at: f64,
+}
+
+impl RepeatState {
+    pub const PERIOD: f64 = 1.0 / 30.0;
+
+    /// Record the key that is down and report whether it should act now.
+    /// The first press acts immediately; repeats fire on our own schedule,
+    /// ignoring the OS key-repeat rate.
+    pub fn step(&mut self, now: f64, down: Option<(Key, bool)>) -> Option<(Key, bool)> {
+        match down {
+            Some((key, shift)) => {
+                let same = self.held == Some((key, shift));
+                if !same {
+                    self.held = Some((key, shift));
+                    self.next_at = now + Self::PERIOD;
+                    Some((key, shift))
+                } else if now + 1e-6 >= self.next_at {
+                    self.next_at += Self::PERIOD;
+                    if self.next_at <= now {
+                        self.next_at = now + Self::PERIOD;
+                    }
+                    Some((key, shift))
+                } else {
+                    None
+                }
+            }
+            None => {
+                self.held = None;
+                None
+            }
+        }
+    }
+
+    pub fn is_held(&self) -> bool {
+        self.held.is_some()
+    }
+
+    pub fn clear(&mut self) {
+        self.held = None;
+    }
+}
+
+const NAV_KEYS: [Key; 6] = [
+    Key::ArrowLeft,
+    Key::ArrowRight,
+    Key::ArrowUp,
+    Key::ArrowDown,
+    Key::Home,
+    Key::End,
+];
+
+/// Global shortcut handler. Called once at the start of each frame, before any
+/// widget draws; text fields own the keyboard while focused.
+pub fn handle(app: &mut App, ctx: &Context) {
+    if ctx.text_edit_focused() {
+        app.key_repeat.clear();
+        app.wheel_accum = 0.0;
+        return;
+    }
+
+    // Escape is a priority key: close whatever overlay is on top first.
+    if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+        app.key_repeat.clear();
+        if app.show_shortcuts {
+            app.show_shortcuts = false;
+            return;
+        }
+        if app.profile_menu_open {
+            app.profile_menu_open = false;
+            return;
+        }
+        if app.setup.is_some() {
+            app.setup = None;
+            return;
+        }
+        if app.delete_confirm.is_some() {
+            app.delete_confirm = None;
+            return;
+        }
+        cancel_board_interaction(app);
+        return;
+    }
+
+    let now = ctx.input(|i| i.time);
+
+    // Cheat sheet.
+    let question = ctx.input_mut(|i| {
+        i.consume_key(Modifiers::NONE, Key::Questionmark)
+            || i.consume_key(Modifiers::SHIFT, Key::Slash)
+    });
+    if question {
+        app.show_shortcuts = !app.show_shortcuts;
+    }
+
+    // Function keys jump to the screens they are labelled with.
+    let function_route = ctx.input_mut(|i| {
+        if i.consume_key(Modifiers::NONE, Key::F1) {
+            Some(Route::Home)
+        } else if i.consume_key(Modifiers::NONE, Key::F3) {
+            Some(Route::LiveGame)
+        } else if i.consume_key(Modifiers::NONE, Key::F6) {
+            Some(Route::BotLadder)
+        } else if i.consume_key(Modifiers::NONE, Key::F8) {
+            Some(Route::Calibration)
+        } else {
+            None
+        }
+    });
+    if let Some(route) = function_route {
+        app.show_shortcuts = false;
+        app.navigate(route, ctx);
+    }
+
+    // Ctrl+1..8 jump to the first eight sidebar pages.
+    let digit_keys = [
+        Key::Num1,
+        Key::Num2,
+        Key::Num3,
+        Key::Num4,
+        Key::Num5,
+        Key::Num6,
+        Key::Num7,
+        Key::Num8,
+    ];
+    if let Some(index) = ctx.input_mut(|i| {
+        digit_keys
+            .iter()
+            .position(|key| i.consume_key(Modifiers::COMMAND, *key))
+    }) && let Some(route) = Route::SIDEBAR.get(index).copied()
+    {
+        app.show_shortcuts = false;
+        app.navigate(route, ctx);
+    }
+
+    // Clipboard: copy PGN is checked before copy FEN because
+    // `matches_logically` ignores an extra Shift.
+    let copy_event = ctx.input_mut(|i| {
+        let had = i.events.iter().any(|e| matches!(e, Event::Copy));
+        i.events.retain(|e| !matches!(e, Event::Copy));
+        had
+    });
+    let copy_pgn_key = ctx.input_mut(|i| {
+        i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::C)
+    });
+    let copy_fen_key = if copy_pgn_key {
+        false
+    } else {
+        ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::C))
+    };
+    if copy_pgn_key {
+        copy_pgn(app, ctx);
+    } else if copy_event || copy_fen_key {
+        copy_fen(app, ctx);
+    }
+
+    let pasted: Vec<String> = ctx.input_mut(|i| {
+        let mut texts = Vec::new();
+        i.events.retain(|event| match event {
+            Event::Paste(text) => {
+                if !text.is_empty() {
+                    texts.push(text.clone());
+                }
+                false
+            }
+            _ => true,
+        });
+        texts
+    });
+    let _paste_key = ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::V));
+    for text in pasted {
+        paste_clipboard(app, ctx, &text);
+    }
+
+    // New game and flip work everywhere.
+    if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::N)) {
+        app.open_game_setup(app.opponent.clone(), ctx);
+    }
+    if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F)) {
+        flip_active(app);
+    }
+
+    // Live-game takeback.
+    if matches!(app.route, Route::LiveGame | Route::LiveGameWood)
+        && app.live.is_some()
+        && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z))
+    {
+        crate::ui::screens::live_game::take_back(app);
+    }
+
+    // Screen-specific keys: Review / analysis board.
+    if app.route == Route::GameReview && app.review.is_some() {
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Space)) {
+            with_review(app, |_, screen| {
+                if screen.tab == 0 {
+                    screen.toggle_autoplay(now);
+                }
+            });
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::H)) {
+            with_review(app, |_, screen| {
+                if screen.tab == 0 {
+                    screen.overlay_best = !screen.overlay_best;
+                } else {
+                    screen.free.show_hint = !screen.free.show_hint;
+                }
+            });
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::B)) {
+            with_review(app, |_, screen| {
+                if screen.tab == 0 {
+                    screen.show_best_line = !screen.show_best_line;
+                } else {
+                    screen.free.show_best_line = !screen.free.show_best_line;
+                }
+            });
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::R)) {
+            with_review(app, |app, screen| {
+                if screen.tab == 0 {
+                    screen.shortcut_retry(app);
+                }
+            });
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::A)) {
+            with_review(app, |app, screen| {
+                if screen.tab == 0 {
+                    screen.shortcut_analysis_here(app);
+                }
+            });
+        }
+        let delete_free = app.review.as_ref().is_some_and(|s| s.tab == 1);
+        if delete_free && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Delete)) {
+            with_review(app, |app, screen| {
+                screen.free_step(app, FreeStep::Delete);
+            });
+        }
+    }
+
+    // Wheel over the active board steps the history instead of scrolling the
+    // outer page.
+    handle_wheel(app, ctx);
+
+    // Arrow / Home / End navigation with our own 30 steps/s hold-repeat.
+    handle_nav(app, ctx, now);
+}
+
+/// Run a closure with the review screen temporarily taken out of the app so
+/// the closure can borrow both the screen and the app.
+fn with_review<R>(app: &mut App, f: impl FnOnce(&mut App, &mut ReviewScreen) -> R) -> Option<R> {
+    let mut screen = app.review.take()?;
+    let result = f(app, &mut screen);
+    app.review = Some(screen);
+    Some(result)
+}
+
+fn active_board_rect(app: &App) -> Option<egui::Rect> {
+    match app.route {
+        Route::LiveGame | Route::LiveGameWood => {
+            app.live.as_ref().and_then(|s| s.board.last_rect)
+        }
+        Route::GameReview => app.review.as_ref().and_then(|s| {
+            if s.tab == 0 {
+                s.board.last_rect
+            } else {
+                s.free.board.last_rect
+            }
+        }),
+        _ => None,
+    }
+}
+
+fn board_routes(app: &App) -> bool {
+    matches!(
+        app.route,
+        Route::LiveGame | Route::LiveGameWood | Route::GameReview
+    )
+}
+
+fn handle_wheel(app: &mut App, ctx: &Context) {
+    if !board_routes(app) {
+        return;
+    }
+    let Some(rect) = active_board_rect(app) else {
+        return;
+    };
+    let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) else {
+        return;
+    };
+    if !rect.contains(pos) {
+        return;
+    }
+    const WHEEL_STEP: f32 = 40.0;
+    let dy = ctx.input_mut(|i| {
+        let mut total = 0.0f32;
+        i.events.retain(|event| match event {
+            Event::MouseWheel { unit, delta, .. } => {
+                let scale = match unit {
+                    MouseWheelUnit::Point => 1.0,
+                    MouseWheelUnit::Line => 40.0,
+                    MouseWheelUnit::Page => 400.0,
+                };
+                total += delta.y * scale;
+                false
+            }
+            _ => true,
+        });
+        // Keep the outer ScrollArea from also scrolling this frame.
+        i.smooth_scroll_delta = vec2(0.0, 0.0);
+        total
+    });
+    if dy == 0.0 {
+        return;
+    }
+    app.wheel_accum += dy;
+    let mut back = 0i32;
+    while app.wheel_accum >= WHEEL_STEP {
+        app.wheel_accum -= WHEEL_STEP;
+        back += 1;
+    }
+    while app.wheel_accum <= -WHEEL_STEP {
+        app.wheel_accum += WHEEL_STEP;
+        back -= 1;
+    }
+    for _ in 0..back.abs() {
+        if back > 0 {
+            apply_nav(app, Key::ArrowLeft, false);
+        } else {
+            apply_nav(app, Key::ArrowRight, false);
+        }
+    }
+}
+
+fn handle_nav(app: &mut App, ctx: &Context, now: f64) {
+    if !board_routes(app) {
+        app.key_repeat.clear();
+        return;
+    }
+    let (chosen, shift) = ctx.input_mut(|i| {
+        let blocked = i.modifiers.ctrl || i.modifiers.command || i.modifiers.alt;
+        let mut pressed = None;
+        for event in &i.events {
+            if let Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } = event
+                && NAV_KEYS.contains(key)
+                && !modifiers.ctrl
+                && !modifiers.command
+                && !modifiers.alt
+            {
+                pressed = Some(*key);
+                break;
+            }
+        }
+        // Consume navigation key events so widgets and scroll areas do not
+        // also react to them.
+        i.events.retain(|event| {
+            !matches!(
+                event,
+                Event::Key {
+                    key,
+                    modifiers,
+                    ..
+                } if NAV_KEYS.contains(key)
+                    && !modifiers.ctrl
+                    && !modifiers.command
+                    && !modifiers.alt
+            )
+        });
+        if blocked {
+            (None, false)
+        } else {
+            let down = pressed.or_else(|| NAV_KEYS.iter().copied().find(|k| i.key_down(*k)));
+            (down, i.modifiers.shift)
+        }
+    });
+
+    let action = app.key_repeat.step(now, chosen.map(|k| (k, shift)));
+    if let Some((key, shift)) = action {
+        apply_nav(app, key, shift);
+    }
+    if app.key_repeat.is_held() {
+        ctx.request_repaint_after(Duration::from_millis(16));
+    }
+}
+
+fn apply_nav(app: &mut App, key: Key, shift: bool) {
+    match app.route {
+        Route::LiveGame | Route::LiveGameWood => {
+            let Some(state) = app.live.as_mut() else {
+                return;
+            };
+            match key {
+                Key::ArrowLeft => {
+                    state.browse_step(-1);
+                }
+                Key::ArrowRight => {
+                    state.browse_step(1);
+                }
+                Key::ArrowUp | Key::Home => {
+                    state.browse_home();
+                }
+                Key::ArrowDown | Key::End => {
+                    state.browse_end();
+                }
+                _ => {}
+            }
+        }
+        Route::GameReview => {
+            let Some(mut screen) = app.review.take() else {
+                return;
+            };
+            if screen.tab == 0 {
+                let last = screen
+                    .view
+                    .as_ref()
+                    .map(crate::ui::screens::game_review::ReviewView::last_ply)
+                    .unwrap_or(0);
+                match key {
+                    Key::ArrowLeft if shift => screen.key_moment_step(-1),
+                    Key::ArrowRight if shift => screen.key_moment_step(1),
+                    Key::ArrowLeft => screen.goto(screen.ply.saturating_sub(1)),
+                    Key::ArrowRight => screen.goto((screen.ply + 1).min(last)),
+                    Key::ArrowUp | Key::Home => screen.goto(0),
+                    Key::ArrowDown | Key::End => screen.goto(last),
+                    _ => {}
+                }
+            } else {
+                let step = match key {
+                    Key::ArrowLeft if !shift => Some(FreeStep::Back),
+                    Key::ArrowRight if !shift => Some(FreeStep::Forward),
+                    Key::ArrowUp => Some(FreeStep::PrevVariation),
+                    Key::ArrowDown => Some(FreeStep::NextVariation),
+                    Key::Home => Some(FreeStep::Start),
+                    Key::End => Some(FreeStep::End),
+                    _ => None,
+                };
+                if let Some(step) = step {
+                    screen.free_step(app, step);
+                }
+            }
+            app.review = Some(screen);
+        }
+        _ => {}
+    }
+}
+
+fn flip_active(app: &mut App) {
+    match app.route {
+        Route::LiveGame | Route::LiveGameWood => {
+            if let Some(state) = app.live.as_mut() {
+                state.flip = !state.flip;
+            }
+        }
+        Route::GameReview => {
+            if let Some(screen) = app.review.as_mut() {
+                if screen.tab == 0 {
+                    screen.flip = !screen.flip;
+                } else {
+                    screen.free.flip = !screen.free.flip;
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn cancel_board_interaction(app: &mut App) {
+    match app.route {
+        Route::LiveGame | Route::LiveGameWood => {
+            if let Some(state) = app.live.as_mut() {
+                state.board.cancel_interaction();
+            }
+        }
+        Route::GameReview => {
+            if let Some(screen) = app.review.as_mut() {
+                if screen.tab == 0 {
+                    screen.board.cancel_interaction();
+                } else {
+                    screen.free.board.cancel_interaction();
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn copy_fen(app: &mut App, ctx: &Context) {
+    let fen = match app.route {
+        Route::LiveGame | Route::LiveGameWood => app.live.as_ref().map(|state| match state.browse_ply {
+            Some(ply) => state.game.position_at(ply).fen(),
+            None => state.game.fen(),
+        }),
+        Route::GameReview => app.review.as_ref().and_then(|screen| {
+            if screen.tab == 1 {
+                Some(screen.free.tree.current_fen())
+            } else {
+                screen.view.as_ref().map(|view| {
+                    view.fens
+                        .get(screen.ply.min(view.fens.len().saturating_sub(1)))
+                        .cloned()
+                        .unwrap_or_else(|| view.position_at(screen.ply).fen())
+                })
+            }
+        }),
+        _ => None,
+    }
+    .or_else(|| app.live.as_ref().map(|state| state.game.fen()))
+    .or_else(|| {
+        app.review.as_ref().and_then(|screen| {
+            screen
+                .view
+                .as_ref()
+                .map(|view| view.position_at(screen.ply).fen())
+                .or_else(|| Some(screen.free.tree.current_fen()))
+        })
+    });
+    let Some(fen) = fen else {
+        return;
+    };
+    ctx.copy_text(fen.clone());
+    if app.route == Route::GameReview {
+        with_review(app, |_, screen| {
+            screen.free.fen_input = fen;
+            screen.free.notice = Some("FEN copied.".into());
+        });
+    }
+    app.toast("FEN copied to clipboard", false);
+}
+
+fn copy_pgn(app: &mut App, ctx: &Context) {
+    let pgn = match app.route {
+        Route::LiveGame | Route::LiveGameWood => {
+            crate::ui::screens::live_game::current_pgn(app)
+        }
+        Route::GameReview => app.review.as_ref().map(|screen| {
+            if screen.tab == 1 {
+                screen
+                    .free
+                    .tree
+                    .to_pgn(&PgnTags::with_players("Player", "Analysis"))
+            } else if let Some(view) = screen.view.as_ref() {
+                let game = view.position_at(view.last_ply());
+                game.to_pgn(&PgnTags::with_players("White", "Black"))
+            } else {
+                String::new()
+            }
+        }).unwrap_or_default(),
+        _ => String::new(),
+    };
+    if pgn.trim().is_empty() {
+        return;
+    }
+    ctx.copy_text(pgn);
+    app.toast("PGN copied to clipboard", false);
+}
+
+/// A FEN's first field is the board placement: eight ranks separated by
+/// slashes, with no PGN header bracket.
+pub fn looks_like_fen(text: &str) -> bool {
+    text.split_whitespace()
+        .next()
+        .is_some_and(|field| field.matches('/').count() == 7 && !field.contains('['))
+}
+
+fn paste_clipboard(app: &mut App, ctx: &Context, text: &str) {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let looks_fen = looks_like_fen(trimmed);
+    if app.review.is_none() {
+        app.review = Some(ReviewScreen::default());
+    }
+    let loaded_fen = if looks_fen {
+        AnalysisTree::from_fen(trimmed)
+    } else {
+        match AnalysisTree::from_pgn(trimmed) {
+            Ok((tree, warnings)) => {
+                let mut screen = app.review.take().expect("review screen exists");
+                screen.free.tree = tree;
+                screen.free.eval = None;
+                screen.free.probed_fen = None;
+                screen.free.notice = Some(if warnings.is_empty() {
+                    "PGN pasted and loaded.".to_string()
+                } else {
+                    format!("PGN pasted with {} note(s): {}", warnings.len(), warnings.join(" · "))
+                });
+                screen.free.error = None;
+                screen.free.board.clear();
+                screen.tab = 1;
+                app.review = Some(screen);
+                app.navigate(Route::GameReview, ctx);
+                return;
+            }
+            Err(e) => {
+                let mut screen = app.review.take().expect("review screen exists");
+                screen.free.error = Some(format!("Clipboard was not a FEN or PGN: {e}"));
+                app.review = Some(screen);
+                return;
+            }
+        }
+    };
+    let mut screen = app.review.take().expect("review screen exists");
+    match loaded_fen {
+        Ok(tree) => {
+            screen.free.tree = tree;
+            screen.free.eval = None;
+            screen.free.probed_fen = None;
+            screen.free.fen_input = trimmed.to_string();
+            screen.free.notice = Some("FEN pasted and loaded.".into());
+            screen.free.error = None;
+            screen.free.board.clear();
+            screen.tab = 1;
+        }
+        Err(e) => {
+            screen.free.error = Some(format!("Clipboard was not a FEN or PGN: {e}"));
+        }
+    }
+    app.review = Some(screen);
+    app.navigate(Route::GameReview, ctx);
+}
+
+/// Draw the `?` cheat-sheet from the shared table.
+pub fn draw_sheet(app: &mut App, ctx: &Context) {
+    if !app.show_shortcuts {
+        return;
+    }
+    let theme = app.theme().clone();
+    let mut close = false;
+    egui::Window::new("shortcuts")
+        .id(egui::Id::unique("shortcuts-sheet"))
+        .title_bar(false)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+        .frame(
+            egui::Frame::NONE
+                .fill(theme.surface.c())
+                .stroke(Stroke::new(1.0, theme.glass_border.c()))
+                .corner_radius(CornerRadius::same(12))
+                .inner_margin(egui::Margin::same(18)),
+        )
+        .show(ctx, |ui| {
+            ui.set_width(420.0);
+            widgets::section_label(ui, &theme, "Keyboard shortcuts");
+            ui.add_space(8.0);
+            egui::ScrollArea::vertical()
+                .id_salt("shortcuts-sheet-scroll")
+                .max_height(480.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    render_keyboard_list(ui, &theme);
+                });
+            ui.add_space(6.0);
+            widgets::divider(ui, &theme);
+            ui.add_space(8.0);
+            if widgets::button(ui, &theme, "Close", ButtonKind::Ghost).clicked() {
+                close = true;
+            }
+        });
+    if close {
+        app.show_shortcuts = false;
+    }
+}
+
+/// The read-only shortcut list, shared by the cheat-sheet and Settings.
+pub fn render_keyboard_list(ui: &mut egui::Ui, theme: &crate::theme::Theme) {
+    for (si, section) in SHORTCUTS.iter().enumerate() {
+        if si > 0 {
+            ui.add_space(8.0);
+        }
+        widgets::section_label(ui, theme, section.title);
+        ui.add_space(2.0);
+        for (key, action) in section.rows {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(*key)
+                        .font(fonts::mono(10.5))
+                        .color(theme.accent.c()),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        RichText::new(*action)
+                            .font(FontId::proportional(11.0))
+                            .color(theme.text.c()),
+                    );
+                });
+            });
+            ui.add_space(2.0);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::test_support::test_app;
+    use crate::app::Route;
+    use crate::chess_core::Game;
+    use crate::ui::screens::game_review::ReviewScreen;
+    use crate::ui::screens::live_game::LiveGameState;
+    use egui::{Event, Key, Modifiers, RawInput};
+
+    fn key_event(key: Key, modifiers: Modifiers) -> Event {
+        Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }
+    }
+
+    fn ctrl() -> Modifiers {
+        Modifiers::CTRL | Modifiers::COMMAND
+    }
+
+    fn run(ctx: &egui::Context, app: &mut App, raw: RawInput) -> Vec<egui::OutputCommand> {
+        let output = ctx.run_pass(raw, |ctx| handle(app, ctx));
+        let commands = output.platform_output.commands.clone();
+        output.drop_without_applying_deltas();
+        commands
+    }
+
+    fn copy_texts(commands: &[egui::OutputCommand]) -> Vec<String> {
+        commands
+            .iter()
+            .filter_map(|c| match c {
+                egui::OutputCommand::CopyText(text) => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_shortcut_table_lists_every_documented_key_once() {
+        assert!(!SHORTCUTS.is_empty());
+        let mut rows = Vec::new();
+        for section in SHORTCUTS {
+            assert!(!section.title.is_empty());
+            assert!(!section.rows.is_empty(), "{} is empty", section.title);
+            for (key, action) in section.rows {
+                assert!(!key.is_empty() && !action.is_empty());
+                rows.push((section.title, *key));
+            }
+        }
+        let mut unique = rows.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), rows.len(), "duplicate shortcut rows");
+
+        let keys: Vec<&str> = SHORTCUTS
+            .iter()
+            .flat_map(|s| s.rows.iter().map(|(k, _)| *k))
+            .collect();
+        for expected in [
+            "F1", "F3", "F6", "F8", "F", "N", "?", "Esc", "← / →", "↑ / Home",
+            "↓ / End", "Shift+← / Shift+→", "Delete", "Space", "H", "B", "R", "A",
+            "Ctrl+Z", "Ctrl+C", "Ctrl+Shift+C", "Ctrl+V",
+        ] {
+            assert!(keys.contains(&expected), "missing shortcut {expected}");
+        }
+    }
+
+    #[test]
+    fn repeat_fires_immediately_then_about_thirty_times_a_second() {
+        let mut repeat = RepeatState::default();
+        let key = Some((Key::ArrowLeft, false));
+        assert_eq!(repeat.step(0.0, key), Some((Key::ArrowLeft, false)));
+        // Same frame / before the period: nothing.
+        assert_eq!(repeat.step(0.005, key), None);
+        let mut steps = 1usize;
+        let mut t = 0.0;
+        // Simulate 120 Hz frames for three seconds while the key stays down.
+        for _ in 0..360 {
+            t += 1.0 / 120.0;
+            if repeat.step(t, key).is_some() {
+                steps += 1;
+            }
+        }
+        // 3 s at ~30/s plus the first immediate press.
+        assert!((89..=92).contains(&steps), "got {steps} steps in 3 s");
+        assert!(repeat.is_held());
+        assert_eq!(repeat.step(t, None), None);
+        assert!(!repeat.is_held());
+    }
+
+    #[test]
+    fn fen_detection_does_not_mistake_pgn_for_fen() {
+        let start = Game::new().fen();
+        assert!(looks_like_fen(&start));
+        assert!(looks_like_fen(&format!("  {start}  ")));
+        assert!(!looks_like_fen("1. e4 e5 2. Nf3"));
+        assert!(!looks_like_fen("[Event \"X\"]\n\n1. e4 e5"));
+        assert!(!looks_like_fen(""));
+    }
+
+    #[test]
+    fn plain_copy_event_copies_the_live_fen() {
+        let mut app = test_app();
+        let mut state = LiveGameState::new();
+        state.game.play_uci("e2e4").unwrap();
+        let fen = state.game.fen();
+        app.live = Some(state);
+        app.route = Route::LiveGame;
+        let ctx = egui::Context::default();
+        let copied = copy_texts(&run(
+            &ctx,
+            &mut app,
+            RawInput {
+                events: vec![Event::Copy],
+                ..Default::default()
+            },
+        ));
+        assert_eq!(copied, vec![fen]);
+    }
+
+    #[test]
+    fn ctrl_shift_c_copies_pgn_while_ctrl_c_copies_fen() {
+        let mut app = test_app();
+        let mut screen = ReviewScreen::default();
+        let tree = AnalysisTree::from_pgn(
+            "[White \"A\"]\n[Black \"B\"]\n\n1. e4 e5 2. Nf3 Nc6 *",
+        )
+        .expect("pgn tree")
+        .0;
+        screen.free.tree = tree;
+        screen.tab = 1;
+        app.review = Some(screen);
+        app.route = Route::GameReview;
+        let ctx = egui::Context::default();
+        let commands = run(
+            &ctx,
+            &mut app,
+            RawInput {
+                events: vec![key_event(Key::C, ctrl() | Modifiers::SHIFT)],
+                ..Default::default()
+            },
+        );
+        let pgn = copy_texts(&commands).into_iter().next().expect("copy command");
+        assert!(pgn.contains("1. e4 e5 2. Nf3 Nc6"), "got {pgn:?}");
+        assert!(!looks_like_fen(&pgn));
+
+        let commands = run(
+            &ctx,
+            &mut app,
+            RawInput {
+                events: vec![key_event(Key::C, ctrl())],
+                ..Default::default()
+            },
+        );
+        let fen = copy_texts(&commands).into_iter().next().expect("copy command");
+        assert!(looks_like_fen(&fen), "got {fen:?}");
+    }
+
+    #[test]
+    fn paste_event_loads_a_fen_and_a_pgn_into_the_analysis_board() {
+        let mut app = test_app();
+        let start = Game::new().fen();
+        let ctx = egui::Context::default();
+        run(
+            &ctx,
+            &mut app,
+            RawInput {
+                events: vec![Event::Paste(start.clone())],
+                ..Default::default()
+            },
+        );
+        assert_eq!(app.route, Route::GameReview);
+        let screen = app.review.as_ref().expect("review screen");
+        assert_eq!(screen.tab, 1);
+        assert_eq!(screen.free.tree.current_fen(), start);
+
+        let mut app = test_app();
+        run(
+            &ctx,
+            &mut app,
+            RawInput {
+                events: vec![Event::Paste(
+                    "[White \"A\"]\n[Black \"B\"]\n\n1. e4 e5 2. Nf3 Nc6 *".into(),
+                )],
+                ..Default::default()
+            },
+        );
+        let screen = app.review.as_ref().expect("review screen");
+        assert_eq!(screen.tab, 1);
+        assert_eq!(screen.free.tree.nodes.len(), 4, "four plies loaded");
+    }
+
+    #[test]
+    fn keyboard_navigation_works_in_live_history_without_clicking_the_board() {
+        let mut app = test_app();
+        let mut state = LiveGameState::new();
+        for mv in ["e2e4", "e7e5", "g1f3", "b8c6"] {
+            state.game.play_uci(mv).unwrap();
+        }
+        app.live = Some(state);
+        app.route = Route::LiveGame;
+        let ctx = egui::Context::default();
+        let mut t = 1.0;
+        run(
+            &ctx,
+            &mut app,
+            RawInput {
+                time: Some(t),
+                events: vec![key_event(Key::ArrowLeft, Modifiers::NONE)],
+                ..Default::default()
+            },
+        );
+        let live = app.live.as_ref().unwrap();
+        assert_eq!(live.game.ply(), 4, "browsing never edits the game");
+        assert_eq!(live.browse_ply, Some(3));
+
+        // Hold Left: the own timed repeat steps further back without new
+        // press events.
+        for _ in 0..40 {
+            t += 1.0 / 60.0;
+            run(
+                &ctx,
+                &mut app,
+                RawInput {
+                    time: Some(t),
+                    ..Default::default()
+                },
+            );
+        }
+        let live = app.live.as_ref().unwrap();
+        assert_eq!(live.game.ply(), 4);
+        assert_eq!(live.browse_ply, Some(0), "held Left reached the start");
+
+        // End snaps back to the live position.
+        run(
+            &ctx,
+            &mut app,
+            RawInput {
+                time: Some(t + 0.1),
+                events: vec![key_event(Key::End, Modifiers::NONE)],
+                ..Default::default()
+            },
+        );
+        let live = app.live.as_ref().unwrap();
+        assert_eq!(live.browse_ply, None);
+        assert_eq!(live.game.ply(), 4);
+    }
+
+    #[test]
+    fn ctrl_digits_and_f_flip_follow_the_shared_table() {
+        let mut app = test_app();
+        let mut screen = ReviewScreen::default();
+        screen.free.tree = AnalysisTree::from_fen(&Game::new().fen()).unwrap();
+        screen.tab = 1;
+        app.review = Some(screen);
+        app.route = Route::GameReview;
+        let ctx = egui::Context::default();
+        run(
+            &ctx,
+            &mut app,
+            RawInput {
+                events: vec![key_event(Key::Num3, ctrl())],
+                ..Default::default()
+            },
+        );
+        assert_eq!(app.route, Route::SIDEBAR[2]);
+        run(
+            &ctx,
+            &mut app,
+            RawInput {
+                events: vec![key_event(Key::Num5, ctrl())],
+                ..Default::default()
+            },
+        );
+        assert_eq!(app.route, Route::SIDEBAR[4]);
+    }
+
+    #[test]
+    fn a_focused_text_field_owns_the_keyboard() {
+        let mut app = test_app();
+        let mut screen = ReviewScreen::default();
+        screen.free.tree = AnalysisTree::from_fen(&Game::new().fen()).unwrap();
+        screen.free.flip = false;
+        screen.tab = 1;
+        app.review = Some(screen);
+        app.route = Route::GameReview;
+        let ctx = egui::Context::default();
+        let mut text = String::from("typing");
+        // First pass gives the TextEdit focus and stores its edit state.
+        let output = ctx.run_ui(RawInput::default(), |ui| {
+            let response = ui.text_edit_singleline(&mut text);
+            response.request_focus();
+        });
+        output.drop_without_applying_deltas();
+        let output = ctx.run_ui(
+            RawInput {
+                events: vec![
+                    key_event(Key::F, Modifiers::NONE),
+                    key_event(Key::N, Modifiers::NONE),
+                ],
+                ..Default::default()
+            },
+            |ui| {
+                ui.text_edit_singleline(&mut text);
+                let ctx = ui.ctx().clone();
+                assert!(ctx.text_edit_focused(), "test must focus a text field");
+                handle(&mut app, &ctx);
+            },
+        );
+        output.drop_without_applying_deltas();
+        assert_eq!(app.route, Route::GameReview, "N must not open setup");
+        assert!(app.setup.is_none());
+        let screen = app.review.as_ref().unwrap();
+        assert!(!screen.free.flip, "F must not flip the board");
+    }
+
+    #[test]
+    fn question_mark_toggles_the_sheet_and_escape_closes_it_first() {
+        let mut app = test_app();
+        let ctx = egui::Context::default();
+        run(
+            &ctx,
+            &mut app,
+            RawInput {
+                events: vec![key_event(Key::Questionmark, Modifiers::SHIFT)],
+                ..Default::default()
+            },
+        );
+        assert!(app.show_shortcuts);
+        run(
+            &ctx,
+            &mut app,
+            RawInput {
+                events: vec![key_event(Key::Escape, Modifiers::NONE)],
+                ..Default::default()
+            },
+        );
+        assert!(!app.show_shortcuts);
+    }
+}

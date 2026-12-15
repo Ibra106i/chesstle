@@ -234,6 +234,21 @@ impl Game {
         self.play(mv)
     }
 
+    /// A copy of this game rewound (or played forward) to `ply` moves.
+    ///
+    /// Used for read-only history browsing, which must not disturb the live
+    /// game or its clocks.
+    pub fn position_at(&self, ply: usize) -> Self {
+        let target = ply.min(self.entries.len());
+        let mut game = Self::from_start(self.start.clone()).unwrap_or_else(|_| Self::new());
+        for entry in &self.entries[..target] {
+            if game.play(entry.mv).is_err() {
+                break;
+            }
+        }
+        game
+    }
+
     /// Take back the last move.
     pub fn undo(&mut self) -> Option<Entry> {
         let entry = self.entries.pop()?;

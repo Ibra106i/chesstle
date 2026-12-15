@@ -32,7 +32,14 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         .flatten()
         .and_then(|v| v.parse::<usize>().ok())
         .unwrap_or(0);
-    let labels = ["General", "Engine", "Performance", "Appearance", "Account"];
+    let labels = [
+        "General",
+        "Engine",
+        "Performance",
+        "Appearance",
+        "Account",
+        "Keyboard",
+    ];
     if widgets::segmented(ui, &theme, egui::Id::unique("settings-tabs"), &labels, &mut tab) {
         let _ = app
             .db
@@ -45,8 +52,25 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         1 => engine(app, ui),
         2 => performance(app, ui),
         3 => appearance(app, ui),
-        _ => account(app, ui),
+        4 => account(app, ui),
+        _ => keyboard(ui, &theme),
     }
+}
+
+/// Read-only list of every shortcut, rendered from the same table the
+/// cheat-sheet uses.
+fn keyboard(ui: &mut egui::Ui, theme: &crate::theme::Theme) {
+    widgets::card(ui, theme, 20.0, |ui| {
+        widgets::section_label(ui, theme, "Keyboard shortcuts");
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new("Read-only. These keys work anywhere without clicking the board first.")
+                .font(FontId::proportional(11.0))
+                .color(theme.text_dim.c()),
+        );
+        ui.add_space(10.0);
+        crate::shortcuts::render_keyboard_list(ui, theme);
+    });
 }
 
 fn general(app: &mut App, ui: &mut egui::Ui) {
