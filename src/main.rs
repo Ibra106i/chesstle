@@ -1,0 +1,62 @@
+//! Chess Trainer — native desktop application entry point.
+
+mod app;
+mod assets;
+mod chess_core;
+mod data;
+mod engine;
+mod import;
+mod learn;
+mod perf;
+mod review;
+mod session;
+mod sound;
+mod theme;
+mod ui;
+
+use tracing_subscriber::EnvFilter;
+
+fn main() -> eframe::Result<()> {
+    let filter = EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| EnvFilter::new("info,chess_trainer=debug"));
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_target(false)
+        .compact()
+        .init();
+
+    // The screenshot harness captures one viewport, so a taller window is how a
+    // long column gets checked in one image. Ignored unless a shot run is on.
+    let mut size = [1440.0, 920.0];
+    if std::env::var_os("CT_SHOT_DIR").is_some() {
+        if let Ok(custom) = std::env::var("CT_SHOT_SIZE") {
+            if let Some((w, h)) = custom.split_once('x') {
+                if let (Ok(w), Ok(h)) = (w.parse::<f32>(), h.parse::<f32>()) {
+                    if w >= 1080.0 && h >= 700.0 {
+                        size = [w, h];
+                    }
+                }
+            }
+        }
+    }
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size(size)
+            .with_min_inner_size([1080.0, 700.0])
+            .with_title("Chess Trainer"),
+        renderer: eframe::Renderer::Glow,
+        ..Default::default()
+    };
+
+    eframe::run_native(
+        "Chess Trainer",
+        options,
+        Box::new(|cc| match app::App::boot(cc) {
+            Ok(app) => Ok(Box::new(app) as Box<dyn eframe::App>),
+            Err(e) => {
+                tracing::error!("startup failed: {e:#}");
+                Err(Box::new(std::io::Error::other(format!("{e:#}"))))
+            }
+        }),
+    )
+}

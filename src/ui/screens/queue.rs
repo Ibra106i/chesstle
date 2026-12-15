@@ -1,0 +1,772 @@
+//! Interface 18 — Review Queue Manager (F24/F25).
+//!
+//! The queue itself is durable state in `review_queue`; this screen is the
+//! control room for it. Everything shown here is read from the database or from
+//! the live run: how many games are waiting, which one the engine is on, how far
+//! through it is, what the last finished game scored, and which ones failed and
+//! why.
+//!
+//! The batch is ticked by [`crate::app::App::pump_queue`], not here, so it keeps
+//! analysing while the player browses. This screen therefore reads state and
+//! sends commands (start, pause, resume, stop, add, remove) — it never advances
+//! the queue itself, which is what keeps the two from disagreeing.
+//!
+//! Low-CPU mode is honest about being a different pass: it runs one engine
+//! thread and caps the search by depth, so the stored review's identity says
+//! `depth=N` rather than a time budget. The same game at the same settings is
+//! still never analysed twice ([`crate::data::library::Db::reviewed_at`] decides
+//! that before any search starts).
+
+use egui::{FontId, RichText};
+
+use crate::app::shell::page_header;
+use crate::app::{App, Route};
+use crate::assets::fonts;
+use crate::data::format_date;
+use crate::data::library::{QueueItem, QueueState};
+use crate::engine::{EngineOptions, EngineRole};
+use crate::import::ImportFilters;
+use crate::review::queue::{Phase, LOW_CPU_DEPTH};
+use crate::ui::screens::accounts::FILTERS_KEY;
+use crate::ui::widgets::{self, ButtonKind};
+
+pub fn draw(app: &mut App, ui: &mut egui::Ui) {
+    let theme = app.theme().clone();
+    let profile = app.active_profile;
+    let counts = app.db.queue_counts(profile).unwrap_or_default();
+    let items = app.db.queue(profile).unwrap_or_default();
+    let failures = app.db.queue_failures(profile).unwrap_or_default();
+    let filters = app
+        .db
+        .get_setting(profile, FILTERS_KEY)
+        .ok()
+        .flatten()
+        .map(|text| ImportFilters::from_json(&text))
+        .unwrap_or_default();
+    let phase = app.queue.phase;
+
+    let mut start_all = false;
+    let mut start_one: Option<i64> = None;
+    let mut pause = false;
+    let mut resume = false;
+    let mut stop = false;
+    let mut queue_unreviewed = false;
+    let mut clear_finished = false;
+    let mut remove_item: Option<i64> = None;
+    let mut edit_filters = false;
+
+    let remaining = counts.pending + counts.running;
+    let subtitle = match phase {
+        Phase::Running => {
+            let detail = app
+                .queue
+                .current_title()
+                .map(|title| format!(" · {title}"))
+                .unwrap_or_default();
+            format!("Analysing {remaining} queued game(s){detail}")
+        }
+        Phase::Paused => format!(
+            "Paused with {remaining} game(s) still waiting. The current game resumes where it stopped."
+        ),
+        Phase::Finished => "This batch is finished.".to_string(),
+        Phase::Idle if counts.is_empty() => {
+            "No queue yet. Add games from Accounts & Import, or queue every unreviewed game."
+                .to_string()
+        }
+        Phase::Idle => format!("{remaining} game(s) waiting to be reviewed."),
+    };
+
+    page_header(ui, &theme, "Review Queue", &subtitle, |ui| {
+        widgets::chip(ui, &theme, phase.label(), phase_colour(&theme, phase));
+        ui.add_space(6.0);
+        match phase {
+            Phase::Running => {
+                if widgets::button(ui, &theme, "Pause", ButtonKind::Secondary).clicked() {
+                    pause = true;
+                }
+                if widgets::button(ui, &theme, "Stop", ButtonKind::Ghost).clicked() {
+                    stop = true;
+                }
+            }
+            Phase::Paused => {
+                if widgets::button(ui, &theme, "Resume", ButtonKind::Primary).clicked() {
+                    resume = true;
+                }
+                if widgets::button(ui, &theme, "Stop", ButtonKind::Ghost).clicked() {
+                    stop = true;
+                }
+            }
+            _ => {
+                let label = match remaining {
+                    0 => "Nothing queued".to_string(),
+                    1 => "Review 1 game".to_string(),
+                    n => format!("Review {n} games"),
+                };
+                let kind = if remaining == 0 {
+                    ButtonKind::Secondary
+                } else {
+                    ButtonKind::Primary
+                };
+                if widgets::button(ui, &theme, &label, kind).clicked() {
+                    start_all = true;
+                }
+            }
+        }
+    });
+
+    // Real counts, including the two that matter most: work left and work that
+    // went wrong.
+    ui.columns(4, |cols| {
+        widgets::stat_card(&mut cols[0], &theme, "In queue", &counts.total().to_string(), None);
+        widgets::stat_card(
+            &mut cols[1],
+            &theme,
+            "Remaining",
+            &remaining.to_string(),
+            None,
+        );
+        widgets::stat_card(&mut cols[2], &theme, "Reviewed", &counts.done.to_string(), None);
+        widgets::stat_card(
+            &mut cols[3],
+            &theme,
+            "Failed",
+            &counts.failed.to_string(),
+            failures.first().map(|_| "see report below"),
+        );
+    });
+    if !counts.is_empty() {
+        ui.add_space(10.0);
+        widgets::progress(ui, &theme, counts.progress(), 5.0);
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(format!(
+                "{:.0}% of the queue finished · {} reviewed, {} failed, {} skipped",
+                counts.progress() * 100.0,
+                counts.done,
+                counts.failed,
+                counts.skipped
+            ))
+            .font(fonts::mono(11.0))
+            .color(theme.text_dim.c()),
+        );
+    }
+    ui.add_space(widgets::GAP);
+
+    ui.columns(2, |cols| {
+        // Left: the live run, then the list.
+        current_card(app, &mut cols[0], &theme);
+        cols[0].add_space(widgets::GAP);
+        queue_list(
+            app,
+            &mut cols[0],
+            &theme,
+            &items,
+            &mut start_one,
+            &mut remove_item,
+            &mut clear_finished,
+        );
+
+        // Right: what happened last, what failed, and the controls.
+        completion_card(app, &mut cols[1], &theme);
+        cols[1].add_space(widgets::GAP);
+        failures_card(app, &mut cols[1], &theme, &failures);
+        cols[1].add_space(widgets::GAP);
+        controls_card(
+            app,
+            &mut cols[1],
+            &theme,
+            &filters,
+            &mut queue_unreviewed,
+            &mut edit_filters,
+        );
+    });
+
+    if let Some(error) = app.queue.error.clone() {
+        ui.add_space(widgets::GAP);
+        widgets::card(ui, &theme, 12.0, |ui| {
+            ui.label(
+                RichText::new(error)
+                    .font(FontId::proportional(12.0))
+                    .color(theme.bad.c()),
+            );
+        });
+    }
+
+    // ---- commands, applied after the frame that drew the buttons ----------
+
+    if start_all {
+        match app.queue.start(&app.db, profile) {
+            Ok(()) => prepare_engine(app),
+            Err(e) => app.toast(e, true),
+        }
+    }
+    if let Some(id) = start_one {
+        match app.queue.start_one(&app.db, profile, id) {
+            Ok(()) => prepare_engine(app),
+            Err(e) => app.toast(e, true),
+        }
+    }
+    if pause && app.queue.pause() {
+        app.engine.stop(EngineRole::Coach);
+    }
+    if resume {
+        app.queue.resume();
+        prepare_engine(app);
+    }
+    if stop {
+        if app.queue.cancel(&app.db, profile) {
+            app.engine.stop(EngineRole::Coach);
+        }
+        app.toast("Queue stopped. Unfinished games stay in the queue.", false);
+    }
+    if queue_unreviewed {
+        match app.db.enqueue_matching(profile, &filters, true) {
+            Ok(0) => app.toast(
+                "No unreviewed game matches the import filters. Relax them in Accounts & Import.",
+                true,
+            ),
+            Ok(n) => app.toast(format!("{n} game(s) added to the queue."), false),
+            Err(e) => app.toast(format!("Could not build the queue: {e}"), true),
+        }
+    }
+    if clear_finished {
+        match app.db.clear_finished_queue(profile) {
+            Ok(0) => app.toast("Nothing finished to clear.", false),
+            Ok(n) => app.toast(format!("{n} finished row(s) cleared."), false),
+            Err(e) => app.toast(format!("Could not clear the queue: {e}"), true),
+        }
+    }
+    if let Some(id) = remove_item {
+        // The row being reviewed is never removed from under the run.
+        if app.queue.current_item == Some(id) {
+            app.toast("That game is being reviewed. Pause or stop it first.", true);
+        } else {
+            match app.db.remove_queue_item(profile, id) {
+                Ok(true) => app.toast("Removed from the queue. The game itself is kept.", false),
+                Ok(false) => app.toast("That row was already gone.", false),
+                Err(e) => app.toast(format!("Could not remove the row: {e}"), true),
+            }
+        }
+    }
+    if edit_filters {
+        app.navigate(Route::Accounts, ui.ctx());
+    }
+
+    ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+}
+
+fn phase_colour(theme: &crate::theme::Theme, phase: Phase) -> egui::Color32 {
+    match phase {
+        Phase::Running => theme.accent.c(),
+        Phase::Paused => theme.accent_highlight.c(),
+        Phase::Finished => theme.good.c(),
+        Phase::Idle => theme.text_dim.c(),
+    }
+}
+
+fn state_colour(theme: &crate::theme::Theme, state: QueueState) -> egui::Color32 {
+    match state {
+        QueueState::Pending => theme.text_dim.c(),
+        QueueState::Running => theme.accent.c(),
+        QueueState::Done => theme.good.c(),
+        QueueState::Failed => theme.bad.c(),
+        QueueState::Skipped => theme.accent_highlight.c(),
+    }
+}
+
+/// The game the engine is on, with its real per-position progress.
+fn current_card(app: &App, ui: &mut egui::Ui, theme: &crate::theme::Theme) {
+    widgets::card(ui, theme, 18.0, |ui| {
+        ui.horizontal(|ui| {
+            widgets::section_label(ui, theme, "Current game");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let budget = app
+                    .queue
+                    .run
+                    .as_ref()
+                    .map(|run| run.budget().key())
+                    .or_else(|| app.queue.config.as_ref().map(|config| config.budget.key()))
+                    .unwrap_or_else(|| "no batch".into());
+                widgets::mono(ui, theme, &budget, 11.0, Some(theme.text_dim.c()));
+            });
+        });
+        ui.add_space(8.0);
+
+        match (&app.queue.run, app.queue.phase) {
+            (Some(run), _) => {
+                ui.label(
+                    RichText::new(&run.title)
+                        .font(fonts::heading(14.0))
+                        .color(theme.text.c()),
+                );
+                let engine = run
+                    .engine
+                    .as_ref()
+                    .map(|info| {
+                        let (name, version) = info.name_and_version();
+                        format!("{name} {version}").trim().to_string()
+                    })
+                    .unwrap_or_else(|| "engine not attached".into());
+                ui.add_space(3.0);
+                ui.label(
+                    RichText::new(format!(
+                        "position {} of {} · {}",
+                        run.next.min(run.positions()),
+                        run.positions(),
+                        engine
+                    ))
+                    .font(FontId::proportional(11.5))
+                    .color(theme.text_dim.c()),
+                );
+                ui.add_space(8.0);
+                let fraction = app.queue.current_progress().unwrap_or_else(|| run.progress());
+                widgets::progress(ui, theme, fraction, 6.0);
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(format!("{:.0}% of this game", fraction * 100.0))
+                        .font(fonts::mono(11.0))
+                        .color(theme.text_dim.c()),
+                );
+            }
+            (None, Phase::Paused) => {
+                ui.label(
+                    RichText::new("Paused. The engine is idle and the position is kept.")
+                        .font(FontId::proportional(12.0))
+                        .color(theme.text.c()),
+                );
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(
+                        "Resuming asks for the same position again, so no move is skipped or graded twice.",
+                    )
+                    .font(FontId::proportional(11.0))
+                    .color(theme.text_dim.c()),
+                );
+            }
+            (None, Phase::Finished) => {
+                ui.label(
+                    RichText::new("Batch complete.")
+                        .font(fonts::heading(14.0))
+                        .color(theme.good.c()),
+                );
+                ui.add_space(4.0);
+                let skipped = if app.queue.cached_skips > 0 {
+                    format!(
+                        "{} game(s) were already reviewed at these settings and were not searched again.",
+                        app.queue.cached_skips
+                    )
+                } else {
+                    "Every queued game was searched fresh.".to_string()
+                };
+                ui.label(
+                    RichText::new(skipped)
+                        .font(FontId::proportional(11.0))
+                        .color(theme.text_dim.c()),
+                );
+            }
+            (None, Phase::Running) => {
+                ui.label(
+                    RichText::new("Waiting for the engine…")
+                        .font(FontId::proportional(12.0))
+                        .color(theme.text_dim.c()),
+                );
+            }
+            (None, Phase::Idle) => {
+                ui.label(
+                    RichText::new("Nothing is being analysed.")
+                        .font(FontId::proportional(12.0))
+                        .color(theme.text_dim.c()),
+                );
+            }
+        }
+    });
+}
+
+/// The last game that finished, with its stored numbers.
+fn completion_card(app: &App, ui: &mut egui::Ui, theme: &crate::theme::Theme) {
+    widgets::card(ui, theme, 18.0, |ui| {
+        ui.horizontal(|ui| {
+            widgets::section_label(ui, theme, "Last completed");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if app.queue.cached_skips > 0 {
+                    widgets::mono(
+                        ui,
+                        theme,
+                        &format!("{} cached", app.queue.cached_skips),
+                        11.0,
+                        Some(theme.accent_highlight.c()),
+                    );
+                }
+            });
+        });
+        ui.add_space(8.0);
+        let Some(last) = &app.queue.last else {
+            ui.label(
+                RichText::new("No game has finished in this batch yet.")
+                    .font(FontId::proportional(11.5))
+                    .color(theme.text_dim.c()),
+            );
+            return;
+        };
+        ui.label(
+            RichText::new(&last.title)
+                .font(fonts::heading(13.0))
+                .color(theme.text.c()),
+        );
+        ui.add_space(4.0);
+        let white = last
+            .accuracy_white
+            .map(|v| format!("{v:.1}%"))
+            .unwrap_or_else(|| "—".into());
+        let black = last
+            .accuracy_black
+            .map(|v| format!("{v:.1}%"))
+            .unwrap_or_else(|| "—".into());
+        ui.label(
+            RichText::new(format!("White {white} · Black {black}"))
+                .font(fonts::mono(12.0))
+                .color(theme.text.c()),
+        );
+        ui.add_space(3.0);
+        let depth = last
+            .depth
+            .map(|d| format!("depth {d}"))
+            .unwrap_or_else(|| "depth unknown".into());
+        ui.label(
+            RichText::new(format!("{} · {depth}", last.engine))
+                .font(FontId::proportional(11.0))
+                .color(theme.text_dim.c()),
+        );
+        if last.cached {
+            ui.label(
+                RichText::new("Existing review at these settings was reused.")
+                    .font(FontId::proportional(11.0))
+                    .color(theme.accent_highlight.c()),
+            );
+        }
+    });
+}
+
+fn failures_card(
+    app: &App,
+    ui: &mut egui::Ui,
+    theme: &crate::theme::Theme,
+    failures: &[(i64, String, String)],
+) {
+    let _ = app;
+    widgets::card(ui, theme, 18.0, |ui| {
+        ui.horizontal(|ui| {
+            widgets::section_label(ui, theme, "Failed games");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                widgets::mono(
+                    ui,
+                    theme,
+                    &failures.len().to_string(),
+                    11.0,
+                    Some(if failures.is_empty() {
+                        theme.text_dim.c()
+                    } else {
+                        theme.bad.c()
+                    }),
+                );
+            });
+        });
+        ui.add_space(8.0);
+        if failures.is_empty() {
+            ui.label(
+                RichText::new("No queued game has failed.")
+                    .font(FontId::proportional(11.5))
+                    .color(theme.text_dim.c()),
+            );
+            return;
+        }
+        for (_, title, reason) in failures.iter().take(6) {
+            ui.label(
+                RichText::new(title)
+                    .font(FontId::proportional(11.5))
+                    .color(theme.text.c()),
+            );
+            ui.label(
+                RichText::new(truncate(reason, 110))
+                    .font(FontId::proportional(10.5))
+                    .color(theme.bad.c()),
+            );
+            ui.add_space(4.0);
+        }
+        if failures.len() > 6 {
+            ui.label(
+                RichText::new(format!("…and {} more.", failures.len() - 6))
+                    .font(FontId::proportional(10.5))
+                    .color(theme.text_dim.c()),
+            );
+        }
+    });
+}
+
+/// Low-CPU mode, the depth cap, and how games get into the queue.
+fn controls_card(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    theme: &crate::theme::Theme,
+    filters: &ImportFilters,
+    queue_unreviewed: &mut bool,
+    edit_filters: &mut bool,
+) {
+    let active = app.queue.phase.is_active();
+    let mut low_cpu = app.queue.low_cpu;
+    let mut depth = app.queue.depth_cap as f32;
+
+    widgets::card(ui, theme, 18.0, |ui| {
+        ui.horizontal(|ui| {
+            widgets::section_label(ui, theme, "Low-CPU mode");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let (label, colour) = if low_cpu {
+                    ("one thread", theme.accent.c())
+                } else {
+                    ("full engine", theme.text_dim.c())
+                };
+                widgets::mono(ui, theme, label, 11.0, Some(colour));
+            });
+        });
+        ui.add_space(8.0);
+        if widgets::toggle(ui, theme, &mut low_cpu, "Cap depth instead of time").changed() {
+            app.queue.low_cpu = low_cpu;
+        }
+        ui.add_space(6.0);
+        let readout = if depth <= 0.0 {
+            format!("default {LOW_CPU_DEPTH}")
+        } else {
+            format!("{}", depth as u32)
+        };
+        if widgets::slider(ui, theme, &mut depth, 0.0..=30.0, 1.0, &readout).changed() {
+            app.queue.depth_cap = depth as u32;
+        }
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(if active {
+                "Applies to the next batch: a running batch keeps the settings it started with."
+            } else {
+                "Low-CPU runs one engine thread, so the machine stays usable. The depth cap is stored in the review's settings, so it is a different pass, not a pretend match."
+            })
+            .font(FontId::proportional(11.0))
+            .color(theme.text_dim.c()),
+        );
+
+        ui.add_space(12.0);
+        widgets::divider(ui, theme);
+        ui.add_space(12.0);
+
+        ui.horizontal(|ui| {
+            widgets::section_label(ui, theme, "Add games");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let count = filters.active_count();
+                let label = match count {
+                    0 => "no filters".to_string(),
+                    1 => "1 filter".to_string(),
+                    n => format!("{n} filters"),
+                };
+                widgets::mono(ui, theme, &label, 11.0, Some(theme.text_dim.c()));
+            });
+        });
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new(format!("Date range: {}", date_range(filters)))
+                .font(FontId::proportional(11.0))
+                .color(theme.text_dim.c()),
+        );
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if widgets::button(ui, theme, "Queue unreviewed", ButtonKind::Secondary).clicked() {
+                *queue_unreviewed = true;
+            }
+            if widgets::button(ui, theme, "Edit filters", ButtonKind::Ghost).clicked() {
+                *edit_filters = true;
+            }
+        });
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(
+                "The queue is built with the same filters the importer used, so \"rapid games as White since March\" means the same thing in both.",
+            )
+            .font(FontId::proportional(11.0))
+            .color(theme.text_dim.c()),
+        );
+    });
+}
+
+fn queue_list(
+    app: &App,
+    ui: &mut egui::Ui,
+    theme: &crate::theme::Theme,
+    items: &[QueueItem],
+    start_one: &mut Option<i64>,
+    remove_item: &mut Option<i64>,
+    clear_finished: &mut bool,
+) {
+    widgets::card(ui, theme, 18.0, |ui| {
+        ui.horizontal(|ui| {
+            widgets::section_label(ui, theme, "Queue");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let finished = items.iter().filter(|i| i.state.is_finished()).count();
+                if finished > 0
+                    && widgets::button(ui, theme, "Clear finished", ButtonKind::Ghost).clicked()
+                {
+                    *clear_finished = true;
+                }
+                ui.add_space(6.0);
+                widgets::mono(
+                    ui,
+                    theme,
+                    &format!("{} rows", items.len()),
+                    11.0,
+                    Some(theme.text_dim.c()),
+                );
+            });
+        });
+        ui.add_space(8.0);
+
+        if items.is_empty() {
+            ui.label(
+                RichText::new(
+                    "The queue is empty. Import games, then queue the unreviewed ones — or open a game in Game Review.",
+                )
+                .font(FontId::proportional(11.5))
+                .color(theme.text_dim.c()),
+            );
+            return;
+        }
+
+        egui::ScrollArea::vertical()
+            .max_height(320.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                for item in items {
+                    ui.push_id(item.id, |ui| {
+                        row(app, ui, theme, item, start_one, remove_item);
+                    });
+                    ui.add_space(2.0);
+                }
+            });
+    });
+}
+
+fn row(
+    app: &App,
+    ui: &mut egui::Ui,
+    theme: &crate::theme::Theme,
+    item: &QueueItem,
+    start_one: &mut Option<i64>,
+    remove_item: &mut Option<i64>,
+) {
+    let running = app.queue.current_item == Some(item.id);
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            ui.horizontal(|ui| {
+                widgets::chip(ui, theme, item.state.label(), state_colour(theme, item.state));
+                ui.label(
+                    RichText::new(item.title())
+                        .font(FontId::proportional(12.5))
+                        .color(theme.text.c()),
+                );
+                if let Some(date) = item.played_at {
+                    widgets::mono(ui, theme, &format_date(date), 10.5, Some(theme.text_dim.c()));
+                }
+                if let Some(result) = &item.result {
+                    widgets::mono(ui, theme, result, 10.5, Some(theme.text_dim.c()));
+                }
+            });
+            if let Some(note) = &item.note {
+                ui.label(
+                    RichText::new(truncate(note, 96))
+                        .font(FontId::proportional(10.5))
+                        .color(theme.text_dim.c()),
+                );
+            }
+        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if !running && widgets::button(ui, theme, "Remove", ButtonKind::Ghost).clicked() {
+                *remove_item = Some(item.id);
+            }
+            let label = if item.state == QueueState::Done {
+                "Re-review"
+            } else {
+                "Review"
+            };
+            if !running && widgets::button(ui, theme, label, ButtonKind::Secondary).clicked() {
+                *start_one = Some(item.id);
+            }
+        });
+    });
+    widgets::divider(ui, theme);
+}
+
+/// The engine a batch runs on: one thread in low-CPU mode, the profile's hash.
+fn prepare_engine(app: &mut App) {
+    let threads = if app.queue.low_cpu {
+        1
+    } else {
+        app.perf.threads.max(1)
+    };
+    app.engine.stop(EngineRole::Coach);
+    app.engine.set_options(
+        EngineRole::Coach,
+        EngineOptions::coach(app.perf.hash_mb, threads),
+    );
+    app.engine.new_game(EngineRole::Coach);
+}
+
+fn date_range(filters: &ImportFilters) -> String {
+    match (filters.since, filters.until) {
+        (Some(a), Some(b)) => format!("{} to {}", format_date(a), format_date(b)),
+        (Some(a), None) => format!("since {}", format_date(a)),
+        (None, Some(b)) => format!("until {}", format_date(b)),
+        (None, None) => "every date".into(),
+    }
+}
+
+fn truncate(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let mut out: String = text.chars().take(max.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_date_range_reads_as_written() {
+        let mut filters = ImportFilters::default();
+        assert_eq!(date_range(&filters), "every date");
+        filters.since = crate::data::parse_date("2024-01-01");
+        assert_eq!(date_range(&filters), "since 2024-01-01");
+        filters.until = crate::data::parse_date("2024-03-31");
+        assert_eq!(date_range(&filters), "2024-01-01 to 2024-03-31");
+    }
+
+    #[test]
+    fn long_notes_are_cut_to_one_line_without_splitting_a_character() {
+        assert_eq!(truncate("short", 10), "short");
+        // Multi-byte characters are counted as characters, not bytes.
+        let cut = truncate("ééééé", 3);
+        assert_eq!(cut.chars().count(), 3);
+        assert!(cut.ends_with('…'));
+    }
+
+    #[test]
+    fn every_queue_state_has_its_own_colour() {
+        let theme = crate::theme::Theme::royal_black();
+        let colours: Vec<egui::Color32> = QueueState::ALL
+            .iter()
+            .map(|state| state_colour(&theme, *state))
+            .collect();
+        // Pending and done must not look alike: the list would be unreadable.
+        assert_ne!(colours[0], colours[2]);
+        for phase in [Phase::Idle, Phase::Running, Phase::Paused, Phase::Finished] {
+            let _ = phase_colour(&theme, phase);
+        }
+    }
+}

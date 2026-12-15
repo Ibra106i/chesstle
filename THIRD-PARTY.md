@@ -1,0 +1,70 @@
+# Third-party notices
+
+Chess Trainer itself is licensed under the GNU General Public License v3.0
+(see `LICENSE`). This file lists everything the app ships or drives that comes
+from someone else, with the licence it arrives under.
+
+## Bundled assets
+
+### Inter
+
+- Files: `assets/fonts/Inter-Regular.ttf`, `Inter-Medium.ttf`, `Inter-SemiBold.ttf`
+- Copyright: 2016-2024 Rasmus Andersson <https://rsms.me/inter/>
+- Licence: SIL Open Font License 1.1 — full text in `assets/fonts/licenses/OFL-1.1.txt`
+
+### JetBrains Mono
+
+- Files: `assets/fonts/JetBrainsMono-Regular.ttf`, `JetBrainsMono-Medium.ttf`
+- Copyright: 2019-2023 The JetBrains Mono Project Authors <https://www.jetbrains.com/lp/mono/>
+- Licence: SIL Open Font License 1.1 — full text in `assets/fonts/licenses/OFL-1.1.txt`
+
+The OFL permits bundling these fonts with the application and embedding them in
+the binary, provided the fonts are not sold on their own and the copyright and
+licence notices travel with them. Both notices and the licence text live in this
+directory, so they ship with every source release and installer.
+
+### Cburnett chess pieces
+
+- Files: `assets/pieces/cburnett/*.svg` (all twelve pieces)
+- Author: Colin M.L. Burnett
+- Source: the `pychess` Debian package, which ships the Cburnett set used by
+  XBoard, GNOME Chess and Lichess
+- Licence: GPL-3.0-or-later — compatible with this application's GPL-3.0
+- The SVGs are embedded in the binary with `include_str!` and rasterised at
+  runtime by resvg; no artwork is fetched at run time.
+
+## Rust crates
+
+Every crate compiled into the binary is declared in `Cargo.toml` with its
+upstream version. Their licences are MIT, Apache-2.0, BSD-3-Clause, MPL-2.0,
+Unlicense or Zlib; run
+
+```sh
+cargo install cargo-license --locked
+cargo license
+```
+
+to print the exact set for a given build. `Cargo.lock` pins the resolution, so
+the report is reproducible.
+
+egui, eframe and epaint are MIT or Apache-2.0, dual-licensed.
+
+## External programs
+
+### Stockfish 19
+
+- Bundled binary: `assets/engine/linux-x86-64/stockfish` (99 MB), the official
+  `stockfish-linux-x86-64-universal` build from the Stockfish 19 release.
+- Licence: GPL-3.0. The licence text ships as
+  `assets/engine/linux-x86-64/Copying.txt` and the authors as `AUTHORS`.
+- Complete corresponding source: the upstream project at the matching release,
+  <https://github.com/official-stockfish/Stockfish/tree/sf_19>. The binary is
+  redistributed unmodified, so that tag is the exact source for this build.
+- It runs as a separate process and is driven over the UCI text protocol on a
+  pipe. On platforms without a bundled build, Chess Trainer falls back to a
+  Stockfish already installed on the machine.
+
+## Assets still to come
+
+Puzzle sets, opening books and sound files are not part of this build. Each one
+will be added to this file with its source and licence before it ships.

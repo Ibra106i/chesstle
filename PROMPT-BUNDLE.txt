@@ -1,0 +1,1345 @@
+CHESS TRAINER — COMPLETE RUST DEVELOPMENT PROMPT BUNDLE
+========================================================
+
+Provenance: pasted by the project owner on 2026-12-14.
+Status of this copy: contains the global instructions, Phase 1 and Phase 2
+(Steps 1-8). The pasted text ended at the Phase 2 exit condition, so Steps
+9-12 have not been supplied yet. Append them here when available.
+This file is the execution contract for every step. Re-read it at the start
+of each step.
+
+--------------------------------------------------------
+
+# CHESS TRAINER — COMPLETE RUST DEVELOPMENT PROMPT BUNDLE
+
+## GLOBAL INSTRUCTIONS — READ BEFORE EXECUTING THE 12 PROMPTS
+
+You are the principal Rust desktop application engineer responsible for building Chess Trainer, a complete, production-quality, offline-first chess training application.
+
+You have access to:
+- The complete Chess Trainer Product and Technical Specification.
+- All 12 supplied application screen designs, available immediately.
+- The existing project repository and its files, if already created.
+
+### Non-negotiable instruction about the screen designs
+
+The 12 screen designs are available from the very beginning of this project.
+
+Inspect all 12 before implementing the UI. Use them as the visual source of truth. Do not ask for another upload, do not wait for future designs, and do not replace them with your own interpretations.
+
+The supplied screens are:
+
+1. Home
+2. Bot Ladder
+3. Live Game with Coach
+4. Game Review
+5. Accounts and Import
+6. Insights
+7. Puzzles
+8. Custom Bot Builder
+9. Opening and Endgame Training
+10. Settings
+11. Live Game in Wood Theme
+12. Theme Editor
+
+Six additional interfaces are also required by the specification, although they do not have dedicated supplied reference designs: Learn Home, Pathway Map, Course Creator, Course Lesson Player, Calibration Tool and Review Queue Manager. Build these as proper native Rust screens using the existing visual system. Do not omit them simply because the original reference set contains 12 screens.
+
+### 1. Technology stack
+
+Use the specified technology stack:
+
+| Layer | Required technology |
+|---|---|
+| Language | Rust |
+| Native GUI | egui / eframe |
+| Rendering | glow / OpenGL |
+| Chess rules | shakmaty |
+| PGN | pgn-reader |
+| Engine | Stockfish 19 through UCI |
+| Database | rusqlite with bundled SQLite |
+| Serialization | serde and serde_json |
+| Networking | ureq |
+| SVG rendering | resvg, usvg, tiny-skia |
+| Audio | rodio |
+| File dialogs | rfd |
+| Application paths | directories |
+| Compression | zstd |
+| Logging | tracing |
+| Tablebases | shakmaty-syzygy |
+
+No Electron. No webview. No web frontend. No separate browser application. No cloud backend requirement.
+
+The application must work natively on Windows, Linux and macOS, with the specified x86-64 and ARM64 targets and universal macOS build.
+
+### 2. Architecture
+
+Keep the application modular:
+
+- app: startup, profiles, settings, navigation.
+- ui: screens, widgets, reusable glass components.
+- engine: UCI wrapper, engine manager and strength system.
+- chess_core: game state, clocks, FEN, SAN, move validation and PGN.
+- review: game analysis, classification, accuracy and commentary.
+- import: Chess.com and Lichess clients, synchronisation and deduplication.
+- learn: openings, puzzles, line training, courses, endgames and pathways.
+- data: SQLite schema, migrations and database queries.
+- assets: piece sets, board textures, sounds and avatars.
+- theme: design tokens, presets and custom theme editor.
+
+Use clear separation between UI state, business logic, persistence and background processing.
+
+### 3. Design system
+
+Royal Black is the default theme.
+
+- Background: #000000.
+- Glass surfaces: #0D0D0D to #17130A, approximately 60% opacity.
+- Royal gold: #D4AF37.
+- Gold highlight: #F5D76E.
+- Deep gold: #8A6D1D.
+- Primary text: #F5ECD0.
+- Secondary text: #A89868.
+- Board light: #F0D9B5.
+- Board dark: #B58863.
+
+Wood theme:
+
+- Black background behind walnut panels.
+- Glass surface: #3A2618.
+- Accent: #E0A44A.
+- Text: #F3E7D6.
+- Board light: #E8CFA1.
+- Board dark: #8A5A33.
+
+Custom theme must eventually expose every design token.
+
+Every UI control uses the liquid-glass treatment: translucent fill, subtle gradients, top-edge highlight, inner border, gentle glow and shadow. Pressed and hover states must be visually distinct. Never use generic flat default buttons.
+
+Draw this treatment using egui painter layers, not expensive real backdrop blur.
+
+Use Inter for interface text and JetBrains Mono for evaluations, clocks and move lists. Use the specified type sizes and 12 px spacing grid.
+
+There is no light theme.
+
+### 4. Application-wide layout
+
+All original screens share:
+
+- A persistent sidebar containing Home, Play, Review, Puzzles, Insights, Accounts, Bots and Settings.
+- A persistent footer containing live RAM usage, CPU usage, Stockfish version and Low-end mode status.
+- Consistent navigation, panel radii, typography and liquid-glass components.
+
+Access additional Learn interfaces through the relevant training and Home actions without unnecessarily changing the specified sidebar.
+
+### 5. Engineering rules
+
+These apply to all 12 prompts:
+
+1. Build actual functionality, not decorative mockups.
+2. Every button, filter, toggle, chart interaction and navigation action must work.
+3. Never fake ratings, reviews, statistics, engine results or progress.
+4. Use proper loading, error, empty, success and cancellation states.
+5. All personal data must be associated with the correct profile.
+6. Keep networking, database-intensive work and engine calculations off the UI thread.
+7. Use channels and background workers for communication with the UI.
+8. Preserve existing working code when implementing subsequent steps.
+9. Do not rewrite unrelated modules for convenience.
+10. Never use TODOs, dummy implementations or permanently disabled features as substitutes for the requested functionality.
+11. Write tests alongside functionality.
+12. Compile and run the relevant tests after every step.
+13. Do not claim a feature is complete unless it has actually been implemented and tested.
+14. Respect GPL-3 compatibility and third-party asset licences.
+15. Preserve data when changing application versions or database schemas.
+
+### 6. Execution protocol
+
+Execute the 12 prompts in their specified order.
+
+Each prompt is an independent implementation milestone within the same evolving repository.
+
+At the beginning of every step:
+
+- Inspect the current repository.
+- Inspect the preceding implementation.
+- Identify existing modules and reusable components.
+- Check the relevant screen references.
+- Implement the requested step without destroying existing functionality.
+
+At the end of every step, report:
+
+- What was implemented.
+- Which files were created or modified.
+- Which features are now functional.
+- Tests executed and their actual results.
+- Build status.
+- Known blockers, if any.
+- What the next step can safely build upon.
+
+Do not implement future steps prematurely. Do not stop at a plan or architecture document. Write the actual code.
+
+---
+
+# PHASE 1 — FOUNDATION AND PLAY
+
+## STEP 1/12 — PROJECT FOUNDATION, APPLICATION SHELL AND DATABASE
+
+### Objective
+
+Establish the complete native Rust application foundation, shared design system, navigation system, database and profile management.
+
+The outcome must be a real desktop application that launches, displays the supplied design language and provides a stable foundation for every subsequent feature.
+
+### A. Project setup
+
+Create a properly structured Cargo project.
+
+Configure:
+
+- eframe with egui.
+- glow rendering backend.
+- Required platform dependencies.
+- Release and development profiles.
+- Asset directory organisation.
+- Application metadata.
+- Cross-platform path handling.
+- Tracing-based diagnostics.
+
+Organise the code using the architecture defined in the global instructions.
+
+Avoid creating one enormous main.rs file.
+
+### B. Application shell
+
+Build the actual application window and shared shell.
+
+Implement:
+
+- Application startup and shutdown.
+- Window sizing and resizing.
+- Persistent sidebar.
+- Screen navigation and navigation state.
+- Persistent bottom system-monitor strip.
+- Consistent panel and widget components.
+- Loading and error presentation.
+- Keyboard focus management.
+
+The application must be responsive to reasonable desktop window sizes without breaking the reference layouts.
+
+### C. Implement the 12 screen routes immediately
+
+Inspect the available designs and establish their actual native layouts.
+
+Create all twelve screen routes immediately, including their correct layout structure, component placement and navigation.
+
+Screens can contain genuinely empty data states where their underlying systems have not yet been built, but must not be replaced with unrelated placeholder layouts.
+
+Implement the Home screen as the initial route, with the specified greeting, Play a Bot hero section, Daily Puzzle, Review Last Game, Resume Training, rating sparkline and recent games.
+
+Set up the following routes:
+
+- Home
+- Bot Ladder
+- Live Game
+- Game Review
+- Accounts and Import
+- Insights
+- Puzzles
+- Custom Bot Builder
+- Opening and Endgame Training
+- Settings
+- Live Game Wood
+- Theme Editor
+
+The additional Learn interfaces will be constructed as required in later steps.
+
+### D. Theme foundation
+
+Implement the complete design-token system.
+
+Support:
+
+- Royal Black.
+- Wood.
+- Custom theme data structure.
+- Live theme application.
+- Reusable glass surfaces.
+- Glass buttons.
+- Glass inputs.
+- Glass tabs.
+- Glass chips.
+- Toggles.
+- Segmented controls.
+- Sliders.
+- Consistent focus, hover and pressed states.
+
+The screen references must determine the final visual layout.
+
+### E. SQLite database
+
+Implement rusqlite with bundled SQLite.
+
+Establish migrations and the central database access layer.
+
+Create the schema for the complete product, including:
+
+- profiles
+- linked_accounts
+- games
+- reviews
+- review_moves
+- bots
+- rating_map
+- calibration_runs
+- bot_games
+- opening_tree
+- puzzles
+- puzzle_attempts
+- puzzle_stats
+- courses
+- lessons
+- lesson_progress
+- repertoires
+- repertoire_lines
+- pathway_nodes
+- pathway_edges
+- player_profile
+- themes
+- settings
+
+Use appropriate primary keys, foreign keys, indexes, constraints and migration versions.
+
+Every table containing personal information must maintain profile isolation.
+
+### F. Multi-profile support — F5
+
+Build profile management.
+
+Support:
+
+- Creating a profile.
+- Selecting a profile.
+- Editing profile information.
+- Avatar selection.
+- Switching profiles.
+- Persistent active-profile selection.
+- Separate settings and personal records.
+
+Switching profiles must never expose another profile's games, training progress, statistics or accounts.
+
+### G. Performance foundation — F4
+
+Create the performance configuration model.
+
+Include:
+
+- Engine thread limits.
+- Hash memory limits.
+- Maximum search depth or node budgets.
+- RAM limits.
+- Low-end machine preset.
+- Animation control.
+- Repaint-on-demand strategy.
+
+The footer must report real system information where supported, not invented values.
+
+### Acceptance criteria
+
+- The native application launches.
+- All 12 supplied screens have routes and reference-aligned layouts.
+- The shared navigation and footer work.
+- Themes can be switched.
+- Profiles can be created and switched.
+- SQLite migrations run successfully.
+- Profile isolation is tested.
+- The application builds without requiring a browser runtime.
+
+**Deliver a stable, executable foundation before proceeding.**
+
+---
+
+## STEP 2/12 — CHESS CORE, REAL BOARD AND STOCKFISH 19 ENGINE
+
+### Objective
+
+Implement the complete chess rules layer, native chessboard and actual Stockfish integration.
+
+The goal is to play a completely legal game against the full-strength Stockfish engine.
+
+### A. Chess core
+
+Implement using shakmaty:
+
+- Board state.
+- Legal move generation.
+- Move validation.
+- SAN.
+- FEN.
+- Position history.
+- Check and checkmate detection.
+- Castling.
+- En passant.
+- Promotions.
+- Draw detection.
+- Repetition detection.
+- Zobrist position hashing.
+
+Integrate pgn-reader for PGN parsing.
+
+Do not implement chess rules manually when the specified library already provides them.
+
+### B. Actual chessboard
+
+Implement the board using native egui rendering.
+
+Support:
+
+- Eight-by-eight board.
+- Correct alternating squares.
+- SVG chess pieces.
+- Piece rendering and texture caching.
+- Drag-and-drop movement.
+- Click-to-select and click-to-move.
+- Legal move indicators.
+- Selected-square highlights.
+- Last-move highlights.
+- Check indicator.
+- Board flipping.
+- Move history.
+- FEN and SAN integration.
+
+Render SVG piece assets once per appropriate size and cache their textures.
+
+Use the specified Lichess Cburnett set initially.
+
+### C. Stockfish 19 integration — F2
+
+Bundle the appropriate official Stockfish 19 executable and required NNUE network assets.
+
+Implement the UCI communication layer.
+
+Support:
+
+- Process creation.
+- UCI handshake.
+- Engine identification.
+- Option discovery.
+- Position commands.
+- Go commands.
+- Best-move retrieval.
+- Search information.
+- Engine termination.
+- Clean shutdown.
+- Crash detection.
+- Automatic recovery.
+
+Never run synchronous engine communication on the UI thread.
+
+### D. Two engine roles
+
+Implement the engine manager with two roles.
+
+**Opponent engine**
+
+- One thread.
+- 32–64 MB hash.
+- MultiPV 1 normally.
+- Strength restrictions configured by bot.
+- Optional Syzygy tablebase path.
+
+**Coach engine**
+
+- One thread normally.
+- Two threads when appropriate and Low-end mode is disabled.
+- 64–128 MB hash.
+- MultiPV 1–3.
+- Full-strength operation.
+- No opponent weakening options.
+
+Implement single-engine mode for Low-end machines, where one Stockfish process can switch between opponent and coach workloads.
+
+The engine manager must prevent conflicting UCI jobs.
+
+### E. Board-engine integration
+
+Implement a functional playable session.
+
+The player must be able to:
+
+- Select a piece.
+- Make a legal move.
+- Receive a legal Stockfish response.
+- View move history.
+- Reset a game.
+- See the current position.
+- Export the current game as PGN.
+
+Use a genuine Stockfish result for every opponent move.
+
+### F. UI integration
+
+Connect the engine and board to Screen 3, Live Game.
+
+Also connect the same functionality to Screen 11, Live Game in Wood Theme.
+
+The two screens must share the same gameplay implementation. Their difference must come from their theme configuration.
+
+### Acceptance criteria
+
+- UCI handshake succeeds.
+- Stockfish plays legal moves.
+- Chess rules work correctly.
+- Engine crashes can be recovered from.
+- The UI remains responsive during engine thinking.
+- Single-engine mode works.
+- Games can be saved and reopened.
+- The board operates using actual chess state, not visual-only interactions.
+
+**End this step with a working game against full-strength Stockfish.**
+
+---
+
+## STEP 3/12 — BOT LADDER, STRENGTH SYSTEM AND CALIBRATION
+
+### Objective
+
+Build the complete opponent rating system, rating mapping and calibration functionality.
+
+### A. Bot ladder — F6
+
+Build Screen 2 using the supplied design.
+
+Create the bot ladder with rating bands:
+
+- Beginner.
+- Intermediate.
+- Advanced.
+- Master.
+- Superhuman.
+
+Cover approximately 400 rating through Max.
+
+Each bot must show three rating values:
+
+1. Stockfish rating.
+2. Chess.com equivalent.
+3. FIDE equivalent.
+
+No bot can appear with missing rating equivalents.
+
+Use a single internal Stockfish Elo value as the bot's reference rating.
+
+### B. Dynamic engine strength — F7
+
+At engine startup, read the minimum and maximum supported UCI_Elo values from Stockfish itself.
+
+Never hard-code the engine's supported rating range.
+
+Implement three strength bands.
+
+**Calibrated**
+
+Inside the engine-supported Elo range:
+
+- Enable UCI_LimitStrength.
+- Set UCI_Elo to the desired value.
+- Respect the bot's configured personality.
+
+**Beginner**
+
+Below the engine's minimum:
+
+Implement a weakening layer.
+
+The layer must:
+
+1. Run short MultiPV searches.
+2. Obtain candidate-move evaluations.
+3. Measure evaluation loss relative to the strongest move.
+4. Use a rating-dependent softmax selection process.
+5. Increase move-selection randomness at lower ratings.
+6. Apply rating-dependent blunder probabilities.
+7. Account for position complexity and time pressure.
+8. Introduce rare oversight of one-move threats at the lowest ratings.
+9. Produce realistic thinking-time variation.
+
+Do not simply make the bot choose random legal moves.
+
+**Max**
+
+Above Stockfish's UCI_Elo maximum:
+
+- Use full strength.
+- Use a larger hash where appropriate.
+- Increase available think time.
+- Label it Max rather than inventing an exact unsupported Elo.
+
+### C. Rating mapping
+
+Implement the rating_map database table.
+
+Every bot stores Stockfish Elo as its internal key.
+
+Chess.com and FIDE equivalents are derived from a provisional mapping table.
+
+Implement:
+
+- Provisional mapping data.
+- Interpolation.
+- Mapping lookup.
+- Mapping updates.
+- Mapping export.
+- Mapping import.
+
+Make the seed mapping clearly distinguishable from calibrated values.
+
+### D. Calibration tool — F8
+
+Build the additional native Calibration Tool interface.
+
+Support:
+
+- Bot-versus-bot gauntlets.
+- Reference rating points.
+- Configurable game counts.
+- Results collection.
+- Rating-gap calculations.
+- Recalculation of Chess.com equivalents.
+- Recalculation of FIDE equivalents.
+- Calibration history.
+- Before-and-after comparison.
+
+Implement user anchoring:
+
+Allow a player to enter their Chess.com and FIDE ratings, play a series of calibration games and adjust the mapping so the bots feel appropriate relative to their reference ratings.
+
+### E. Calibration validation
+
+Test the relationship between bot ratings.
+
+A bot intended to be stronger must demonstrate an appropriate performance advantage over a substantially weaker bot across repeated games.
+
+Provide configurable statistical confidence information rather than pretending that a small sample establishes exact ratings.
+
+### Acceptance criteria
+
+- Every bot has three displayed ratings.
+- Strength bands select the correct engine behaviour.
+- UCI_Elo range is discovered dynamically.
+- Beginner bots use the weakening layer.
+- Calibration runs persist.
+- Rating mappings update after calibration.
+- Users can export and import tuned mappings.
+
+**The ladder must represent functional opponents, not cards with fictional strength.**
+
+---
+
+## STEP 4/12 — CUSTOM BOT BUILDER, GAME CONTROLS AND FOUNDATION POLISH
+
+### Objective
+
+Complete bot personalisation, gameplay controls and the core appearance settings.
+
+### A. Custom bot builder — F9
+
+Build Screen 8 using the provided design.
+
+Create a complete custom bot builder.
+
+Support:
+
+- Name.
+- Avatar upload.
+- Avatar cropping.
+- Tagline.
+- Stockfish Elo.
+- Chess.com equivalent rating.
+- FIDE equivalent rating.
+- Opening style.
+- Opening book selection.
+- Aggression.
+- Blunder rate.
+- Thinking speed.
+- Trade preference.
+- Endgame skill.
+- Signature trait.
+
+Implement a live preview.
+
+The three rating equivalents must update as the rating slider changes.
+
+Include:
+
+- Test play.
+- Save bot.
+- Edit existing bot.
+- Duplicate bot.
+- Export bot as JSON.
+- Import bot from JSON.
+- Validation of imported bot settings.
+
+The saved personality parameters must actually influence opponent behaviour.
+
+### B. Opening personalities
+
+Implement initial opening-style support:
+
+- e4 attacker.
+- Gambit lover.
+- Solid d4.
+- Hypermodern.
+
+Support optional signature traits, including opening preferences.
+
+Do not hard-code Chess.com bot names or reuse proprietary Chess.com bot personalities and branding.
+
+### C. Gameplay controls — F10
+
+Complete all controls in Screen 3 and Screen 11.
+
+Implement:
+
+- Time controls.
+- Clock increments.
+- Clock display.
+- Premoves.
+- Takebacks.
+- Resignation.
+- Draw offers.
+- Handicap starting positions.
+- Optional piece removal, including no-queen starts.
+- Board flipping.
+
+All controls must work against every bot.
+
+Clocks must measure actual elapsed time.
+
+Premoves must be validated against the board state when executed.
+
+Takebacks must correctly restore the board, clock and move history.
+
+### D. Bot ladder integration
+
+Finish the interaction between:
+
+- Bot ladder selection.
+- Bot profile.
+- Colour selection.
+- Time control selection.
+- Game creation.
+- Custom bot selection.
+- Gameplay.
+
+### E. Settings foundation
+
+Connect Screen 10 to the actual configuration model.
+
+Add controls for:
+
+- Engine settings.
+- Performance.
+- Board appearance.
+- Piece selection.
+- Sounds.
+- Account settings.
+- Language preferences.
+
+Persist settings between restarts.
+
+### F. Foundation appearance
+
+Ensure the Wood version of the live gameplay screen uses the actual Wood theme tokens, not an independently hard-coded imitation.
+
+Preserve the Royal Black default.
+
+### Acceptance criteria
+
+- Custom bots can be saved, imported and exported.
+- Their actual playing behaviour reflects their settings.
+- All game controls function.
+- Time control and increments work correctly.
+- The settings are persistent.
+- Screens 2, 3, 8, 10 and 11 are connected to real application functionality.
+
+**Phase 1 exit condition: The application must be installable and capable of playing a complete legal game against full-strength Stockfish and calibrated weaker bots.**
+
+---
+
+# PHASE 2 — LIVE COACH, REVIEW, IMPORTS AND INSIGHTS
+
+## STEP 5/12 — LIVE COACH AND MOVE CLASSIFICATION ENGINE
+
+### Objective
+
+Transform the game experience into a proper chess coaching environment.
+
+### A. Live evaluation — F11
+
+Implement real-time engine evaluation.
+
+Support:
+
+- Evaluation bar.
+- Current position evaluation.
+- Optional best-move arrow.
+- MultiPV lines.
+- Toggleable evaluation visibility.
+- Toggleable hint arrow.
+- Evaluation updates after each move.
+
+The evaluation should normally update within one second after a move at default settings.
+
+Use the full-strength coach engine.
+
+### B. Per-move classification — F12
+
+Create the per-move classification pipeline.
+
+Analyse the position before and after the move.
+
+Convert evaluations into win percentages.
+
+Calculate the difference attributable to the player's move.
+
+Store the classification and corresponding engine data.
+
+Show classification indicators on the board's destination squares.
+
+Also display every classified move in the live move report.
+
+Use these categories:
+
+- Brilliant.
+- Great.
+- Best.
+- Excellent.
+- Good.
+- Book.
+- Inaccuracy.
+- Mistake.
+- Miss.
+- Blunder.
+
+Use the specification's initial colours:
+
+- Brilliant: #26C2A3.
+- Great: #5B8BF5.
+- Best: #7BC74D.
+- Excellent: #9BD65C.
+- Good: #A8B5A2.
+- Book: #B08968.
+- Inaccuracy: #F5C542.
+- Mistake: #F28C28.
+- Miss: #E5694F.
+- Blunder: #E5484D.
+
+Keep these as small badges and indicators so royal gold remains dominant.
+
+### C. Coach explanations — F13
+
+Implement rule-based commentary detectors using Stockfish information and shakmaty.
+
+Cover:
+
+- Hanging pieces.
+- Forks.
+- Pins.
+- Skewers.
+- Discovered attacks.
+- Back-rank weaknesses.
+- Mate threats.
+- Missed mate.
+- Trapped pieces.
+- Weak kings.
+- Doubled pawns.
+- Isolated pawns.
+- Passed pawns.
+- Bad bishops.
+- Open-file control.
+- Development leads.
+- Time-trouble losses.
+
+Each generated explanation must reference:
+
+- What happened.
+- The relevant tactical or positional theme.
+- The engine's preferred move.
+- The evaluation swing.
+- The consequence of the played move.
+
+Leave natural-language explanations understandable, not raw UCI output.
+
+At minimum, every Inaccuracy, Mistake, Miss and Blunder must have an explanation and recommended engine move.
+
+### D. Coach strictness — F14
+
+Provide:
+
+- Silent.
+- Blunders only.
+- Full feedback.
+
+Changes must apply during an active game without restarting the application.
+
+### E. Coach interface
+
+Finish Screen 3.
+
+Implement its:
+
+- Moves tab.
+- Coach tab.
+- Lines tab.
+- Evaluation bar.
+- Hint arrow.
+- Move classifications.
+- Opponent and player cards.
+- Game action buttons.
+
+Do the same for Screen 11 using Wood theme.
+
+### Acceptance criteria
+
+- Evaluation is produced by Stockfish.
+- Coach feedback updates during play.
+- Classification is consistent with the review logic.
+- Explanations are available for critical mistakes.
+- Coach strictness changes take effect immediately.
+- Background analysis never freezes the interface.
+
+---
+
+## STEP 6/12 — COMPLETE GAME REVIEW AND FREE ANALYSIS BOARD
+
+### Objective
+
+Implement the full game review engine and unrestricted local chess analysis board.
+
+### A. Per-move analysis pipeline
+
+For each move:
+
+1. Analyse the position before the move.
+2. Analyse the position after the move.
+3. Record both engine evaluations.
+4. Convert evaluations to win percentage.
+5. Calculate win-percentage loss for the side that moved.
+6. Classify the move.
+7. Update move and game accuracy.
+8. Run commentary detectors.
+9. Store the explanation and engine recommendation.
+
+Record the exact engine version, network file and analysis settings.
+
+### B. Win-percentage calculation
+
+Implement the specified formula:
+
+Win% = 50 + 50 × (2 / (1 + e^(-0.00368208 × centipawns)) - 1)
+
+Apply the evaluation from the appropriate side-to-move perspective.
+
+Convert mate scores to 100% and 0% as appropriate.
+
+### C. Accuracy calculation
+
+Implement:
+
+Per-move accuracy = 103.1668 × e^(-0.04354 × winLoss) - 3.1669
+
+Clamp the result between 0 and 100.
+
+Calculate game accuracy using the specified weighted blend of the arithmetic and harmonic means of move accuracies.
+
+Keep the constants configurable.
+
+Do not substitute a different platform's accuracy formula.
+
+### D. Classification logic
+
+Implement tunable classification thresholds.
+
+- Brilliant: best or near-best sacrifice where the position is not already winning.
+- Great: only move that maintains the position or a move that turns the evaluation in the player's favour.
+- Best: engine's top move.
+- Excellent: loss up to 2 percentage points.
+- Good: loss up to 5 percentage points.
+- Inaccuracy: loss up to 10 percentage points.
+- Mistake: loss up to 20 percentage points.
+- Miss: opponent made a tactical or mating opportunity available and it was not taken.
+- Blunder: loss above 20 percentage points.
+
+Resolve overlapping thresholds carefully and consistently.
+
+Store the actual evaluated numbers behind every classification.
+
+### E. Game Review — F15
+
+Build Screen 4 with:
+
+- Chessboard.
+- Move navigation.
+- Evaluation graph.
+- Key moments.
+- Accuracy rings for both players.
+- Classification counts.
+- Detailed move list.
+- Engine analysis lines.
+- Best-move replay.
+- Retry mistake.
+- Batch-review progress pill.
+
+Clicking an evaluation-graph position must navigate to the relevant move.
+Clicking a move must update the board and its analysis panel.
+
+### F. Opening recognition and explorer — F16
+
+Implement opening identification using the local opening data.
+
+Every game should have an ECO code and opening name where identifiable.
+
+Build the local opening explorer into the analysis board.
+
+Show:
+
+- Available moves.
+- Move frequencies.
+- Results.
+- Opening labels.
+- Relevant engine evaluation.
+
+This must work offline.
+
+### G. Free analysis board — F17
+
+Support:
+
+- Free legal move exploration.
+- Variation trees.
+- Multiple analysis branches.
+- FEN import.
+- FEN export.
+- PGN import.
+- PGN export.
+- PGN variations.
+- Board flipping.
+- Engine analysis.
+- Optional tablebase lookups.
+
+PGN round-tripping must preserve variations and annotations.
+
+### H. Retry mistake
+
+Allow the player to return to a mistake position and attempt the best move.
+
+Evaluate the player's attempt and display an explanation.
+
+### Acceptance criteria
+
+- Any stored game can be reviewed.
+- Accuracy is calculated from stored engine results.
+- Classifications are traceable to real analysis.
+- Evaluation graphs navigate correctly.
+- PGN round-tripping preserves variations.
+- FEN handling is correct.
+- Previously reviewed games can be reopened without recalculating them.
+
+---
+
+## STEP 7/12 — CHESS.COM IMPORT, LICHESS IMPORT AND REVIEW QUEUE
+
+### Objective
+
+Implement complete account importing, incremental synchronisation and background batch analysis.
+
+### A. Linked accounts — F20
+
+A profile can link multiple usernames from both platforms.
+
+Support:
+
+- Multiple Chess.com accounts.
+- Multiple Lichess accounts.
+- Account identification.
+- Account removal.
+- Sync history.
+- Last-sync information.
+- Platform-specific game tagging.
+
+Every imported game must be associated with its originating linked account.
+
+### B. Chess.com importer — F18
+
+Use the public Chess.com API.
+
+Implement:
+
+1. Username validation.
+2. Archive-list retrieval.
+3. Monthly archive retrieval.
+4. Oldest-to-newest processing.
+5. Serial requests.
+6. Appropriate User-Agent.
+7. Rate-limit detection.
+8. Backoff and retry.
+9. Player rating history retrieval.
+
+Handle:
+
+- Unknown usernames.
+- Empty archives.
+- Abandoned games.
+- Variant games.
+- Missing information.
+- Network errors.
+
+Store games locally.
+
+Deduplicate games by their platform URL.
+
+Do not redistribute other users' imported game data.
+
+### C. Lichess importer — F19
+
+Use the Lichess public games-export endpoint.
+
+Support streamed PGN or newline-delimited JSON.
+
+Implement filters for:
+
+- Since.
+- Until.
+- Maximum game count.
+- Rated-only.
+- Performance type.
+- Colour.
+- Opening.
+- Time control.
+
+Include optional personal API token configuration in Settings.
+
+Keep tokens local and ensure they never appear in logs.
+
+Stream games directly into the parser and database rather than holding entire archives in memory.
+
+### D. Incremental synchronisation — F21
+
+Only import games newer than the last sync.
+
+Use platform game ID or URL to prevent duplicates.
+
+Syncing the same account repeatedly must not create duplicate games.
+
+### E. Import and review filters — F22
+
+Support:
+
+- Time control.
+- Colour.
+- Result.
+- Opponent rating range.
+- Date range.
+- Opening.
+
+Apply these filters both to imported-game selection and review-queue creation.
+
+### F. Offline storage — F23
+
+All imported PGNs remain stored locally.
+
+Opening, reviewing and analysing imported games must work without the internet.
+
+### G. Background review queue — F24
+
+Build the additional Review Queue Manager interface.
+
+Support:
+
+- Review one selected game.
+- Review a date range.
+- Review all unreviewed games.
+- Queue persistence.
+- Progress indicators.
+- Completion status.
+- Failed-game reporting.
+- Pause.
+- Resume.
+- Cancel.
+
+The queue must survive closing and reopening the application.
+
+### H. Low-CPU review mode — F25
+
+Support:
+
+- One engine thread.
+- Depth cap.
+- Pause and resume.
+- Per-game progress.
+- Current-game priority.
+- Lower-priority batch processing.
+
+Pausing must release CPU resources within approximately one second.
+
+### I. Review caching — F26
+
+Cache using:
+
+- Game ID.
+- Engine version.
+- Network file.
+- Settings hash.
+- Analysis depth or node budget.
+
+Never analyse the same game twice with identical settings unless explicitly requested.
+
+### J. Consistent grading — F27
+
+All imported games and in-app games must use the same local Stockfish review system.
+
+Never combine Chess.com's or Lichess's platform-generated evaluations with local grading.
+
+A game with identical PGN and analysis settings should produce consistent results.
+
+### K. Atomic writes and interruption recovery
+
+A failed import must not leave partially stored games.
+
+Implement pause, cancellation, progress persistence and retry behaviour.
+
+Handle interrupted synchronisation cleanly.
+
+### Acceptance criteria
+
+- Both importers function.
+- Large accounts can be streamed without loading everything into RAM.
+- Synchronisation does not duplicate games.
+- Filtering works.
+- The review queue survives restarts.
+- Pausing releases CPU.
+- All review results are produced by the same local engine.
+
+---
+
+## STEP 8/12 — INSIGHTS, WEAKNESS REPORT AND PLAYER STATISTICS
+
+### Objective
+
+Transform stored games and reviews into meaningful, accurate player statistics.
+
+Complete Screen 6 using the supplied design.
+
+### A. Insights dashboard — F28
+
+Implement stat cards for relevant player performance information.
+
+Include:
+
+- Rating history.
+- Accuracy trend.
+- Win and loss breakdown.
+- White performance.
+- Black performance.
+- Performance by time control.
+- Performance by opening.
+
+Support a platform toggle covering:
+
+- Chess.com.
+- Lichess.
+- In-app games.
+- Combined view where meaningful.
+
+Every chart must be filterable by profile and date range.
+
+Use genuine imported or in-app records.
+
+### B. Rating history
+
+Build rating-history visualisation from the imported account information and stored in-app results.
+
+Avoid mixing ratings from unrelated platforms into one unlabeled series.
+
+Show the selected rating source clearly.
+
+### C. Phase accuracy
+
+Calculate separate accuracy for:
+
+- Opening.
+- Middlegame.
+- Endgame.
+
+Use actual moves and reviewed positions.
+
+Phase accuracy must use actual moves and reviewed positions. Display meaningful comparisons and trends.
+
+### D. Weakness report — F29
+
+Identify:
+
+- Most common mistakes.
+- Tactical themes missed.
+- Endgame types causing lost points.
+- Time-trouble performance.
+- Accuracy by game phase.
+- Recurring positional weaknesses.
+
+Every weakness must link to its source game and position.
+
+The player must be able to navigate from an insight to the relevant review.
+
+### E. Repertoire view — F30
+
+Create separate White and Black repertoire views.
+
+Show:
+
+- Most-played openings.
+- Games played per opening.
+- Score in each opening.
+- Accuracy.
+- The first move that leaves opening theory.
+- The first move where the evaluation begins to fall.
+
+Use the local opening tree.
+
+### F. Practice my mistakes entry — F31
+
+Implement the prominent Practice My Mistakes entry point.
+
+Connect it to the future personalised mistake-puzzle system.
+
+The button must eventually open a training session based on actual mistakes, not generic puzzles.
+
+Prepare the navigation and data interfaces so Step 11 can connect F54 without rewriting the Insights screen.
+
+### G. Data integrity
+
+Every displayed figure must be derived from persisted records.
+
+Do not use fabricated graphs or random example values.
+
+When there is insufficient data, display a proper empty state explaining what is needed.
+
+### H. UI and accessibility improvements
+
+Add appropriate move-list navigation and keyboard access.
+
+Ensure charts, tables and statistic cards remain usable with keyboard navigation.
+
+### Acceptance criteria
+
+- Dashboard figures match database records.
+- Platform filtering works.
+- Date filtering works.
+- Weaknesses link to actual games.
+- Repertoire views work for both colours.
+- The Practice My Mistakes entry point is ready for full integration.
+
+**Phase 2 exit condition: A player can play games, receive explanations, import external games, review them and inspect meaningful personal statistics entirely through the native application.**
+
+---
+
+[END OF SUPPLIED TEXT — Steps 9-12 (Phase 3) were not included in the paste.
+Append them above this marker when provided.]

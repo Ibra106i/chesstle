@@ -1,0 +1,600 @@
+//! Screen 10 — Settings.
+//!
+//! Sections follow the reference. Engine budgets, performance and appearance
+//! are wired to the persisted configuration; sections whose subsystems land in
+//! later steps state that plainly instead of showing dead controls.
+
+use egui::{FontId, RichText, vec2};
+
+use crate::app::shell::page_header;
+use crate::app::{App, Route};
+use crate::assets::fonts;
+use crate::ui::widgets::{self, ButtonKind};
+
+pub fn draw(app: &mut App, ui: &mut egui::Ui) {
+    let theme = app.theme().clone();
+
+    page_header(
+        ui,
+        &theme,
+        "Settings",
+        "Engine, performance, board, pieces, sounds and account.",
+        |ui| {
+            widgets::chip(ui, &theme, "saved automatically", theme.text_dim.c());
+        },
+    );
+
+    // Tab bar persisted per profile.
+    let mut tab = app
+        .db
+        .get_setting(app.active_profile, "ui.settings_tab")
+        .ok()
+        .flatten()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(0);
+    let labels = ["General", "Engine", "Performance", "Appearance", "Account"];
+    if widgets::segmented(ui, &theme, egui::Id::unique("settings-tabs"), &labels, &mut tab) {
+        let _ = app
+            .db
+            .set_setting(app.active_profile, "ui.settings_tab", &tab.to_string());
+    }
+    ui.add_space(16.0);
+
+    match tab {
+        0 => general(app, ui),
+        1 => engine(app, ui),
+        2 => performance(app, ui),
+        3 => appearance(app, ui),
+        _ => account(app, ui),
+    }
+}
+
+fn general(app: &mut App, ui: &mut egui::Ui) {
+    let theme = app.theme().clone();
+    let mut reduce = app.perf.reduced_motion;
+    let mut anim = app.perf.animations;
+
+    widgets::card(ui, &theme, 20.0, |ui| {
+        widgets::section_label(ui, &theme, "Interface");
+        ui.add_space(8.0);
+        if widgets::toggle(ui, &theme, &mut reduce, "Respect reduced motion").changed() {
+            app.perf.reduced_motion = reduce;
+            app.perf.save(&app.db, app.active_profile);
+        }
+        ui.label(
+            RichText::new("Disables non-essential motion. Board and evaluation updates still apply.")
+                .font(FontId::proportional(11.0))
+                .color(theme.text_dim.c()),
+        );
+        ui.add_space(10.0);
+        if widgets::toggle(ui, &theme, &mut anim, "Piece and panel animations").changed() {
+            app.perf.animations = anim;
+            app.perf.save(&app.db, app.active_profile);
+        }
+        ui.add_space(14.0);
+        widgets::divider(ui, &theme);
+        ui.add_space(14.0);
+        widgets::section_label(ui, &theme, "Interface scale");
+        ui.add_space(4.0);
+        let mut scale = ui.ctx().zoom_factor();
+        let readout = format!("{scale:.2}");
+        let resp = widgets::slider(ui, &theme, &mut scale, 0.85..=1.5, 0.05, &readout);
+        if resp.changed() {
+            ui.ctx().set_zoom_factor(scale);
+            let _ = app
+                .db
+                .set_setting(app.active_profile, "ui.zoom", &format!("{scale:.2}"));
+        }
+        ui.label(
+            RichText::new("Scales every panel, board and font together. Text contrast is unaffected.")
+                .font(FontId::proportional(11.0))
+                .color(theme.text_dim.c()),
+        );
+    });
+}
+
+fn engine(app: &mut App, ui: &mut egui::Ui) {
+    let theme = app.theme().clone();
+
+    widgets::card(ui, &theme, 20.0, |ui| {
+        widgets::section_label(ui, &theme, "Stockfish");
+        ui.add_space(8.0);
+        match &app.engine_status {
+            crate::app::EngineStatus::Found { path, label } => {
+                ui.label(RichText::new(label).font(fonts::heading(15.0)).color(theme.text.c()));
+                ui.add_space(4.0);
+                widgets::mono(ui, &theme, path, 11.0, Some(theme.text_dim.c()));
+                ui.add_space(8.0);
+                match app.engine.engine_info() {
+                    Some(info) => {
+                        widgets::chip(
+                            ui,
+                            &theme,
+                            &format!("UCI ready · {} options advertised", app.engine.options().len()),
+                            theme.good.c(),
+                        );
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new(format!(
+                                "{} hash · {} thread(s) · {}",
+                                app.perf.hash_mb,
+                                app.perf.threads,
+                                info.name
+                            ))
+                            .font(FontId::proportional(11.0))
+                            .color(theme.text_dim.c()),
+                        );
+                    }
+                    None => {
+                        widgets::chip(ui, &theme, "connecting…", theme.warn.c());
+                    }
+                }
+            }
+            crate::app::EngineStatus::NotFound(msg) => {
+                ui.label(
+                    RichText::new("No engine binary")
+                        .font(fonts::heading(15.0))
+                        .color(theme.bad.c()),
+                );
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(msg)
+                        .font(FontId::proportional(12.0))
+                        .color(theme.text_dim.c()),
+                );
+            }
+        }
+    });
+
+    ui.add_space(widgets::GAP);
+
+    widgets::card(ui, &theme, 20.0, |ui| {
+        widgets::section_label(ui, &theme, "Analysis budgets");
+        ui.add_space(10.0);
+        ui.label(
+            RichText::new("Hash")
+                .font(FontId::proportional(12.0))
+                .color(theme.text_dim.c()),
+        );
+        let mut hash = app.perf.hash_mb as f32;
+        let readout = format!("{} MB", app.perf.hash_mb);
+        if widgets::slider(ui, &theme, &mut hash, 16.0..=1024.0, 16.0, &readout).changed() {
+            app.perf.hash_mb = hash as u32;
+            app.perf.save(&app.db, app.active_profile);
+        }
+
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new("Threads")
+                .font(FontId::proportional(12.0))
+                .color(theme.text_dim.c()),
+        );
+        let mut threads = app.perf.threads as f32;
+        let readout = format!("{}", app.perf.threads);
+        if widgets::slider(ui, &theme, &mut threads, 1.0..=8.0, 1.0, &readout).changed() {
+            app.perf.threads = threads as u32;
+            app.perf.save(&app.db, app.active_profile);
+        }
+
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new("Depth cap (0 = none)")
+                .font(FontId::proportional(12.0))
+                .color(theme.text_dim.c()),
+        );
+        let mut depth = app.perf.depth_cap as f32;
+        let readout = if app.perf.depth_cap == 0 {
+            "none".to_string()
+        } else {
+            format!("{}", app.perf.depth_cap)
+        };
+        if widgets::slider(ui, &theme, &mut depth, 0.0..=40.0, 1.0, &readout).changed() {
+            app.perf.depth_cap = depth as u32;
+            app.perf.save(&app.db, app.active_profile);
+        }
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new("Budgets apply to the shared engine in Low-end mode and to background review.")
+                .font(FontId::proportional(11.0))
+                .color(theme.text_dim.c()),
+        );
+    });
+}
+
+fn performance(app: &mut App, ui: &mut egui::Ui) {
+    let theme = app.theme().clone();
+    let snap = app.monitor.snapshot();
+    let mut low = app.perf.low_end_mode;
+
+    widgets::card(ui, &theme, 20.0, |ui| {
+        widgets::section_label(ui, &theme, "Low-end mode");
+        ui.add_space(6.0);
+        if widgets::toggle(ui, &theme, &mut low, "Enable low-end mode").changed() {
+            app.perf.low_end_mode = low;
+            if low {
+                app.perf.hash_mb = app.perf.hash_mb.min(32);
+                app.perf.threads = 1;
+                app.perf.animations = false;
+            }
+            app.perf.save(&app.db, app.active_profile);
+            app.toast(
+                if low { "Low-end mode enabled" } else { "Normal mode restored" },
+                false,
+            );
+        }
+        ui.label(
+            RichText::new(
+                "One shared engine, 16–32 MB hash, depth cap, no animations, on-demand repaint, smaller opening tree.",
+            )
+            .font(FontId::proportional(11.5))
+            .color(theme.text_dim.c()),
+        );
+    });
+
+    ui.add_space(widgets::GAP);
+
+    widgets::card(ui, &theme, 20.0, |ui| {
+        widgets::section_label(ui, &theme, "Live measurement");
+        ui.add_space(10.0);
+        if app.monitor.available() && !snap.stale() {
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(RichText::new("RAM in use").font(FontId::proportional(11.0)).color(theme.text_dim.c()));
+                    ui.label(RichText::new(format!("{:.0} MB", snap.ram_used as f64 / 1048576.0))
+                        .font(fonts::mono(20.0)).color(theme.text.c()));
+                });
+                ui.add_space(28.0);
+                ui.vertical(|ui| {
+                    ui.label(RichText::new("System CPU").font(FontId::proportional(11.0)).color(theme.text_dim.c()));
+                    ui.label(RichText::new(format!("{:.0}%", snap.cpu))
+                        .font(fonts::mono(20.0)).color(theme.text.c()));
+                });
+                ui.add_space(28.0);
+                ui.vertical(|ui| {
+                    ui.label(RichText::new("Total").font(FontId::proportional(11.0)).color(theme.text_dim.c()));
+                    ui.label(RichText::new(format!("{:.1} GB", snap.ram_total_gb()))
+                        .font(fonts::mono(20.0)).color(theme.text_dim.c()));
+                });
+            });
+            ui.add_space(8.0);
+            widgets::progress(ui, &theme, snap.ram_pct() / 100.0, 6.0);
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(format!("{:.1}% of physical memory", snap.ram_pct()))
+                    .font(fonts::mono(10.5))
+                    .color(theme.text_dim.c()),
+            );
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(
+                    "These are whole-system figures from the OS, sampled once a second — not the app's private working set.",
+                )
+                .font(FontId::proportional(11.0))
+                .color(theme.text_dim.c()),
+            );
+        } else {
+            ui.label(
+                RichText::new("Metrics sampler unavailable on this system")
+                    .font(FontId::proportional(12.0))
+                    .color(theme.bad.c()),
+            );
+        }
+    });
+
+    ui.add_space(widgets::GAP);
+
+    widgets::card(ui, &theme, 20.0, |ui| {
+        widgets::section_label(ui, &theme, "Configuration summary");
+        ui.add_space(8.0);
+        let rows = [
+            ("Mode", if app.perf.low_end_mode { "Low-end".into() } else { "Normal".into() }),
+            ("Hash", format!("{} MB", app.perf.hash_mb)),
+            ("Threads", app.perf.threads.to_string()),
+            ("Depth cap", if app.perf.depth_cap == 0 { "none".into() } else { app.perf.depth_cap.to_string() }),
+            ("Repaint", if app.perf.repaint_on_demand { "on demand".into() } else { "continuous".into() }),
+        ];
+        for (k, v) in rows {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(k).font(FontId::proportional(12.0)).color(theme.text_dim.c()));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(RichText::new(v).font(fonts::mono(12.0)).color(theme.text.c()));
+                });
+            });
+        }
+    });
+}
+
+fn appearance(app: &mut App, ui: &mut egui::Ui) {
+    let theme = app.theme().clone();
+    widgets::card(ui, &theme, 20.0, |ui| {
+        widgets::section_label(ui, &theme, "Theme preset");
+        ui.add_space(10.0);
+        let names: Vec<String> = app.themes.themes.iter().map(|t| t.name.clone()).collect();
+        let mut active = app.themes.active;
+        let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
+        if widgets::segmented(ui, &theme, egui::Id::unique("theme-preset"), &refs, &mut active) {
+            app.themes.set_active(active);
+            app.themes.apply(ui.ctx());
+            crate::app::persist_theme(&app.db, app.active_profile, &app.themes);
+        }
+        ui.add_space(12.0);
+        ui.label(
+            RichText::new("Royal Black is the default. Wood shares the same gameplay implementation with different tokens.")
+                .font(FontId::proportional(11.5))
+                .color(theme.text_dim.c()),
+        );
+        ui.add_space(12.0);
+        if widgets::button(ui, &theme, "Open theme editor", ButtonKind::Primary).clicked() {
+            app.navigate(Route::ThemeEditor, ui.ctx());
+        }
+    });
+
+    ui.add_space(widgets::GAP);
+
+    widgets::card(ui, &theme, 20.0, |ui| {
+        widgets::section_label(ui, &theme, "Board colours");
+        ui.add_space(6.0);
+        let mut index = crate::theme::BoardSkin::ALL
+            .iter()
+            .position(|s| *s == app.board_skin)
+            .unwrap_or(0);
+        let labels: Vec<&str> = crate::theme::BoardSkin::ALL.iter().map(|s| s.label()).collect();
+        if widgets::segmented(
+            ui,
+            &theme,
+            egui::Id::unique("board-skin"),
+            &labels,
+            &mut index,
+        ) {
+            app.board_skin = crate::theme::BoardSkin::ALL[index];
+            let _ = app
+                .db
+                .set_setting(app.active_profile, "board.skin", app.board_skin.key());
+        }
+        ui.add_space(6.0);
+        // The two square colours the active skin produces, drawn from the same
+        // tokens the board uses.
+        let skin = theme.clone().with_board_skin(app.board_skin);
+        let (r, _) = ui.allocate_exact_size(vec2(120.0, 48.0), egui::Sense::hover());
+        let half = r.width() / 2.0;
+        for (i, c) in [skin.board_light.c(), skin.board_dark.c()].iter().enumerate() {
+            ui.painter().rect_filled(
+                egui::Rect::from_min_size(
+                    egui::pos2(r.left() + half * i as f32, r.top()),
+                    vec2(half, r.height()),
+                ),
+                egui::CornerRadius::same(4),
+                *c,
+            );
+        }
+        ui.label(
+            RichText::new(format!(
+                "{} · light {} · dark {}",
+                app.board_skin.label(),
+                skin.board_light.to_hex(),
+                skin.board_dark.to_hex()
+            ))
+            .font(fonts::mono(10.5))
+            .color(theme.text_dim.c()),
+        );
+    });
+
+    ui.add_space(widgets::GAP);
+
+    widgets::card(ui, &theme, 20.0, |ui| {
+        widgets::section_label(ui, &theme, "Piece set");
+        ui.add_space(6.0);
+        let custom = app.pieces_custom.is_some();
+        ui.label(
+            RichText::new(if custom {
+                "Imported set · 12 SVGs stored in this profile"
+            } else {
+                "Cburnett · 12 bundled SVGs, rendered at any board size"
+            })
+            .font(fonts::heading(13.5))
+            .color(theme.text.c()),
+        );
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(
+                "An imported set must contain wk, wq, wr, wb, wn, wp, bk, bq, br, bb, bn and bp as SVG files.",
+            )
+            .font(FontId::proportional(11.0))
+            .color(theme.text_dim.c()),
+        );
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            if widgets::button(ui, &theme, "Import folder…", ButtonKind::Secondary).clicked() {
+                match import_pieces(app) {
+                    Ok(Some(path)) => app.toast(format!("Piece set imported from {}", path.display()), false),
+                    Ok(None) => {}
+                    Err(e) => app.toast(e, true),
+                }
+            }
+            if custom
+                && widgets::button(ui, &theme, "Reset to Cburnett", ButtonKind::Ghost).clicked()
+            {
+                match app.db.set_bytes(app.active_profile, "pieces.custom", &[]) {
+                    Ok(()) => {
+                        app.pieces_custom = None;
+                        app.pieces_revision = app.pieces_revision.wrapping_add(1);
+                        app.toast("Piece set reset to the bundled Cburnett artwork", false);
+                    }
+                    Err(e) => app.toast(format!("Could not reset the set: {e}"), true),
+                }
+            }
+        });
+        ui.add_space(8.0);
+        widgets::chip(
+            ui,
+            &theme,
+            "GPL-3+ provenance in THIRD-PARTY.md",
+            theme.text_dim.c(),
+        );
+    });
+
+    ui.add_space(widgets::GAP);
+
+    widgets::card(ui, &theme, 20.0, |ui| {
+        widgets::section_label(ui, &theme, "Sounds");
+        ui.add_space(6.0);
+        let mut config = app.sound.config();
+        let mut enabled = config.enabled;
+        if widgets::toggle(ui, &theme, &mut enabled, "Move and game sounds").changed() {
+            config.enabled = enabled;
+            config.save(&app.db, app.active_profile);
+            app.sound.set_config(config);
+        }
+        ui.add_space(6.0);
+        let mut volume = config.volume;
+        let readout = format!("{:.0}%", volume * 100.0);
+        if widgets::slider(ui, &theme, &mut volume, 0.0..=1.0, 0.05, &readout)
+            .changed()
+        {
+            config.volume = volume;
+            config.save(&app.db, app.active_profile);
+            app.sound.set_config(config);
+        }
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new(format!("Output · {}", app.sound.backend_label()))
+                    .font(fonts::mono(10.5))
+                    .color(theme.text_dim.c()),
+            );
+            if widgets::button(ui, &theme, "Play test", ButtonKind::Ghost).clicked() {
+                app.sound.play(crate::sound::SoundKind::Move);
+            }
+        });
+        if !app.sound.available() {
+            ui.label(
+                RichText::new(
+                    "No system audio player was found on PATH, so sounds are silent on this machine.",
+                )
+                .font(FontId::proportional(11.0))
+                .color(theme.warn.c()),
+            );
+        }
+    });
+
+    ui.add_space(widgets::GAP);
+
+    widgets::card(ui, &theme, 20.0, |ui| {
+        widgets::section_label(ui, &theme, "Language");
+        ui.add_space(6.0);
+        let current = app
+            .db
+            .get_setting(app.active_profile, "ui.language")
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| "en".to_string());
+        let mut index = if current == "en" { 0 } else { 0 };
+        if widgets::segmented(ui, &theme, egui::Id::unique("language"), &["English"], &mut index) {
+            let _ = app
+                .db
+                .set_setting(app.active_profile, "ui.language", "en");
+        }
+        ui.label(
+            RichText::new(
+                "English is the only authored interface at this stage; the preference is stored per profile so a translated catalogue can be selected without a schema change.",
+            )
+            .font(FontId::proportional(11.0))
+            .color(theme.text_dim.c()),
+        );
+    });
+}
+
+/// Read a folder of twelve SVGs, validate them, and store the set for this
+/// profile. Returns the folder that was imported, or `None` if cancelled.
+fn import_pieces(app: &mut App) -> Result<Option<std::path::PathBuf>, String> {
+    let Some(dir) = rfd::FileDialog::new()
+        .set_title("Choose a folder with the twelve piece SVGs")
+        .pick_folder()
+    else {
+        return Ok(None);
+    };
+    let mut sources = crate::assets::pieces::PieceSources::new();
+    for key in crate::assets::pieces::KEYS {
+        let path = dir.join(format!("{key}.svg"));
+        let svg = std::fs::read_to_string(&path)
+            .map_err(|_| format!("{key}.svg is missing from {}", dir.display()))?;
+        sources.insert(key.to_string(), svg);
+    }
+    crate::assets::pieces::validate_sources(&sources)?;
+    let json = serde_json::to_vec(&sources)
+        .map_err(|e| format!("Could not encode the piece set: {e}"))?;
+    app.db
+        .set_bytes(app.active_profile, "pieces.custom", &json)
+        .map_err(|e| format!("Could not store the piece set: {e}"))?;
+    app.pieces_custom = Some(sources);
+    app.pieces_revision = app.pieces_revision.wrapping_add(1);
+    Ok(Some(dir))
+}
+
+fn account(app: &mut App, ui: &mut egui::Ui) {
+    let theme = app.theme().clone();
+    let profile = app.active_profile().cloned();
+    let games = profile
+        .as_ref()
+        .and_then(|p| app.db.profile_game_count(p.id).ok())
+        .unwrap_or(0);
+
+    widgets::card(ui, &theme, 20.0, |ui| {
+        widgets::section_label(ui, &theme, "Active profile");
+        ui.add_space(8.0);
+        if let Some(p) = &profile {
+            ui.label(RichText::new(&p.name).font(fonts::heading(17.0)).color(theme.text.c()));
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(format!("{games} stored games · profile id {}", p.id))
+                    .font(fonts::mono(11.0))
+                    .color(theme.text_dim.c()),
+            );
+        }
+        ui.add_space(12.0);
+        ui.horizontal(|ui| {
+            if widgets::button(ui, &theme, "Switch profile", ButtonKind::Secondary).clicked() {
+                app.profile_menu_open = !app.profile_menu_open;
+            }
+            if widgets::button(ui, &theme, "Manage accounts", ButtonKind::Ghost).clicked() {
+                app.navigate(Route::Accounts, ui.ctx());
+            }
+        });
+    });
+
+    ui.add_space(widgets::GAP);
+
+    widgets::card(ui, &theme, 20.0, |ui| {
+        widgets::section_label(ui, &theme, "Lichess token");
+        ui.add_space(8.0);
+        ui.label(
+            RichText::new(
+                "An optional personal API token raises import limits. It is stored locally and never logged.",
+            )
+            .font(FontId::proportional(11.5))
+            .color(theme.text_dim.c()),
+        );
+        ui.add_space(8.0);
+        widgets::chip(ui, &theme, "token field enabled with the Lichess importer", theme.text_dim.c());
+    });
+
+    ui.add_space(widgets::GAP);
+
+    widgets::card(ui, &theme, 20.0, |ui| {
+        widgets::section_label(ui, &theme, "Storage");
+        ui.add_space(6.0);
+        widgets::mono(
+            ui,
+            &theme,
+            &crate::app::data_dir().display().to_string(),
+            11.0,
+            Some(theme.text_dim.c()),
+        );
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new("Database, thumbnails and engine assets live here.")
+                .font(FontId::proportional(11.0))
+                .color(theme.text_dim.c()),
+        );
+    });
+}

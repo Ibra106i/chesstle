@@ -1,0 +1,29 @@
+[package]
+name = "chess-trainer"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.105"
+directories = "6.0.0"
+eframe = { version = "0.38.0", default-features = false, features = ["glow", "default_fonts", "wayland", "x11", "clipboard", "accesskit", "system_fonts"] }
+egui = "0.38.0"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+pgn-reader = "0.29.2"
+png = "0.18.1"
+resvg = "0.51.0"
+rfd = "0.18.0"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+shakmaty = "0.30"
+shakmaty-syzygy = "0.28.1"
+sysinfo = "0.40.5"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+ureq = { version = "3.6.0", default-features = false, features = ["rustls", "json"] }
+
+[lints.cargo]
+# shakmaty-syzygy is part of the specified stack and is wired in with the
+# tablebase work in Step 6; it is intentionally not imported yet.
+unused_dependencies = "allow"

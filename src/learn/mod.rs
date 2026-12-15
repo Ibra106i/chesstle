@@ -1,0 +1,4 @@
+//! Learning: opening recognition, the local opening explorer, and the
+//! lessons the app builds from the player's own games.
+
+pub mod options;

@@ -1,0 +1,2735 @@
+//! Screen 3 and Screen 11 — Live Game, in the active theme.
+//!
+//! One implementation serves both routes: Royal Black and Wood differ only in
+//! theme tokens, never in gameplay code. The opponent's every move is a real
+//! Stockfish search result; nothing on the board is simulated.
+//!
+//! Step 2 scope: a legal game against the full-strength engine, move history,
+//! FEN/SAN, board flipping, reset, PGN export, and saving/reopening games in
+//! the profile's database.
+
+use std::time::Instant;
+
+use egui::{vec2, RichText};
+use shakmaty::{Color, Role, Square};
+
+use crate::app::shell::page_header;
+use crate::app::{App, Route};
+use crate::assets::fonts;
+use crate::assets::pieces::PieceArt;
+use crate::chess_core::{self, Game, PgnTags};
+use crate::engine::{
+    AnalyzeRequest, CandidateSet, EngineEvent, EngineMode, EngineRole, OpeningBook, Rng, Score,
+    StrengthPlan,
+};
+use crate::session::{Clock, Handicap, SessionEnd, TimeControl};
+use crate::sound::SoundKind;
+use crate::ui::board::{self, BoardAction, BoardOverlay, BoardState, Mode};
+use crate::ui::widgets::{self, ButtonKind};
+use crate::review::coach::{
+    pv_san, CoachState, MoveRecord, MoveReport, Strictness, MOVETIME_MS, MULTIPV,
+};
+use crate::review::{self, Classification};
+
+/// The engine accepts a draw offer only when its own search is this close to
+/// level. Anything else is declined with the evaluation it actually reached.
+const DRAW_THRESHOLD_CP: i32 = 50;
+
+/// How the caller wants a new game started.
+pub struct LiveStart {
+    pub colour: Color,
+    pub control: TimeControl,
+    pub handicap: Handicap,
+}
+
+/// The clock as it stood at the start of one of the player's turns, so a
+/// takeback can restore both the position and the time spent on it.
+#[derive(Clone, Copy)]
+struct TurnMark {
+    ply: usize,
+    clock: (i64, i64),
+}
+
+/// Everything the live board owns between frames.
+pub struct LiveGameState {
+    pub game: Game,
+    pub board: BoardState,
+    pieces: PieceArt,
+    /// Which artwork revision the cached textures were rendered from.
+    pieces_rev: Option<u64>,
+    pub player_colour: Color,
+    pub flip: bool,
+    /// Search id of the pending opponent move, so stale results are ignored.
+    opponent_request: Option<u64>,
+    pub thinking: bool,
+    /// Row id once the game has been written to this profile's database.
+    pub saved_id: Option<i64>,
+    pub error: Option<String>,
+    failures: u32,
+    pub started: Instant,
+    /// Multi-PV lines from the current weakened search.
+    candidates: CandidateSet,
+    /// How the current opponent plays. Rebuilt when the bot changes.
+    pub plan: StrengthPlan,
+    /// Which ladder bot the plan belongs to; `None` for the default engine.
+    pub bot_id: Option<i64>,
+    rng: Rng,
+    /// Base time and increment for this game.
+    pub control: TimeControl,
+    pub clock: Clock,
+    pub handicap: Handicap,
+    /// A result the rules cannot express: resignation, timeout, agreed draw.
+    pub session: Option<SessionEnd>,
+    pub confirm_resign: bool,
+    marks: Vec<TurnMark>,
+    /// White-relative score from the opponent's most recent search.
+    last_eval_white: Option<i32>,
+    /// The opponent's opening repertoire, and the style it was built from.
+    book: Option<OpeningBook>,
+    book_key: Option<(String, String)>,
+    /// Live coach: per-ply evaluations, classifications and the note text.
+    pub coach: CoachState,
+    /// Which rail tab is showing: Moves, Coach or Lines.
+    pub rail_tab: usize,
+    /// The headers this game is archived under, fixed when it starts or when a
+    /// stored game is reopened. Saves read these instead of ambient app state,
+    /// so re-saving an archive can never rename its opponent.
+    pub pgn_tags: Option<PgnTags>,
+    /// Plies the reopened archive held when it was loaded. While the line is
+    /// untouched its stored result still describes it, so a save keeps it.
+    pub archived_ply: Option<usize>,
+}
+
+impl LiveGameState {
+    /// A plain White, untimed game against the full-strength engine.
+    pub fn new() -> Self {
+        Self::started(LiveStart {
+            colour: Color::White,
+            control: TimeControl::PRESETS[0].1,
+            handicap: Handicap::default(),
+        })
+    }
+
+    pub fn started(start: LiveStart) -> Self {
+        let mut state = Self {
+            game: Game::new(),
+            board: BoardState::default(),
+            pieces: PieceArt::new(),
+            pieces_rev: None,
+            player_colour: start.colour,
+            flip: start.colour == Color::Black,
+            opponent_request: None,
+            thinking: false,
+            saved_id: None,
+            error: None,
+            failures: 0,
+            started: Instant::now(),
+            candidates: CandidateSet::new(),
+            plan: StrengthPlan::unlimited(64),
+            bot_id: None,
+            rng: Rng::from_entropy(),
+            control: start.control,
+            clock: Clock::new(start.control),
+            handicap: start.handicap,
+            session: None,
+            confirm_resign: false,
+            marks: Vec::new(),
+            last_eval_white: None,
+            book: None,
+            book_key: None,
+            coach: CoachState::new(),
+            rail_tab: 0,
+            pgn_tags: None,
+            archived_ply: None,
+        };
+        state.apply_start();
+        state
+    }
+
+    /// Restart from the game's own handicap position, keeping the opponent,
+    /// the colour and the time control.
+    fn reset(&mut self) {
+        self.apply_start();
+    }
+
+    fn apply_start(&mut self) {
+        self.error = None;
+        let fen = self.handicap.fen();
+        self.game = match Game::from_fen(&fen) {
+            Ok(game) => game,
+            Err(e) => {
+                self.error = Some(format!("this handicap start was rejected: {e}"));
+                Game::new()
+            }
+        };
+        self.board.clear();
+        self.opponent_request = None;
+        self.thinking = false;
+        self.saved_id = None;
+        self.failures = 0;
+        self.started = Instant::now();
+        self.candidates.clear();
+        self.session = None;
+        self.confirm_resign = false;
+        self.marks.clear();
+        self.last_eval_white = None;
+        self.coach.reset();
+        self.clock = Clock::new(self.control);
+        if self.game.end().is_none() {
+            self.clock.start(self.game.turn());
+        }
+        self.mark_turn();
+        self.rng = Rng::from_entropy();
+    }
+
+    pub fn is_player_turn(&self) -> bool {
+        !self.finished() && self.game.turn() == self.player_colour
+    }
+
+    /// True once either the rules or the session has decided the game.
+    pub fn finished(&self) -> bool {
+        self.session.is_some() || self.game.end().is_some()
+    }
+
+    /// The result token, including session results.
+    pub fn result(&self) -> &'static str {
+        match self.session {
+            Some(end) => end.result(),
+            None => self.game.result_token(),
+        }
+    }
+
+    /// The PGN `Termination` value.
+    pub fn termination(&self) -> &'static str {
+        match self.session {
+            Some(SessionEnd::Timeout(_)) => "time forfeit",
+            Some(SessionEnd::Resigned(_)) => "abandoned",
+            _ => "normal",
+        }
+    }
+
+    /// What the board accepts this frame.
+    fn mode(&self) -> Mode {
+        if self.finished() {
+            Mode::Locked
+        } else if self.is_player_turn() {
+            Mode::Play {
+                player: self.player_colour,
+            }
+        } else {
+            Mode::Premove {
+                player: self.player_colour,
+            }
+        }
+    }
+
+    /// 0.0 with plenty of time, 1.0 with the flag about to fall.
+    fn time_pressure(&self) -> f32 {
+        if self.clock.is_untimed() {
+            return 0.0;
+        }
+        let left = self.clock.remaining(self.game.turn()).max(0) as f32;
+        (1.0 - left / 30_000.0).clamp(0.0, 1.0)
+    }
+
+    fn mark_turn(&mut self) {
+        if self.game.turn() != self.player_colour {
+            return;
+        }
+        let ply = self.game.ply();
+        let snapshot = self.clock.snapshot();
+        match self.marks.last_mut() {
+            Some(last) if last.ply == ply => last.clock = snapshot,
+            _ => self.marks.push(TurnMark {
+                ply,
+                clock: snapshot,
+            }),
+        }
+    }
+
+    /// Settle the clocks after a move and describe the sound it makes.
+    fn after_move(&mut self, mover: Color) -> SoundKind {
+        let finished = self.finished();
+        let sound = if finished {
+            SoundKind::GameEnd
+        } else if self.game.is_check() {
+            SoundKind::Check
+        } else if let Some(entry) = self.game.last_entry() {
+            if entry.mv.is_castle() {
+                SoundKind::Castle
+            } else if entry.mv.is_capture() {
+                SoundKind::Capture
+            } else {
+                SoundKind::Move
+            }
+        } else {
+            SoundKind::Move
+        };
+        self.clock.complete_move(mover);
+        if finished {
+            self.clock.stop();
+        } else {
+            self.clock.start(self.game.turn());
+            self.mark_turn();
+        }
+        sound
+    }
+
+    /// Play one of the player's moves, with every session side effect.
+    fn apply_player_move(
+        &mut self,
+        from: Square,
+        to: Square,
+        promotion: Option<Role>,
+    ) -> Result<SoundKind, String> {
+        if !self.is_player_turn() {
+            return Err("it is not your turn".into());
+        }
+        let mv = self.game.find_move(from, to, promotion).ok_or_else(|| {
+            format!("{from} to {to} is not a legal move in this position")
+        })?;
+        let fen_before = self.game.fen();
+        let ply = self.game.ply();
+        let pressure = self.time_pressure() > 0.0;
+        let sacrifice = review::is_sacrifice(self.game.position(), mv);
+        let (played_from, played_to, record) = {
+            let entry = self.game.play(mv).map_err(|e| e.to_string())?;
+            (
+                chess_core::move_from(entry.mv),
+                chess_core::move_to(entry.mv),
+                MoveRecord {
+                    ply,
+                    fen_before,
+                    uci: entry.uci.clone(),
+                    san: entry.san.clone(),
+                    to: chess_core::move_to(entry.mv),
+                    in_book: false,
+                    time_pressure: pressure,
+                    sacrifice,
+                },
+            )
+        };
+        if let (Some(from), Some(to)) = (played_from, played_to) {
+            self.board.note_move(from, to);
+        }
+        self.coach.record(record);
+        self.error = None;
+        self.failures = 0;
+        Ok(self.after_move(self.player_colour))
+    }
+
+    /// Play one legal move through the same path a click takes, so the
+    /// developer screenshot harness shows the coach's real output instead of a
+    /// bare position with no record behind it.
+    pub(crate) fn harness_play(&mut self, from: Square, to: Square) -> Result<SoundKind, String> {
+        self.apply_player_move(from, to, None)
+    }
+
+    /// Play an engine move given in UCI.
+    fn apply_uci_move(&mut self, uci: &str, in_book: bool) -> Result<SoundKind, String> {
+        let mover = self.game.turn();
+        let fen_before = self.game.fen();
+        let ply = self.game.ply();
+        let pressure = self.time_pressure() > 0.0;
+        let sacrifice = chess_core::parse_uci(self.game.position(), uci)
+            .is_some_and(|m| review::is_sacrifice(self.game.position(), m));
+        let (played_from, played_to, record) = {
+            let entry = self
+                .game
+                .play_uci(uci)
+                .map_err(|e| format!("engine move {uci} was rejected: {e}"))?;
+            (
+                chess_core::move_from(entry.mv),
+                chess_core::move_to(entry.mv),
+                MoveRecord {
+                    ply,
+                    fen_before,
+                    uci: entry.uci.clone(),
+                    san: entry.san.clone(),
+                    to: chess_core::move_to(entry.mv),
+                    in_book,
+                    time_pressure: pressure,
+                    sacrifice,
+                },
+            )
+        };
+        if let (Some(from), Some(to)) = (played_from, played_to) {
+            self.board.note_move(from, to);
+        }
+        self.coach.record(record);
+        self.error = None;
+        self.failures = 0;
+        Ok(self.after_move(mover))
+    }
+
+    /// Undo the opponent's reply and the player's last move, restoring the
+    /// clock and the recorded history to that turn.
+    fn takeback(&mut self) -> Result<(), String> {
+        if self.finished() {
+            return Err("the game is already over".into());
+        }
+        if !self.is_player_turn() {
+            return Err("wait for the opponent's reply first".into());
+        }
+        let ply = self.game.ply();
+        let target = ply
+            .checked_sub(2)
+            .ok_or("there is no move to take back yet")?;
+        let mark = self
+            .marks
+            .iter()
+            .rev()
+            .find(|m| m.ply == target)
+            .copied()
+            .ok_or("no saved position to take back to")?;
+        let taken = self.game.take_back(ply - target);
+        if taken != ply - target {
+            return Err("the move history could not be rewound".into());
+        }
+        self.clock.restore(mark.clock);
+        if self.game.end().is_none() {
+            self.clock.start(self.player_colour);
+        }
+        self.marks.retain(|m| m.ply <= target);
+        self.coach.truncate(target);
+        self.board.clear();
+        if let Some(entry) = self.game.last_entry() {
+            if let (Some(from), Some(to)) = (
+                chess_core::move_from(entry.mv),
+                chess_core::move_to(entry.mv),
+            ) {
+                self.board.note_move(from, to);
+            }
+        }
+        self.last_eval_white = None;
+        self.error = None;
+        Ok(())
+    }
+}
+
+pub fn draw(app: &mut App, ui: &mut egui::Ui, wood: bool) {
+    // Screen 11 is the Wood showcase: it reads the shipped Wood preset, not a
+    // hand-tuned copy and not the active theme. Screen 3 follows the active
+    // theme. Gameplay code below is identical for both.
+    let theme = if wood {
+        crate::theme::Theme::wood()
+    } else {
+        app.theme().clone()
+    }
+    .with_board_skin(app.board_skin);
+    if app.live.is_none() {
+        app.live = Some(LiveGameState::new());
+    }
+    sync_pieces(app);
+    sync_coach_settings(app);
+    handle_engine_events(app);
+    check_clock(app);
+    resolve_premove(app);
+    start_opponent_if_needed(app);
+    start_coach_if_needed(app);
+
+    let opponent = app.engine.engine_info().map(|i| i.name.clone());
+    let (colour, control, handicap) = app
+        .live
+        .as_ref()
+        .map(|s| (s.player_colour, s.control, s.handicap))
+        .unwrap_or((Color::White, TimeControl::PRESETS[0].1, Handicap::default()));
+    let mut detail = format!(
+        "You play {} · {} · {} theme · moves saved to this profile",
+        colour_name(colour),
+        control.label(),
+        theme.name
+    );
+    if !handicap.is_none() {
+        detail = format!("{detail} · {}", handicap.summary());
+    }
+    let title = if wood { "Live Game · Wood" } else { "Live Game" };
+    let subtitle = match &app.opponent {
+        Some(bot) => format!("{} · {} · {detail}", bot.name, bot.band().label()),
+        None => match &opponent {
+            Some(name) => format!("{name} · full strength · {detail}"),
+            None => format!("waiting for the engine · {detail}"),
+        },
+    };
+
+    page_header(ui, &theme, title, &subtitle, |ui| {
+        if widgets::button(ui, &theme, "New game", ButtonKind::Primary).clicked() {
+            let bot = app.opponent.clone();
+            app.open_game_setup(bot, ui.ctx());
+        }
+        if widgets::button(ui, &theme, "Copy PGN", ButtonKind::Secondary).clicked() {
+            let pgn = current_pgn(app);
+            ui.ctx().copy_text(pgn);
+            app.toast("PGN copied to clipboard", false);
+        }
+        if widgets::button(ui, &theme, "Export PGN", ButtonKind::Secondary).clicked() {
+            export_pgn(app, ui);
+        }
+    });
+
+    // The board takes the height it needs; the right rail stays readable at
+    // 1080 px and above, matching the reference proportions.
+    let total_w = ui.available_width();
+    let rail_w = (total_w * 0.30).clamp(300.0, 380.0);
+    let left_w = (total_w - rail_w - widgets::GAP).max(320.0);
+    let body_h = (ui.available_height() - 10.0).max(440.0);
+    // Measured chrome around the square: chips above, status and FEN below,
+    // plus card padding, total 136 px. Sizing against it keeps the whole card
+    // visible instead of clipping the FEN into the footer.
+    let board_side = (left_w.min(body_h - 146.0)).clamp(240.0, 820.0);
+
+    let mut action = None;
+    let mut command = None;
+    ui.horizontal_top(|ui| {
+        ui.vertical(|ui| {
+            ui.set_width(left_w);
+            board_card(app, ui, &theme, board_side, &mut action);
+        });
+        ui.add_space(widgets::GAP);
+        ui.vertical(|ui| {
+            ui.set_width(rail_w);
+            players_card(app, ui, &theme, &opponent);
+            ui.add_space(widgets::GAP);
+            command = game_card(app, ui, &theme);
+            ui.add_space(widgets::GAP);
+            analysis_card(app, ui, &theme);
+            ui.add_space(widgets::GAP);
+            saved_card(app, ui, &theme);
+        });
+    });
+
+    if let Some(action) = action {
+        match action {
+            BoardAction::Move {
+                from,
+                to,
+                promotion,
+            } => {
+                play_player_move(app, from, to, promotion);
+            }
+            // The promotion picker below the board completes this action.
+            BoardAction::Promote { .. } => {}
+        }
+    }
+
+    if let Some(command) = command {
+        match command {
+            GameCommand::Resign => {
+                let colour = app
+                    .live
+                    .as_ref()
+                    .map(|s| s.player_colour)
+                    .unwrap_or(Color::White);
+                end_session(app, SessionEnd::Resigned(colour));
+            }
+            GameCommand::Draw => offer_draw(app),
+            GameCommand::Takeback => take_back(app),
+        }
+    }
+
+    // A pending promotion is drawn here so the picker can borrow the state.
+    let promotion = app
+        .live
+        .as_ref()
+        .and_then(|s| s.board.pending_promotion);
+    if let Some((from, to)) = promotion {
+        let theme = theme.clone();
+        let chosen = {
+            let state = app.live.as_mut().expect("live game state exists");
+            widgets::card(ui, &theme, 10.0, |ui| {
+                ui.horizontal(|ui| {
+                    widgets::section_label(ui, &theme, "Promote to");
+                    board::promotion_picker(
+                        ui,
+                        &theme,
+                        &mut state.pieces,
+                        state.game.turn(),
+                        44.0,
+                    )
+                })
+                .inner
+            })
+        };
+        if let Some(role) = chosen {
+            if let Some(state) = app.live.as_mut() {
+                state.board.pending_promotion = None;
+            }
+            play_player_move(app, from, to, Some(role));
+        }
+    }
+
+    autosave_if_finished(app);
+}
+
+/// What the game card asked the caller to do after its buttons are drawn.
+enum GameCommand {
+    Resign,
+    Draw,
+    Takeback,
+}
+
+/// Re-render the board's piece textures when the profile changed its set.
+fn sync_pieces(app: &mut App) {
+    let Some(state) = app.live.as_mut() else {
+        return;
+    };
+    if state.pieces_rev != Some(app.pieces_revision) {
+        state.pieces.set_sources(app.pieces_custom.clone());
+        state.pieces_rev = Some(app.pieces_revision);
+    }
+}
+
+/// End the game for a reason the rules cannot express.
+fn end_session(app: &mut App, end: SessionEnd) {
+    app.engine.stop(EngineRole::Opponent);
+    let label = end.label();
+    if let Some(state) = app.live.as_mut() {
+        if state.session.is_some() {
+            return;
+        }
+        state.opponent_request = None;
+        state.thinking = false;
+        state.candidates.clear();
+        state.clock.stop();
+        state.session = Some(end);
+        state.confirm_resign = false;
+    }
+    app.sound.play(SoundKind::GameEnd);
+    app.toast(label, false);
+}
+
+/// The side to move has run out of time, if any.
+fn check_clock(app: &mut App) {
+    let flagged = app.live.as_ref().and_then(|s| {
+        if s.finished() {
+            return None;
+        }
+        s.clock.flagged(s.game.turn())
+    });
+    if let Some(side) = flagged {
+        end_session(app, SessionEnd::Timeout(side));
+    }
+}
+
+/// Execute a queued premove once it is the player's turn again.
+///
+/// The pair was never validated, so it is looked up now. When it is not legal
+/// in the new position it is discarded silently, which is the only honest
+/// reading of a queued move.
+fn resolve_premove(app: &mut App) {
+    let queued = app.live.as_mut().and_then(|s| {
+        if s.finished() || !s.is_player_turn() {
+            return None;
+        }
+        s.board.premove.take()
+    });
+    let Some((from, to)) = queued else {
+        return;
+    };
+    let mut sound = None;
+    let mut discarded = false;
+    if let Some(state) = app.live.as_mut() {
+        let promotion = if state.game.find_move(from, to, Some(Role::Queen)).is_some() {
+            Some(Role::Queen)
+        } else if state.game.find_move(from, to, None).is_some() {
+            None
+        } else {
+            discarded = true;
+            None
+        };
+        if !discarded {
+            match state.apply_player_move(from, to, promotion) {
+                Ok(played) => sound = Some(played),
+                Err(_) => discarded = true,
+            }
+        }
+    }
+    if let Some(sound) = sound {
+        app.sound.play(sound);
+    }
+    if discarded {
+        app.toast("Premove discarded — it is not legal in the new position", false);
+    }
+}
+
+/// Offer a draw to the opponent. The engine decides from the evaluation its
+/// own search reached: level positions are agreed, anything else is declined.
+fn offer_draw(app: &mut App) {
+    let (finished, player_turn, eval, name) = {
+        let Some(state) = app.live.as_ref() else {
+            return;
+        };
+        (
+            state.finished(),
+            state.is_player_turn(),
+            state.last_eval_white,
+            app.opponent
+                .as_ref()
+                .map(|b| b.name.clone())
+                .unwrap_or_else(|| "Stockfish".into()),
+        )
+    };
+    if finished {
+        return;
+    }
+    if !player_turn {
+        app.toast("Offer a draw on your own turn", true);
+        return;
+    }
+    let Some(cp) = eval else {
+        app.toast(
+            "The opponent has not evaluated this position yet; play a move first",
+            true,
+        );
+        return;
+    };
+    if cp.abs() <= DRAW_THRESHOLD_CP {
+        end_session(app, SessionEnd::DrawAgreed);
+    } else {
+        app.toast(
+            format!(
+                "{name} declines the draw — its last search evaluated the position at {:+.2}",
+                cp as f32 / 100.0
+            ),
+            false,
+        );
+    }
+}
+
+/// Take back the player's last move and the opponent's reply.
+fn take_back(app: &mut App) {
+    let saved = app.live.as_ref().and_then(|s| s.saved_id);
+    let outcome = app.live.as_mut().map(|s| s.takeback());
+    match outcome {
+        Some(Ok(())) => {
+            if saved.is_some() {
+                save_current(app);
+            }
+            app.toast("Took back the last two plies", false);
+        }
+        Some(Err(e)) => app.toast(e, true),
+        None => {}
+    }
+}
+
+fn board_card(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    theme: &crate::theme::Theme,
+    side: f32,
+    action: &mut Option<BoardAction>,
+) {
+    let state = app.live.as_mut().expect("live game state exists");
+    let mode = state.mode();
+    let overlay = coach_overlay(state);
+    let opponent_pending = !state.finished() && !state.is_player_turn();
+    let mut reset_pending = false;
+
+    widgets::card(ui, theme, 14.0, |ui| {
+        let mut flip_now = false;
+        ui.horizontal(|ui| {
+            widgets::chip(
+                ui,
+                theme,
+                &format!(
+                    "{} · {}",
+                    state.control.label(),
+                    if state.bot_id.is_some() {
+                        "Ladder game"
+                    } else {
+                        "Engine game"
+                    }
+                ),
+                theme.text_dim.c(),
+            );
+            if state.coach.show_eval {
+                if let Some(text) = eval_chip(state) {
+                    widgets::chip(ui, theme, &text, theme.accent.c());
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let move_number = state.game.ply() / 2 + 1;
+                widgets::chip(
+                    ui,
+                    theme,
+                    &format!("move {move_number} · {}", state.result()),
+                    theme.accent.c(),
+                );
+                if widgets::button(ui, theme, "Reset", ButtonKind::Ghost).clicked() {
+                    reset_pending = true;
+                }
+                if widgets::button(ui, theme, "⇅ Flip", ButtonKind::Ghost).clicked() {
+                    flip_now = true;
+                }
+            });
+        });
+        if flip_now {
+            state.flip = !state.flip;
+        }
+        ui.add_space(8.0);
+
+        let size = side.min(ui.available_width()).max(240.0);
+        let show_eval_bar = state.coach.show_eval
+            && state
+                .coach
+                .eval_at(state.game.ply())
+                .and_then(|e| e.score())
+                .is_some();
+        let bar_w = if show_eval_bar { 16.0 } else { 0.0 };
+        let row_w = size + if show_eval_bar { bar_w + 6.0 } else { 0.0 };
+        ui.horizontal(|ui| {
+            let pad = ((ui.available_width() - row_w) * 0.5).max(0.0);
+            ui.add_space(pad);
+            if show_eval_bar {
+                eval_bar(ui, theme, state, size);
+                ui.add_space(6.0);
+            }
+            let (_, got) = board::show(
+                ui,
+                theme,
+                &mut state.pieces,
+                &state.game,
+                state.flip,
+                size,
+                &mut state.board,
+                &overlay,
+                mode,
+            );
+            if got.is_some() {
+                *action = got;
+            }
+        });
+
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            let status = status_line(state);
+            let colour = if state.error.is_some() {
+                theme.bad.c()
+            } else if state.session.is_some() {
+                theme.warn.c()
+            } else if state.game.is_check() {
+                theme.warn.c()
+            } else {
+                theme.text.c()
+            };
+            ui.label(RichText::new(status).font(fonts::heading(12.5)).color(colour));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if opponent_pending {
+                    ui.spinner();
+                }
+            });
+        });
+        if let Some(err) = &state.error {
+            ui.label(
+                RichText::new(err)
+                    .font(egui::FontId::proportional(11.5))
+                    .color(theme.bad.c()),
+            );
+        }
+
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(state.game.fen())
+                .font(fonts::mono(10.5))
+                .color(theme.text_dim.c()),
+        );
+    });
+    if reset_pending {
+        reset_game(app);
+        *action = None;
+    }
+}
+
+fn players_card(
+    app: &App,
+    ui: &mut egui::Ui,
+    theme: &crate::theme::Theme,
+    opponent: &Option<String>,
+) {
+    let state = app.live.as_ref().expect("live game state exists");
+    let player = app
+        .active_profile()
+        .map(|p| p.name.clone())
+        .unwrap_or_else(|| "Player".into());
+    let engine_name = app
+        .opponent
+        .as_ref()
+        .map(|b| b.name.clone())
+        .or_else(|| opponent.clone())
+        .unwrap_or_else(|| "Stockfish".into());
+    let engine_detail = detail_for(app);
+    let engine_colour = if state.player_colour == Color::White {
+        Color::Black
+    } else {
+        Color::White
+    };
+    let timed = !state.clock.is_untimed();
+    let engine_to_move = !state.finished() && state.game.turn() == engine_colour;
+    let player_to_move = !state.finished() && state.game.turn() == state.player_colour;
+    let clock = |colour: Color| {
+        if timed {
+            Some(state.clock.display(colour))
+        } else {
+            None
+        }
+    };
+    let player_clock = clock(state.player_colour);
+    let engine_clock = clock(engine_colour);
+    let player_flagged = timed && state.clock.remaining(state.player_colour) <= 0;
+    let engine_flagged = timed && state.clock.remaining(engine_colour) <= 0;
+
+    widgets::card(ui, theme, 14.0, |ui| {
+        if state.flip {
+            player_row(
+                ui,
+                theme,
+                &player,
+                "You",
+                player_to_move,
+                player_clock.as_deref(),
+                player_flagged,
+            );
+            ui.add_space(8.0);
+            widgets::divider(ui, theme);
+            ui.add_space(8.0);
+            player_row(
+                ui,
+                theme,
+                &engine_name,
+                &engine_detail,
+                engine_to_move,
+                engine_clock.as_deref(),
+                engine_flagged,
+            );
+        } else {
+            player_row(
+                ui,
+                theme,
+                &engine_name,
+                &engine_detail,
+                engine_to_move,
+                engine_clock.as_deref(),
+                engine_flagged,
+            );
+            ui.add_space(8.0);
+            widgets::divider(ui, theme);
+            ui.add_space(8.0);
+            player_row(
+                ui,
+                theme,
+                &player,
+                "You",
+                player_to_move,
+                player_clock.as_deref(),
+                player_flagged,
+            );
+        }
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new(format!(
+                "{} played · {}",
+                ply_label(state.game.ply()),
+                state.control.label()
+            ))
+            .font(fonts::mono(10.5))
+            .color(theme.text_dim.c()),
+        );
+    });
+}
+
+/// The engine's identity line: all three ratings when a ladder bot is faced,
+/// otherwise plain identification. Nothing here invents a fourth number.
+fn detail_for(app: &App) -> String {
+    match &app.opponent {
+        Some(bot) => format!(
+            "SF {} · Chess.com {} · FIDE {}{}",
+            bot.stockfish_label(),
+            bot.chesscom,
+            bot.fide,
+            if bot.calibrated { " · calibrated" } else { "" }
+        ),
+        None => app
+            .engine
+            .engine_info()
+            .map(|i| format!("{} · full strength", i.name))
+            .unwrap_or_else(|| "waiting for the engine".into()),
+    }
+}
+
+fn player_row(
+    ui: &mut egui::Ui,
+    theme: &crate::theme::Theme,
+    name: &str,
+    detail: &str,
+    to_move: bool,
+    time: Option<&str>,
+    flagged: bool,
+) {
+    ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(vec2(30.0, 30.0), egui::Sense::hover());
+        ui.painter()
+            .circle_filled(rect.center(), 14.0, theme.accent.with_alpha(24));
+        ui.painter().circle_stroke(
+            rect.center(),
+            14.0,
+            egui::Stroke::new(1.0, theme.accent.with_alpha(120)),
+        );
+        let initials: String = name
+            .split_whitespace()
+            .filter_map(|w| w.chars().find(|c| c.is_alphabetic()))
+            .take(2)
+            .collect();
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            initials.to_uppercase(),
+            fonts::heading(11.0),
+            theme.accent.c(),
+        );
+        ui.vertical(|ui| {
+            ui.label(
+                RichText::new(name)
+                    .font(fonts::heading(13.0))
+                    .color(theme.text.c()),
+            );
+            ui.label(
+                RichText::new(detail)
+                    .font(fonts::mono(9.5))
+                    .color(theme.text_dim.c()),
+            );
+            ui.label(
+                RichText::new(if to_move { "To move" } else { "Waiting" })
+                    .font(egui::FontId::proportional(10.5))
+                    .color(if to_move { theme.accent.c() } else { theme.text_dim.c() }),
+            );
+        });
+        if let Some(time) = time {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let colour = if flagged {
+                    theme.bad.c()
+                } else if to_move {
+                    theme.accent.c()
+                } else {
+                    theme.text_dim.c()
+                };
+                ui.label(RichText::new(time).font(fonts::mono(17.0)).color(colour));
+            });
+        }
+    });
+}
+
+fn game_card(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    theme: &crate::theme::Theme,
+) -> Option<GameCommand> {
+    let (ply, saved, plan, book, session, finished, player_turn, can_takeback, confirm) = {
+        let state = app.live.as_ref().expect("live game state exists");
+        (
+            state.game.ply(),
+            state.saved_id,
+            state.plan.mechanism(),
+            state
+                .book
+                .as_ref()
+                .filter(|b| !b.is_empty())
+                .map(|b| b.title),
+            state.session,
+            state.finished(),
+            state.is_player_turn(),
+            state.game.ply() >= 2,
+            state.confirm_resign,
+        )
+    };
+
+    let mut command = None;
+    let mut confirm_resign = confirm;
+    let mut resign_now = false;
+
+    widgets::card(ui, theme, 14.0, |ui| {
+        ui.horizontal(|ui| {
+            widgets::section_label(ui, theme, "This game");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                widgets::chip(ui, theme, &format!("ply {ply}"), theme.text_dim.c());
+            });
+        });
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new(plan)
+                .font(fonts::mono(10.0))
+                .color(theme.text_dim.c()),
+        );
+        if let Some(title) = book {
+            // The repertoire the opponent is actually rehearsing.
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new(format!("Book · {title}"))
+                    .font(fonts::mono(10.0))
+                    .color(theme.text_dim.c()),
+            );
+        }
+        ui.add_space(2.0);
+        ui.label(
+            RichText::new(match saved {
+                Some(id) => format!("Saved · game #{id}"),
+                None if ply > 0 => "Unsaved · saves when the game ends".to_string(),
+                None => "No moves yet".to_string(),
+            })
+            .font(fonts::mono(10.5))
+            .color(theme.text_dim.c()),
+        );
+        if let Some(session) = session {
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(format!("Result · {}", session.label()))
+                    .font(fonts::mono(11.0))
+                    .color(theme.warn.c()),
+            );
+        }
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            if widgets::button(ui, theme, "Save game now", ButtonKind::Secondary).clicked() {
+                save_current(app);
+            }
+            if can_takeback
+                && widgets::button(ui, theme, "Take back", ButtonKind::Ghost).clicked()
+            {
+                command = Some(GameCommand::Takeback);
+            }
+            if !finished
+                && player_turn
+                && widgets::button(ui, theme, "Offer draw", ButtonKind::Ghost).clicked()
+            {
+                command = Some(GameCommand::Draw);
+            }
+            if !finished {
+                if confirm_resign {
+                    if widgets::button(ui, theme, "Resign now", ButtonKind::Danger).clicked() {
+                        resign_now = true;
+                        confirm_resign = false;
+                    }
+                    if widgets::button(ui, theme, "Keep playing", ButtonKind::Ghost).clicked() {
+                        confirm_resign = false;
+                    }
+                } else if widgets::button(ui, theme, "Resign", ButtonKind::Secondary).clicked() {
+                    confirm_resign = true;
+                }
+            }
+        });
+        if confirm_resign && !finished {
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new("Resigning ends the game immediately. There is no undo.")
+                    .font(egui::FontId::proportional(11.0))
+                    .color(theme.bad.c()),
+            );
+        }
+    });
+
+    if let Some(state) = app.live.as_mut() {
+        state.confirm_resign = confirm_resign;
+    }
+    if resign_now {
+        command = Some(GameCommand::Resign);
+    }
+    command
+}
+
+/// The rail's analysis card: Moves, Coach and Lines.
+fn analysis_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme) {
+    let Some(state) = app.live.as_ref() else {
+        return;
+    };
+    let mut tab = state.rail_tab;
+    let mut strict = state.coach.strictness;
+    let mut show_eval = state.coach.show_eval;
+    let mut show_arrow = state.coach.show_arrow;
+    let mut changed = false;
+    let mut strict_changed = false;
+    let analysing = state.coach.analysing;
+    let depth = state.coach.eval_at(state.game.ply()).map(|e| e.depth);
+    let graded = state.coach.graded_count();
+
+    widgets::card(ui, theme, 12.0, |ui| {
+        widgets::segmented(
+            ui,
+            theme,
+            ui.scope_id().with("rail-tabs"),
+            &["Moves", "Coach", "Lines"],
+            &mut tab,
+        );
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            if toggle_chip(ui, theme, "Eval", show_eval) {
+                show_eval = !show_eval;
+                changed = true;
+            }
+            ui.add_space(4.0);
+            if toggle_chip(ui, theme, "Arrow", show_arrow) {
+                show_arrow = !show_arrow;
+                changed = true;
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if analysing {
+                    ui.spinner();
+                }
+                let label = match depth {
+                    Some(d) => format!("depth {d}"),
+                    None => "no eval".into(),
+                };
+                widgets::chip(ui, theme, &label, theme.text_dim.c());
+                if graded > 0 {
+                    widgets::chip(
+                        ui,
+                        theme,
+                        &format!("{graded} graded"),
+                        theme.text_dim.c(),
+                    );
+                }
+            });
+        });
+        ui.add_space(4.0);
+        match tab {
+            0 => moves_tab(app, ui, theme),
+            1 => coach_tab(app, ui, theme, &mut strict, &mut strict_changed),
+            _ => lines_tab(app, ui, theme, analysing),
+        }
+    });
+
+    if let Some(state) = app.live.as_mut() {
+        state.rail_tab = tab;
+        state.coach.strictness = strict;
+        state.coach.show_eval = show_eval;
+        state.coach.show_arrow = show_arrow;
+    }
+    if changed || strict_changed {
+        save_coach_settings(app);
+    }
+}
+
+/// Every move, with the badge of its classification where one exists.
+fn moves_tab(app: &App, ui: &mut egui::Ui, theme: &crate::theme::Theme) {
+    let Some(state) = app.live.as_ref() else {
+        return;
+    };
+    let pairs = state.game.move_pairs();
+    if pairs.is_empty() {
+        ui.label(
+            RichText::new("Make a move to start the game.")
+                .font(egui::FontId::proportional(11.5))
+                .color(theme.text_dim.c()),
+        );
+        return;
+    }
+    egui::ScrollArea::vertical()
+        .id_salt("live-moves")
+        .max_height(310.0)
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            egui::Grid::new("live-move-grid")
+                .num_columns(3)
+                .spacing([10.0, 3.0])
+                .show(ui, |ui| {
+                    for (n, white, black) in pairs {
+                        ui.label(
+                            RichText::new(format!("{n}."))
+                                .font(fonts::mono(11.0))
+                                .color(theme.text_dim.c()),
+                        );
+                        let base = (n as usize - 1) * 2;
+                        move_cell(ui, theme, white, state.coach.report_at(base));
+                        move_cell(ui, theme, black, state.coach.report_at(base + 1));
+                        ui.end_row();
+                    }
+                });
+        });
+}
+
+fn move_cell(
+    ui: &mut egui::Ui,
+    theme: &crate::theme::Theme,
+    entry: Option<&chess_core::Entry>,
+    report: Option<&MoveReport>,
+) {
+    match entry {
+        None => {
+            ui.label(" ");
+        }
+        Some(entry) => {
+            ui.horizontal(|ui| {
+                ui.set_min_width(86.0);
+                let san = ui.label(
+                    RichText::new(&entry.san)
+                        .font(fonts::mono(11.5))
+                        .color(theme.text.c()),
+                );
+                if let Some(report) = report {
+                    san.on_hover_ui(|ui| report_tooltip(ui, theme, report));
+                    if !report.class.symbol().is_empty() {
+                        let badge = ui.label(
+                            RichText::new(report.class.symbol())
+                                .font(fonts::heading(10.5))
+                                .color(class_colour(report.class)),
+                        );
+                        badge.on_hover_ui(|ui| report_tooltip(ui, theme, report));
+                    }
+                }
+            });
+        }
+    }
+}
+
+/// What the coach knew about one move: both evaluations, what the move cost
+/// and what Stockfish would have played instead.
+fn report_tooltip(ui: &mut egui::Ui, theme: &crate::theme::Theme, report: &MoveReport) {
+    // Both stored scores are from the mover's own point of view.
+    let mover = if report.ply % 2 == 0 {
+        Color::White
+    } else {
+        Color::Black
+    };
+    ui.label(
+        RichText::new(format!(
+            "{} · {}",
+            report.note.classification.label(),
+            colour_name(mover)
+        ))
+        .font(fonts::heading(11.0))
+        .color(class_colour(report.class)),
+    );
+    ui.label(
+        RichText::new(format!(
+            "{} → {}",
+            score_text(report.eval_before, mover),
+            score_text(report.eval_after, mover)
+        ))
+        .font(fonts::mono(10.5))
+        .color(theme.text.c()),
+    );
+    if report.note.loss_pct >= 0.5 {
+        ui.label(
+            RichText::new(format!(
+                "Cost {:.0}% of the expected score",
+                report.note.loss_pct
+            ))
+            .font(egui::FontId::proportional(10.5))
+            .color(theme.text_dim.c()),
+        );
+    }
+    if let Some(engine) = &report.note.engine {
+        ui.label(
+            RichText::new(engine)
+                .font(egui::FontId::proportional(10.5))
+                .color(theme.text_dim.c()),
+        );
+    }
+}
+
+/// The coach's notes, newest first, filtered by the chosen strictness.
+fn coach_tab(
+    app: &App,
+    ui: &mut egui::Ui,
+    theme: &crate::theme::Theme,
+    strict: &mut Strictness,
+    changed: &mut bool,
+) {
+    let mut index = Strictness::ALL
+        .iter()
+        .position(|s| s == strict)
+        .unwrap_or(2);
+    if widgets::segmented(
+        ui,
+        theme,
+        ui.scope_id().with("coach-strictness"),
+        &["Silent", "Blunders", "Full"],
+        &mut index,
+    ) {
+        *strict = Strictness::ALL[index];
+        *changed = true;
+    }
+    ui.add_space(2.0);
+    ui.horizontal(|ui| {
+        widgets::chip(ui, theme, strict.label(), theme.accent.c());
+        ui.label(
+            RichText::new(strict.description())
+                .font(egui::FontId::proportional(10.5))
+                .color(theme.text_dim.c()),
+        );
+    });
+
+    let Some(state) = app.live.as_ref() else {
+        return;
+    };
+    if let Some(err) = &state.coach.last_error {
+        ui.add_space(3.0);
+        ui.label(
+            RichText::new(err)
+                .font(egui::FontId::proportional(11.0))
+                .color(theme.bad.c()),
+        );
+    }
+    if *strict == Strictness::Silent {
+        return;
+    }
+    ui.add_space(6.0);
+    let notes: Vec<&MoveReport> = state
+        .coach
+        .reports()
+        .rev()
+        .filter(|r| strict.shows(r.class))
+        .collect();
+    if notes.is_empty() {
+        ui.label(
+            RichText::new(if state.coach.analysing {
+                "Analysing this position…"
+            } else {
+                "Nothing to flag yet."
+            })
+            .font(egui::FontId::proportional(11.5))
+            .color(theme.text_dim.c()),
+        );
+        return;
+    }
+    egui::ScrollArea::vertical()
+        .id_salt("live-coach")
+        .max_height(330.0)
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            for report in notes {
+                ui.horizontal(|ui| {
+                    widgets::chip(
+                        ui,
+                        theme,
+                        &format!("{} {}", report.class.symbol(), report.class.label()),
+                        class_colour(report.class),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(format!("{} {}", report.move_label(), report.san))
+                                .font(fonts::mono(11.0))
+                                .color(theme.text.c()),
+                        );
+                    });
+                });
+                ui.horizontal(|ui| {
+                    if let Some(primary) = report.note.primary {
+                        widgets::chip(ui, theme, primary.label(), theme.text_dim.c());
+                    }
+                    let others: Vec<&str> = report
+                        .note
+                        .observations
+                        .iter()
+                        .skip(1)
+                        .map(|o| o.theme.label())
+                        .take(3)
+                        .collect();
+                    if !others.is_empty() {
+                        ui.label(
+                            RichText::new(others.join(" · "))
+                                .font(egui::FontId::proportional(10.0))
+                                .color(theme.text_dim.c()),
+                        );
+                    }
+                });
+                ui.add_space(3.0);
+                for (i, paragraph) in report.note.paragraphs().iter().enumerate() {
+                    let colour = if i == 0 { theme.text.c() } else { theme.text_dim.c() };
+                    ui.label(
+                        RichText::new(paragraph)
+                            .font(egui::FontId::proportional(11.0))
+                            .color(colour),
+                    );
+                }
+                ui.add_space(6.0);
+                widgets::divider(ui, theme);
+            }
+        });
+}
+
+/// MultiPV lines for the position on the board, with the principal variation
+/// played out in SAN.
+fn lines_tab(app: &App, ui: &mut egui::Ui, theme: &crate::theme::Theme, analysing: bool) {
+    let Some(state) = app.live.as_ref() else {
+        return;
+    };
+    let position = state.game.position();
+    let Some(eval) = state.coach.eval_at(state.game.ply()) else {
+        ui.label(
+            RichText::new(if analysing {
+                "The coach engine is analysing this position…"
+            } else {
+                "No evaluation for this position yet."
+            })
+            .font(egui::FontId::proportional(11.5))
+            .color(theme.text_dim.c()),
+        );
+        return;
+    };
+    if let Some(score) = eval.score() {
+        widgets::mono(
+            ui,
+            theme,
+            &format!(
+                "{} · depth {} · {} lines",
+                score_text(score, state.game.turn()),
+                eval.depth,
+                eval.lines.len()
+            ),
+            11.0,
+            Some(theme.accent.c()),
+        );
+    }
+    if let (Some(best), Some(second)) = (eval.best(), eval.second()) {
+        let gap = review::expectation(best.score.centipawns())
+            - review::expectation(second.score.centipawns());
+        if gap >= review::GREAT_GAP {
+            ui.add_space(3.0);
+            widgets::chip(
+                ui,
+                theme,
+                &format!("only move · {:.0}% ahead of the next", gap * 100.0),
+                class_colour(Classification::Great),
+            );
+        }
+    }
+    ui.add_space(4.0);
+    egui::ScrollArea::vertical()
+        .id_salt("live-lines")
+        .max_height(310.0)
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            for (i, line) in eval.lines.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    widgets::chip(ui, theme, &format!("{}", i + 1), theme.text_dim.c());
+                    ui.label(
+                        RichText::new(score_text(line.score, state.game.turn()))
+                            .font(fonts::mono(11.0))
+                            .color(theme.text.c()),
+                    );
+                });
+                let pv: Vec<String> = if line.pv.is_empty() {
+                    vec![line.uci.clone()]
+                } else {
+                    line.pv.clone()
+                };
+                let text = pv_san(position, &pv, 7).join(" ");
+                ui.label(
+                    RichText::new(text)
+                        .font(fonts::mono(10.5))
+                        .color(theme.text_dim.c()),
+                );
+                ui.add_space(6.0);
+            }
+        });
+}
+
+fn class_colour(class: Classification) -> egui::Color32 {
+    let [r, g, b] = class.rgb();
+    egui::Color32::from_rgb(r, g, b)
+}
+
+/// White-relative score text, with mate shown as M rather than centipawns.
+fn score_text(score: Score, to_move: Color) -> String {
+    match score {
+        Score::Mate(n) => {
+            let white = if to_move == Color::White { n } else { -n };
+            if white > 0 {
+                format!("M{white}")
+            } else {
+                format!("-M{}", -white)
+            }
+        }
+        Score::Cp(cp) => {
+            let white = if to_move == Color::White { cp } else { -cp };
+            format!("{:+.2}", white as f32 / 100.0)
+        }
+    }
+}
+
+fn eval_chip(state: &LiveGameState) -> Option<String> {
+    let score = state.coach.eval_at(state.game.ply())?.score()?;
+    Some(format!("eval {}", score_text(score, state.game.turn())))
+}
+
+/// The vertical evaluation bar: white share from the bottom.
+fn eval_bar(ui: &mut egui::Ui, theme: &crate::theme::Theme, state: &LiveGameState, height: f32) {
+    let Some(score) = state
+        .coach
+        .eval_at(state.game.ply())
+        .and_then(|e| e.score())
+    else {
+        return;
+    };
+    let cp = score.centipawns();
+    let white_cp = if state.game.turn() == Color::White {
+        cp
+    } else {
+        -cp
+    };
+    let share = review::expectation(white_cp) as f32;
+    let (rect, _) = ui.allocate_exact_size(vec2(14.0, height), egui::Sense::hover());
+    let painter = ui.painter();
+    let radius = egui::CornerRadius::same(4);
+    painter.rect_filled(rect, radius, theme.bg.c());
+    let split = rect.bottom() - rect.height() * share;
+    if split > rect.top() + 1.0 {
+        painter.rect_filled(
+            egui::Rect::from_min_max(rect.min, egui::pos2(rect.right(), split)),
+            radius,
+            egui::Color32::from_rgb(22, 22, 22),
+        );
+    }
+    if split < rect.bottom() - 1.0 {
+        painter.rect_filled(
+            egui::Rect::from_min_max(egui::pos2(rect.left(), split), rect.max),
+            radius,
+            theme.text.c(),
+        );
+    }
+    painter.rect_stroke(
+        rect,
+        radius,
+        egui::Stroke::new(1.0, theme.glass_border.c()),
+        egui::StrokeKind::Inside,
+    );
+    painter.line_segment(
+        [
+            egui::pos2(rect.left(), rect.center().y),
+            egui::pos2(rect.right(), rect.center().y),
+        ],
+        egui::Stroke::new(1.0, theme.accent.with_alpha(90)),
+    );
+}
+
+/// The hint arrow and the two most recent classification badges.
+fn coach_overlay(state: &LiveGameState) -> BoardOverlay {
+    let mut overlay = BoardOverlay::default();
+    if state.coach.show_arrow && !state.finished() && state.is_player_turn() {
+        if let Some(uci) = state
+            .coach
+            .eval_at(state.game.ply())
+            .and_then(|e| e.best_uci())
+        {
+            if let Some(mv) = chess_core::parse_uci(state.game.position(), uci) {
+                if let (Some(from), Some(to)) =
+                    (chess_core::move_from(mv), chess_core::move_to(mv))
+                {
+                    overlay.arrow = Some((from, to));
+                }
+            }
+        }
+    }
+    let mut shown = 0;
+    for report in state.coach.reports().rev() {
+        let Some(to) = report.to else {
+            continue;
+        };
+        overlay.badges.push((
+            to,
+            report.class.symbol().to_string(),
+            class_colour(report.class),
+        ));
+        shown += 1;
+        if shown == 2 {
+            break;
+        }
+    }
+    overlay
+}
+
+/// A small clickable chip, used for the Eval and Arrow toggles.
+fn toggle_chip(ui: &mut egui::Ui, theme: &crate::theme::Theme, label: &str, on: bool) -> bool {
+    let colour = if on { theme.accent.c() } else { theme.text_dim.c() };
+    let galley = ui.painter().layout_no_wrap(
+        label.to_owned(),
+        fonts::heading(10.5),
+        colour,
+    );
+    let size = galley.size() + egui::vec2(16.0, 7.0);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let fill = if on {
+        theme.accent.with_alpha(34)
+    } else {
+        theme.text.with_alpha(8)
+    };
+    let stroke = if on {
+        theme.accent.with_alpha(150)
+    } else {
+        theme.glass_border.c()
+    };
+    ui.painter().rect_filled(rect, egui::CornerRadius::same(6), fill);
+    ui.painter().rect_stroke(
+        rect,
+        egui::CornerRadius::same(6),
+        egui::Stroke::new(1.0, stroke),
+        egui::StrokeKind::Inside,
+    );
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        label,
+        fonts::heading(10.5),
+        colour,
+    );
+    response.clicked()
+}
+
+fn saved_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme) {
+    let profile = app.active_profile;
+    let games = app.db.recent_game_ids(profile, 6).unwrap_or_default();
+    widgets::card(ui, theme, 14.0, |ui| {
+        ui.horizontal(|ui| {
+            widgets::section_label(ui, theme, "Saved games");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if widgets::button(ui, theme, "All games", ButtonKind::Ghost).clicked() {
+                    app.navigate(Route::Accounts, ui.ctx());
+                }
+            });
+        });
+        ui.add_space(4.0);
+        if games.is_empty() {
+            ui.label(
+                RichText::new("Games appear here once played.")
+                    .font(egui::FontId::proportional(11.5))
+                    .color(theme.text_dim.c()),
+            );
+            return;
+        }
+        for game in games {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "{} · {} · {} plies",
+                        game.title(),
+                        game.result_label(),
+                        game.ply_count
+                    ))
+                        .font(egui::FontId::proportional(11.5))
+                        .color(theme.text.c()),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if widgets::button(ui, theme, "Open", ButtonKind::Ghost).clicked() {
+                        reopen(app, game.id);
+                    }
+                });
+            });
+        }
+    });
+}
+
+/// Start a clean game and tell the engine to drop its transposition table, so
+/// a new game never inherits search state from the last one.
+fn reset_game(app: &mut App) {
+    for role in [EngineRole::Opponent, EngineRole::Coach] {
+        app.engine.stop(role);
+        app.engine.new_game(role);
+    }
+    if let Some(state) = app.live.as_mut() {
+        state.reset();
+    }
+}
+
+/// Play one of the player's moves and ask the engine for its reply.
+fn play_player_move(app: &mut App, from: Square, to: Square, promotion: Option<Role>) {
+    let outcome = match app.live.as_mut() {
+        Some(state) => state.apply_player_move(from, to, promotion),
+        None => return,
+    };
+    match outcome {
+        Ok(sound) => app.sound.play(sound),
+        Err(message) => {
+            if let Some(state) = app.live.as_mut() {
+                state.error = Some(message);
+            }
+            return;
+        }
+    }
+    // A game that just ended must not leave a search running.
+    if app.live.as_ref().is_some_and(|s| s.finished()) {
+        app.engine.stop(EngineRole::Opponent);
+        autosave_if_finished(app);
+        return;
+    }
+    start_opponent_if_needed(app);
+}
+
+/// Ask the opponent engine for a move when it is its turn and no search runs.
+fn start_opponent_if_needed(app: &mut App) {
+    let ready = app.engine.is_ready(EngineRole::Opponent);
+    // The plan depends on the bot and on the range the engine advertised, so
+    // it is rebuilt before the state borrow: switching opponents must reach
+    // the engine as a new set of options.
+    let (plan, bot_id) = app.opponent_plan();
+    let Some(state) = app.live.as_mut() else {
+        return;
+    };
+    if !ready {
+        return;
+    }
+    if state.bot_id != bot_id {
+        app.engine
+            .set_options(EngineRole::Opponent, plan.options.clone());
+        state.bot_id = bot_id;
+        state.plan = plan;
+        state.candidates.clear();
+        state.book = None;
+        state.book_key = None;
+    }
+    if state.finished()
+        || state.thinking
+        || state.opponent_request.is_some()
+        || state.game.turn() == state.player_colour
+    {
+        return;
+    }
+
+    // Rebuild the repertoire when the personality changes.
+    let key = (
+        state.plan.personality.opening_style.key().to_string(),
+        state.plan.personality.book.key().to_string(),
+    );
+    if state.book_key.as_ref() != Some(&key) {
+        state.book = Some(OpeningBook::new(
+            state.plan.personality.book,
+            state.plan.personality.opening_style,
+        ));
+        state.book_key = Some(key);
+    }
+    // Rehearse the repertoire while it lasts. The move is still checked
+    // against the rules, so a stale line cannot be played.
+    let book_move = match &state.book {
+        Some(book) if !book.is_empty() => book
+            .choice(
+                state.game.position(),
+                state.game.ply(),
+                &mut state.rng,
+            )
+            .filter(|uci| chess_core::parse_uci(state.game.position(), uci).is_some()),
+        _ => None,
+    };
+    if let Some(uci) = book_move {
+        let outcome = state.apply_uci_move(&uci, true);
+        let finished = state.finished();
+        match outcome {
+            Ok(sound) => app.sound.play(sound),
+            Err(message) => state.error = Some(message),
+        }
+        if finished {
+            app.engine.stop(EngineRole::Opponent);
+        }
+        if state.finished() {
+            autosave_if_finished(app);
+        }
+        return;
+    }
+
+    // Repetition history matters to the engine, so send the start position
+    // plus every move rather than a bare FEN.
+    let mut request = AnalyzeRequest::new(0, state.game.start().fen.clone());
+    request.moves = state.game.uci_history();
+    request.movetime_ms = Some(state.plan.think_time(&mut state.rng));
+    if state.plan.multipv > 1 {
+        request.multipv = Some(state.plan.multipv);
+    }
+    state.candidates.clear();
+    if let Some(id) = app.engine.analyze(EngineRole::Opponent, request) {
+        state.opponent_request = Some(id);
+        state.thinking = true;
+    }
+}
+
+/// The oldest position the coach still owes an evaluation for.
+///
+/// Positions fill in order, so the evaluation of the move that led to a ply is
+/// always available. The window keeps a long analysis tail from starting: after
+/// a takeback or a reopened game only the last few plies are ever queued.
+fn coach_target(state: &LiveGameState) -> Option<usize> {
+    let ply = state.game.ply();
+    let floor = ply.saturating_sub(4);
+    (floor..=ply).find(|i| state.coach.eval_at(*i).is_none())
+}
+
+/// Ask the coach engine to evaluate one more position, once per ply.
+///
+/// The request carries the whole move history so repetition and fifty-move
+/// context are correct. Only one search is outstanding at a time, and in
+/// single-engine mode the coach never takes the search slot from the opponent:
+/// it waits for the player's turn instead.
+fn start_coach_if_needed(app: &mut App) {
+    if !app.engine.is_ready(EngineRole::Coach) {
+        return;
+    }
+    let Some(state) = app.live.as_ref() else {
+        return;
+    };
+    if state.finished() || state.coach.is_waiting() {
+        return;
+    }
+    if app.engine.mode() == EngineMode::Single
+        && (state.thinking
+            || state.opponent_request.is_some()
+            || state.game.turn() != state.player_colour)
+    {
+        return;
+    }
+    let Some(target) = coach_target(state) else {
+        return;
+    };
+    let mut request = AnalyzeRequest::new(0, state.game.start().fen.clone());
+    request.moves = state
+        .game
+        .uci_history()
+        .into_iter()
+        .take(target)
+        .collect();
+    request.movetime_ms = Some(MOVETIME_MS);
+    request.multipv = Some(MULTIPV);
+
+    match app.engine.analyze(EngineRole::Coach, request) {
+        Some(id) => {
+            if let Some(state) = app.live.as_mut() {
+                state.coach.cover(target);
+                state.coach.begin(target, id);
+            }
+        }
+        None => {
+            if let Some(state) = app.live.as_mut() {
+                state.coach.last_error = Some("the coach engine is not accepting work".into());
+            }
+        }
+    }
+}
+
+/// Read the coach preferences from the profile the first time the board opens.
+fn sync_coach_settings(app: &mut App) {
+    let needs = app
+        .live
+        .as_ref()
+        .is_some_and(|s| !s.coach.loaded);
+    if !needs {
+        return;
+    }
+    let profile = app.active_profile;
+    let strictness = app
+        .db
+        .get_setting(profile, "coach.strictness")
+        .ok()
+        .flatten()
+        .and_then(|v| Strictness::from_key(&v))
+        .unwrap_or(Strictness::Full);
+    let eval = app
+        .db
+        .get_setting(profile, "coach.eval")
+        .ok()
+        .flatten()
+        .map(|v| v == "1")
+        .unwrap_or(true);
+    let arrow = app
+        .db
+        .get_setting(profile, "coach.arrow")
+        .ok()
+        .flatten()
+        .map(|v| v == "1")
+        .unwrap_or(true);
+    if let Some(state) = app.live.as_mut() {
+        state.coach.strictness = strictness;
+        state.coach.show_eval = eval;
+        state.coach.show_arrow = arrow;
+        state.coach.loaded = true;
+    }
+}
+
+fn save_coach_settings(app: &mut App) {
+    let Some(state) = app.live.as_ref() else {
+        return;
+    };
+    let profile = app.active_profile;
+    let strictness = state.coach.strictness.key();
+    let eval = if state.coach.show_eval { "1" } else { "0" };
+    let arrow = if state.coach.show_arrow { "1" } else { "0" };
+    let _ = app
+        .db
+        .set_setting(profile, "coach.strictness", strictness);
+    let _ = app.db.set_setting(profile, "coach.eval", eval);
+    let _ = app.db.set_setting(profile, "coach.arrow", arrow);
+}
+
+fn handle_engine_events(app: &mut App) {
+    let events = std::mem::take(&mut app.engine_events);
+    let Some(state) = app.live.as_mut() else {
+        return;
+    };
+    let mut played = None;
+    for event in events {
+        // Live coach results are independent of the opponent's search: they
+        // are matched by request id on the coach role only.
+        match &event {
+            EngineEvent::Info {
+                role: EngineRole::Coach,
+                id,
+                info,
+            } => {
+                if Some(*id) == state.coach.request_id() {
+                    state.coach.feed(info);
+                }
+            }
+            EngineEvent::BestMove {
+                role: EngineRole::Coach,
+                id,
+                ..
+            } => {
+                if Some(*id) == state.coach.request_id() {
+                    state.coach.finish(*id);
+                }
+            }
+            EngineEvent::Cancelled {
+                role: EngineRole::Coach,
+                id,
+            } => state.coach.cancel(*id),
+            EngineEvent::Crashed {
+                role: EngineRole::Coach,
+                message,
+            }
+            | EngineEvent::Failed {
+                role: EngineRole::Coach,
+                message,
+            } => state.coach.fail(message),
+            _ => {}
+        }
+        match event {
+            EngineEvent::Info { id, info, .. } if Some(id) == state.opponent_request => {
+                if let Some(score) = info.score {
+                    // Search scores are from the side to move, so the sign is
+                    // corrected into White's frame for the draw decision.
+                    let cp = score.centipawns();
+                    state.last_eval_white = Some(if state.game.turn() == Color::White {
+                        cp
+                    } else {
+                        -cp
+                    });
+                }
+                state.candidates.observe(&info);
+            }
+            EngineEvent::BestMove { id, mv, .. } if Some(id) == state.opponent_request => {
+                state.opponent_request = None;
+                state.thinking = false;
+                if state.finished() {
+                    state.candidates.clear();
+                    continue;
+                }
+                let candidates = state.candidates.candidates();
+                // The weakening layer may prefer a move the engine did not
+                // return as best, and then the style layer may prefer a close
+                // alternative. Both only ever pick a line the engine searched,
+                // and neither plays a line that allows mate in one.
+                let chosen = if !candidates.is_empty()
+                    && (state.plan.is_weakened() || state.plan.personality.deviates())
+                {
+                    let threat: Vec<bool> = candidates
+                        .iter()
+                        .map(|c| {
+                            state
+                                .game
+                                .fen_after_uci(&c.uci)
+                                .map(|fen| chess_core::has_mate_in_one(&fen))
+                                .unwrap_or(false)
+                        })
+                        .collect();
+                    state
+                        .plan
+                        .choose_styled(
+                            state.game.position(),
+                            state.game.ply(),
+                            &candidates,
+                            &threat,
+                            state.time_pressure(),
+                            &mut state.rng,
+                        )
+                        .and_then(|i| candidates.get(i).map(|c| c.uci.clone()))
+                } else {
+                    None
+                };
+                let mv = chosen.unwrap_or(mv);
+                state.candidates.clear();
+                if mv == "0000" {
+                    // The engine has no legal move; the rules layer knows why.
+                    if state.game.end().is_none() {
+                        state.error = Some("engine reported no legal move".into());
+                    }
+                    continue;
+                }
+                match state.apply_uci_move(&mv, false) {
+                    Ok(sound) => played = Some(sound),
+                    Err(message) => {
+                        state.failures += 1;
+                        state.error = Some(message);
+                    }
+                }
+            }
+            EngineEvent::Crashed { message, .. } | EngineEvent::Failed { message, .. } => {
+                if state.opponent_request.take().is_some() {
+                    state.thinking = false;
+                    state.candidates.clear();
+                    state.error = Some(message);
+                }
+            }
+            EngineEvent::Cancelled { id, .. } if Some(id) == state.opponent_request => {
+                state.opponent_request = None;
+                state.thinking = false;
+                state.candidates.clear();
+            }
+            _ => {}
+        }
+    }
+    if state.failures >= 3 {
+        state.error = Some(
+            "the engine returned three unusable moves; start a new game or restart the engine"
+                .into(),
+        );
+    }
+    let finished = state.finished();
+    if let Some(sound) = played {
+        app.sound.play(sound);
+    }
+    if finished {
+        app.engine.stop(EngineRole::Opponent);
+        autosave_if_finished(app);
+    }
+}
+
+/// "1 ply" / "2 plies", so an odd position is never labelled as pairs × 2.
+fn ply_label(plies: usize) -> String {
+    format!("{plies} {}", if plies == 1 { "ply" } else { "plies" })
+}
+
+fn status_line(state: &LiveGameState) -> String {
+    if let Some(end) = state.session {
+        return end.label();
+    }
+    if let Some(end) = state.game.end() {
+        return match end {
+            chess_core::GameEnd::Checkmate { winner } => {
+                format!("{} wins by checkmate", colour_name(winner))
+            }
+            other => format!("Draw · {}", other.label()),
+        };
+    }
+    if state.game.is_check() {
+        return format!("{} is in check", colour_name(state.game.turn()));
+    }
+    if state.thinking {
+        return "Opponent is thinking…".to_string();
+    }
+    if state.is_player_turn() {
+        "Your move".to_string()
+    } else {
+        "Waiting for the opponent".to_string()
+    }
+}
+
+fn colour_name(colour: Color) -> &'static str {
+    match colour {
+        Color::White => "White",
+        Color::Black => "Black",
+    }
+}
+
+/// The PGN of the current game, tagged for this profile.
+fn pgn_for(app: &App, state: &LiveGameState) -> String {
+    // A game that recorded its identity keeps it: the archive's players and
+    // event are facts about the game, not about whatever the app is set to
+    // when the save happens.
+    let tags = match &state.pgn_tags {
+        Some(tags) => tags.clone(),
+        None => {
+            let player = app
+                .active_profile()
+                .map(|p| p.name.clone())
+                .unwrap_or_else(|| "Player".into());
+            let opponent = app
+                .opponent
+                .as_ref()
+                .map(|b| b.name.clone())
+                .unwrap_or_else(|| {
+                    app.engine
+                        .engine_info()
+                        .map(|i| i.name.clone())
+                        .unwrap_or_else(|| "Stockfish".into())
+                });
+            let (white, black) = match state.player_colour {
+                Color::White => (player, opponent),
+                Color::Black => (opponent, player),
+            };
+            let mut tags = PgnTags::with_players(white, black).dated();
+            if let Some(bot) = &app.opponent {
+                tags.event = format!("Chess Trainer · {} band", bot.band().label());
+            }
+            tags
+        }
+    };
+    state.game.to_pgn(&refresh_archive_tags(state, tags))
+}
+
+/// The three headers a save always refreshes: the live result, clock and how
+/// the game ended. Everything else in a fixed set is a fact about the game.
+fn refresh_archive_tags(state: &LiveGameState, mut tags: PgnTags) -> PgnTags {
+    // A game's clock is fixed when it starts, so a set that carries one keeps
+    // it; only a hand-made set is filled in from the live state.
+    if tags.time_control.is_empty() {
+        tags.time_control = state.control.pgn();
+    }
+    // A reopened archive whose line has not changed is still the game that was
+    // stored. Resignation and timeouts are session facts, not position facts,
+    // so recomputing the result here would turn a stored win into `*`.
+    if state.archived_ply != Some(state.game.ply()) {
+        tags.result = Some(state.result().to_string());
+        tags.termination = Some(state.termination().to_string());
+    }
+    tags
+}
+
+fn current_pgn(app: &App) -> String {
+    match &app.live {
+        Some(state) => pgn_for(app, state),
+        None => String::new(),
+    }
+}
+
+/// Save the current game, inserting once and updating afterwards.
+fn save_current(app: &mut App) {
+    let profile = app.active_profile;
+    let Some(state) = app.live.as_ref() else {
+        return;
+    };
+    let pgn = pgn_for(app, state);
+    let result = state.result().to_string();
+    let time_control = state.control.pgn();
+    // The same names the PGN carries, so a row and its archive cannot disagree.
+    let (white, black) = match &state.pgn_tags {
+        Some(tags) => (tags.white.clone(), tags.black.clone()),
+        None => {
+            let white = app
+                .active_profile()
+                .map(|p| p.name.clone())
+                .unwrap_or_else(|| "Player".into());
+            // A ladder opponent is named by its catalog row, not by the binary.
+            let black = match state.bot_id {
+                Some(bot_id) => app
+                    .db
+                    .bot(bot_id, profile)
+                    .ok()
+                    .flatten()
+                    .map(|b| b.name)
+                    .unwrap_or_else(|| "Stockfish".into()),
+                None => app
+                    .engine
+                    .engine_info()
+                    .map(|i| i.name.clone())
+                    .unwrap_or_else(|| "Stockfish".into()),
+            };
+            (white, black)
+        }
+    };
+    let existing = state.saved_id;
+
+    let outcome = match existing {
+        Some(id) => app
+            .db
+            .update_game_pgn(profile, id, &pgn, &result)
+            .map(|_| id),
+        None => {
+            let played_at = chrono_free_now();
+            let new_game = crate::data::NewGame {
+                white: &white,
+                black: &black,
+                white_elo: None,
+                black_elo: None,
+                result: &result,
+                time_control: Some(&time_control),
+                eco: None,
+                opening: None,
+                played_at,
+                pgn: &pgn,
+            };
+            app.db.save_game(profile, &new_game)
+        }
+    };
+
+    match outcome {
+        Ok(id) => {
+            if let Some(state) = app.live.as_mut() {
+                state.saved_id = Some(id);
+            }
+            persist_coach(app, id);
+            record_ladder_game(app, id, &result);
+            app.toast(format!("Game saved (#{id})"), false);
+        }
+        Err(e) => {
+            app.toast(format!("Could not save the game: {e}"), true);
+        }
+    }
+}
+
+/// Store the live coach's grades with the saved game.
+///
+/// The pass is identified by the engine and the coach's own search budget, so a
+/// deeper review later is a separate row rather than an overwrite. Accuracy is
+/// deliberately left empty: the live coach grades moves but does not compute
+/// accuracy, and that absence is what keeps the game in the review queue.
+fn persist_coach(app: &mut App, game_id: i64) {
+    let profile = app.active_profile;
+    let (engine_name, engine_version) = match app.engine.engine_info() {
+        Some(info) => info.name_and_version(),
+        None => ("Stockfish".to_string(), String::new()),
+    };
+    let Some(state) = app.live.as_ref() else {
+        return;
+    };
+    let grades = state.coach.grades();
+    if grades.is_empty() {
+        return;
+    }
+    let depth = state.coach.graded_depth();
+
+    // The same engine and budget always produce the same identity, so saving the
+    // same game again replaces its own pass instead of adding another.
+    let settings = format!(
+        "live-coach|{engine_name} {engine_version}|multipv={MULTIPV}|movetime={MOVETIME_MS}"
+    );
+    let moves: Vec<crate::data::ReviewMoveInput<'_>> = grades
+        .iter()
+        .map(|g| crate::data::ReviewMoveInput {
+            ply: g.ply,
+            san: &g.san,
+            classification: &g.classification,
+            cp_before: Some(g.cp_before),
+            cp_after: Some(g.cp_after),
+            win_loss: Some(g.win_loss),
+            accuracy: Some(crate::review::accuracy::AccuracyConfig::default().move_accuracy(g.win_loss)),
+            best_move: g.best_move.as_deref(),
+            comment: Some(g.comment.as_str()),
+        })
+        .collect();
+    let review = crate::data::ReviewInput {
+        engine_name: &engine_name,
+        engine_version: &engine_version,
+        nnue: None,
+        settings_hash: &settings,
+        accuracy_white: None,
+        accuracy_black: None,
+        depth,
+        thresholds: None,
+        accuracy_config: None,
+        moves,
+    };
+
+    if let Err(e) = app.db.save_review(profile, game_id, &review) {
+        app.toast(format!("Could not store the coach's analysis: {e}"), true);
+    }
+}
+
+/// Add a finished ladder game to the player's record, once.
+///
+/// Only games that reached a rules result count, and only games against a
+/// catalog bot: an ad-hoc engine game is not evidence about a rated opponent.
+fn record_ladder_game(app: &mut App, game_id: i64, result: &str) {
+    let profile = app.active_profile;
+    let Some((bot_id, colour, control)) = app.live.as_ref().and_then(|s| {
+        let bot_id = s.bot_id?;
+        if !s.finished() {
+            return None;
+        }
+        let colour = if s.player_colour == Color::White {
+            "white"
+        } else {
+            "black"
+        };
+        Some((bot_id, colour, s.control.pgn()))
+    }) else {
+        return;
+    };
+
+    // Saving again after a manual save must not double-count the game.
+    match app.db.bot_game_for(game_id) {
+        Ok(Some(_)) => return,
+        Ok(None) => {}
+        Err(e) => {
+            app.toast(format!("Could not check the game record: {e}"), true);
+            return;
+        }
+    }
+    if let Err(e) = app
+        .db
+        .record_bot_game(profile, game_id, bot_id, colour, result, &control)
+    {
+        app.toast(format!("Could not record the result: {e}"), true);
+    }
+}
+
+/// Persist a finished game once, without a toast for every repaint.
+fn autosave_if_finished(app: &mut App) {
+    let should_save = app
+        .live
+        .as_ref()
+        .map(|s| match (s.finished(), s.saved_id) {
+            (false, _) => false,
+            // Never saved: write it now, which also records the result.
+            (true, None) => true,
+            // Saved before the game ended: write the final move list, and the
+            // record is still missing.
+            (true, Some(id)) => {
+                s.bot_id.is_some() && app.db.bot_game_for(id).ok().flatten().is_none()
+            }
+        })
+        .unwrap_or(false);
+    if should_save {
+        save_current(app);
+    }
+}
+
+fn export_pgn(app: &mut App, ui: &egui::Ui) {
+    let pgn = current_pgn(app);
+    if pgn.is_empty() {
+        app.toast("There is no game to export yet", true);
+        return;
+    }
+    let default_name = format!("chess-trainer-{}.pgn", pgn_date());
+    let Some(path) = rfd::FileDialog::new()
+        .set_file_name(&default_name)
+        .add_filter("PGN", &["pgn"])
+        .save_file()
+    else {
+        return;
+    };
+    match std::fs::write(&path, pgn.as_bytes()) {
+        Ok(()) => app.toast(format!("Saved {}", path.display()), false),
+        Err(e) => app.toast(format!("Could not write PGN: {e}"), true),
+    }
+    ui.ctx().request_repaint();
+}
+
+fn reopen(app: &mut App, id: i64) {
+    let profile = app.active_profile;
+    let pgn = match app.db.game_pgn(profile, id) {
+        Ok(Some(pgn)) => pgn,
+        Ok(None) => {
+            app.toast("That game belongs to another profile", true);
+            return;
+        }
+        Err(e) => {
+            app.toast(format!("Could not read the game: {e}"), true);
+            return;
+        }
+    };
+
+    let parsed = match chess_core::parse_pgn(&pgn) {
+        Ok(games) if !games.is_empty() => games,
+        Ok(_) => {
+            app.toast("The stored game has no moves", true);
+            return;
+        }
+        Err(e) => {
+            app.toast(format!("Stored PGN could not be parsed: {e}"), true);
+            return;
+        }
+    };
+
+    match chess_core::game_from_parsed(&parsed[0]) {
+        Ok((game, skipped)) => {
+            let state = app.live.get_or_insert_with(LiveGameState::new);
+            state.game = game;
+            state.board.clear();
+            state.saved_id = Some(id);
+            // The archive keeps the headers it was stored with, so a save
+            // after continuing the game cannot rename its players.
+            state.pgn_tags = Some(crate::chess_core::PgnTags::from_map(&parsed[0].tags));
+            state.archived_ply = Some(state.game.ply());
+            state.opponent_request = None;
+            state.thinking = false;
+            state.error = None;
+            state.failures = 0;
+            // A reopened game is an archive: its clocks are not restarted and
+            // any session result it carried stays in the PGN, not in memory.
+            state.session = None;
+            state.confirm_resign = false;
+            state.marks.clear();
+            state.coach.reset();
+            state.coach.cover(state.game.ply());
+            state.rail_tab = 0;
+            state.last_eval_white = None;
+            state.candidates.clear();
+            state.clock = Clock::new(state.control);
+            if let Some(entry) = state.game.last_entry() {
+                if let (Some(from), Some(to)) = (
+                    chess_core::move_from(entry.mv),
+                    chess_core::move_to(entry.mv),
+                ) {
+                    state.board.note_move(from, to);
+                }
+            }
+            if skipped.is_empty() {
+                app.toast(format!("Reopened game #{id}"), false);
+            } else {
+                app.toast(
+                    format!("Reopened game #{id}; {} move(s) could not be replayed", skipped.len()),
+                    true,
+                );
+            }
+        }
+        Err(e) => app.toast(format!("Could not replay the stored game: {e}"), true),
+    }
+}
+
+/// Today's date as `YYYYMMDD`, for the export file name.
+fn pgn_date() -> String {
+    chess_core::pgn_date_from_unix(chrono_free_now() as u64).replace('.', "")
+}
+
+fn chrono_free_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state_after(moves: &[&str]) -> LiveGameState {
+        let mut state = LiveGameState::new();
+        for mv in moves {
+            state.game.play_uci(mv).expect("test move is legal");
+        }
+        state
+    }
+
+    #[test]
+    fn a_fresh_game_is_the_players_turn_and_is_not_saved() {
+        let state = LiveGameState::new();
+        assert!(state.is_player_turn());
+        assert_eq!(state.game.ply(), 0);
+        assert!(state.saved_id.is_none());
+        assert_eq!(state.flip, false);
+    }
+
+    #[test]
+    fn a_player_move_updates_the_game_and_the_last_move_highlight() {
+        let mut state = LiveGameState::new();
+        // Mirrors what play_player_move does for the board state.
+        let mv = state
+            .game
+            .find_move(Square::E2, Square::E4, None)
+            .expect("e2e4 is legal");
+        state.game.play(mv).unwrap();
+        state.board.note_move(Square::E2, Square::E4);
+        assert_eq!(state.game.ply(), 1);
+        assert_eq!(state.board.last_move, Some((Square::E2, Square::E4)));
+        assert!(!state.is_player_turn());
+    }
+
+    #[test]
+    fn playing_black_flips_the_board_and_gives_the_engine_the_first_move() {
+        let state = LiveGameState::started(LiveStart {
+            colour: Color::Black,
+            control: TimeControl::PRESETS[2].1,
+            handicap: Handicap::default(),
+        });
+        assert_eq!(state.player_colour, Color::Black);
+        assert!(state.flip);
+        assert!(!state.is_player_turn(), "White moves first");
+        assert_eq!(state.control, TimeControl::PRESETS[2].1);
+        assert!(state.game.turn() == Color::White);
+    }
+
+    #[test]
+    fn a_handicap_starts_from_a_position_the_rules_accept() {
+        let state = LiveGameState::started(LiveStart {
+            colour: Color::White,
+            control: crate::session::UNTIMED,
+            handicap: Handicap::no_queen(Color::White),
+        });
+        assert!(state.error.is_none());
+        let white_queens = state.game.board().queens() & state.game.board().by_color(Color::White);
+        assert!(white_queens.is_empty(), "White must have no queen");
+        assert_eq!(
+            state.game.fen().split(' ').next(),
+            Some("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNB1KBNR"),
+            "only White's back rank loses its queen"
+        );
+        assert!(!state.game.legal_moves().is_empty());
+        assert_eq!(state.handicap.queen, true);
+    }
+
+    #[test]
+    fn a_takeback_restores_the_position_and_the_turn_mark() {
+        let mut state = LiveGameState::new();
+        state.apply_player_move(Square::E2, Square::E4, None).unwrap();
+        state.apply_uci_move("e7e5", false).unwrap();
+        assert_eq!(state.game.ply(), 2);
+        state.takeback().expect("two plies can be taken back");
+        assert_eq!(state.game.ply(), 0);
+        assert!(state.is_player_turn());
+        assert_eq!(state.marks.len(), 1, "only the first turn mark survives");
+    }
+
+    #[test]
+    fn a_session_result_overrides_the_rules_result_in_the_pgn() {
+        let state = LiveGameState::new();
+        let mut resigned = LiveGameState::new();
+        resigned.session = Some(SessionEnd::Resigned(Color::White));
+        assert_eq!(resigned.result(), "0-1");
+        assert_eq!(resigned.termination(), "abandoned");
+        assert_eq!(state.result(), "*");
+        assert_eq!(state.termination(), "normal");
+    }
+
+    #[test]
+    fn ply_label_counts_singular_and_plural() {
+        assert_eq!(ply_label(0), "0 plies");
+        assert_eq!(ply_label(1), "1 ply");
+        assert_eq!(ply_label(2), "2 plies");
+    }
+
+    #[test]
+    fn status_line_reports_checkmate_not_a_turn() {
+        let mut state = LiveGameState::new();
+        state.game = Game::from_fen("7k/6Q1/6K1/8/8/8/8/8 b - - 0 1").unwrap();
+        assert!(status_line(&state).contains("checkmate"));
+        assert!(!state.is_player_turn());
+    }
+
+    /// The whole Step 2 loop against the real binary: engine handshake, six
+    /// legal plies, PGN export, database write, and reopening the stored game.
+    #[test]
+    fn engine_plays_a_legal_game_that_saves_and_reopens() {
+        let Some(binary) = crate::engine::discover() else {
+            eprintln!("no Stockfish found; skipping the end-to-end game test");
+            return;
+        };
+        let mut manager = crate::engine::EngineManager::start(
+            Some(binary),
+            crate::engine::EngineMode::Split,
+            crate::engine::EngineOptions::opponent(16),
+        );
+        let deadline = Instant::now() + std::time::Duration::from_secs(30);
+        while Instant::now() < deadline && !manager.is_ready(EngineRole::Opponent) {
+            manager.poll();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(manager.is_ready(EngineRole::Opponent), "engine never became ready");
+
+        let mut game = Game::new();
+        for _ in 0..6 {
+            let mut request = AnalyzeRequest::new(0, game.start().fen.clone());
+            request.moves = game.uci_history();
+            request.depth = Some(6);
+            let id = manager
+                .analyze(EngineRole::Opponent, request)
+                .expect("search submitted");
+
+            let deadline = Instant::now() + std::time::Duration::from_secs(30);
+            let mut best = None;
+            while Instant::now() < deadline && best.is_none() {
+                for event in manager.poll() {
+                    if let EngineEvent::BestMove {
+                        id: got, mv, ..
+                    } = event
+                    {
+                        if got == id {
+                            best = Some(mv);
+                        }
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            let mv = best.expect("engine answered");
+            game.play_uci(&mv)
+                .unwrap_or_else(|e| panic!("engine move {mv} was illegal: {e}"));
+        }
+        assert_eq!(game.ply(), 6);
+
+        // Save exactly the way the screen does, then reopen from the database.
+        let db = crate::data::Db::open_in_memory().unwrap();
+        let profile = db.profiles().unwrap()[0].id;
+        let pgn = game.to_pgn(&PgnTags::with_players("Player", "Stockfish"));
+        let row = crate::data::NewGame {
+            white: "Player",
+            black: "Stockfish",
+            white_elo: None,
+            black_elo: None,
+            result: game.result_token(),
+            time_control: None,
+            eco: None,
+            opening: None,
+            played_at: chrono_free_now(),
+            pgn: &pgn,
+        };
+        let id = db.save_game(profile, &row).unwrap();
+        let stored = db.game_pgn(profile, id).unwrap().expect("stored pgn");
+        let parsed = chess_core::parse_pgn(&stored).unwrap();
+        let (rebuilt, skipped) = chess_core::game_from_parsed(&parsed[0]).unwrap();
+        assert!(skipped.is_empty(), "unexpected skipped moves: {skipped:?}");
+        assert_eq!(rebuilt.uci_history(), game.uci_history());
+        assert_eq!(rebuilt.fen(), game.fen());
+    }
+
+    #[test]
+    fn the_export_tag_matches_the_rules_result() {
+        let mut state = state_after(&["e2e4", "e7e5"]);
+        // White queen g7, king g6, black king h8: checkmate.
+        state.game = Game::from_fen("7k/6Q1/6K1/8/8/8/8/8 b - - 0 1").unwrap();
+        // A finished position exports the decisive token, not `*`.
+        assert_eq!(state.game.result_token(), "1-0");
+        // And a position still in progress exports `*`.
+        let mut live = LiveGameState::new();
+        live.game.play_uci("e2e4").unwrap();
+        assert_eq!(live.game.result_token(), "*");
+    }
+
+    #[test]
+    fn a_reopened_archive_keeps_its_players_when_it_is_saved_again() {
+        // A game stored against a named opponent, as the ladder saves it.
+        let stored = "[Event \"Chess Trainer \u{b7} Club band\"]\n\
+             [White \"Player\"]\n[Black \"Pawn Sprout\"]\n[Result \"1-0\"]\n\
+             [TimeControl \"300+2\"]\n\n1. e4 e5 2. Nf3 1-0";
+        let parsed = chess_core::parse_pgn(stored).unwrap();
+        let (game, skipped) = chess_core::game_from_parsed(&parsed[0]).unwrap();
+        assert!(skipped.is_empty());
+
+        let mut state = LiveGameState::new();
+        state.game = game;
+        // Reopening records the headers the row was archived with.
+        state.pgn_tags = Some(PgnTags::from_map(&parsed[0].tags));
+        state.archived_ply = Some(state.game.ply());
+
+        // Re-saving an untouched archive is a no-op on its identity.
+        let tags = refresh_archive_tags(&state, state.pgn_tags.clone().unwrap());
+        let written = state.game.to_pgn(&tags);
+        assert!(
+            written.contains("[Black \"Pawn Sprout\"]"),
+            "the archived opponent was renamed: {written}"
+        );
+        assert!(!written.contains("Stockfish 19"));
+        assert!(written.contains("[Result \"1-0\"]"));
+        assert!(written.contains("[TimeControl \"300+2\"]"));
+
+        // Continuing the game adds a move; the opponent is no longer selected
+        // in app state, which is exactly when the old code renamed the game.
+        state.game.play_uci("b8c6").unwrap();
+        let tags = refresh_archive_tags(&state, state.pgn_tags.clone().unwrap());
+        let written = state.game.to_pgn(&tags);
+        assert!(written.contains("[Black \"Pawn Sprout\"]"));
+        // The move survives, so re-saving an archive is not a rewrite...
+        assert!(written.contains("2. Nf3 Nc6"), "{written}");
+        // ...and an unfinished line is archived as unfinished, not as 1-0.
+        assert!(written.contains("[Result \"*\"]"), "{written}");
+    }
+
+    #[test]
+    fn a_fresh_game_records_no_archive_identity_until_it_is_started() {
+        // `new()` is the untimed harness game; it has no opponent identity, so
+        // the PGN builder falls back to the live app state.
+        assert!(LiveGameState::new().pgn_tags.is_none());
+    }
+}
