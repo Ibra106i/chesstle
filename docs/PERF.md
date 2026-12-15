@@ -1,0 +1,115 @@
+# Performance report — `release`, 1920×1080
+
+All numbers below were produced by the scripted harness in `src/perf/harness.rs`
+running the production `App::draw` path in the release binary, on the same
+machine (Linux x86_64, 4 cores, no display). `XDG_DATA_HOME` pointed at a
+fixture database holding **5,000 imported games** (all with URLs so the catalog
+shows real rows, schema v6) and completed reviews for the review scenarios.
+
+## Method
+
+```bash
+# sample size 600 frames per scenario (default); narrow with CT_PERF_SCENARIOS
+XDG_DATA_HOME=/tmp/ct-perf/data \
+CT_PERF_OUT=/tmp/ct-perf/after.txt \
+  target/release/chess-trainer
+```
+
+Each frame calls `egui::Context::run_ui` with `App::draw` and then tessellates
+the resulting shapes, so `last/p50/p95/p99` include layout, paint and
+tessellation. `ui_ms` is the painter/UI portion measured inside `App::draw`.
+The F3 overlay (`F3`, or `CT_PERF_OVERLAY=1`) shows the same live metrics in
+the window: frame time last/p50/p95/p99 over a 600-frame ring, FPS, engine info
+messages/s, DB queries/frame, texture uploads/frame and repaints requested/frame.
+
+Scenarios: idle Home, idle Live game, dragging a piece, holding Right for 3 s
+in Review (the app's own 30/s repeat), opening a 60-move review, scrolling the
+5,000-row catalog, scrolling the review move list (120 plies).
+
+### Caveats / honesty notes
+
+- **GPU upload and present are excluded.** The workspace is headless; the
+  harness stops after tessellation and drops texture deltas. Values are
+  UI-thread frame cost, not display-presented latency.
+- **Tight-loop timing.** Frames are executed back-to-back rather than at vsync.
+  `fps` is therefore theoretical throughput, not observed display FPS.
+- **Fixture input-leak fixed after the BEFORE run.** The BEFORE harness did not
+  send an `ArrowRight` key-up after `review_hold_right`, so the BEFORE
+  `scroll_moves` p99 of 52.428 ms was contaminated by the app's repeat state
+  stepping the review and running explorer work each frame. That BEFORE number
+  is kept as recorded, and the harness now releases keys/mouse between
+  scenarios. The real BEFORE move-list cost is better represented by its p50
+  (2.301 ms); the AFTER run has no leak.
+- `review_hold_right` loops for three real seconds, so a slow build runs fewer
+  frames (57 BEFORE vs 600 AFTER) while a fast build runs more.
+- The fixture's 5,000 synthetic games had their URLs backfilled, because the
+  original fixture games without URLs are intentionally excluded from the
+  catalog. Review rows were added so both review scenarios have a 60-move game.
+
+## BEFORE → AFTER
+
+BEFORE = baseline tree/before performance fixes (`/tmp/ct-perf/before.txt`),
+plus the four original perf commits. AFTER = HEAD after the remaining cache,
+review, catalog, event, live-game, widget, piece and engine-option changes.
+
+| Scenario | BEFORE p50 | BEFORE p95 | BEFORE p99 | AFTER p50 | AFTER p95 | AFTER p99 | Target p99 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| idle Home | 30.051 | 31.432 | 32.229 | 0.415 | 1.126 | 3.078 | ≤16.7 |
+| idle Live game | 12.691 | 13.295 | 14.523 | 0.423 | 0.834 | 2.373 | ≤16.7 |
+| drag piece | 12.693 | 13.467 | 15.889 | 0.424 | 0.616 | 1.564 | ≤16.7 |
+| hold Right 3 s (Review) | 51.675 | 55.737 | 62.323 | 0.872 | 1.081 | 1.469 | ≤16.7 |
+| open 60-move review | 2.418 | 2.746 | 2.879 | 0.852 | 0.972 | 1.119 | ≤16.7 |
+| scroll 5,000-game catalog | 1.081 | 1.684 | 2.226 | 0.827 | 1.025 | 2.004 | ≤16.7 |
+| scroll 120-ply move list* | 2.301 | 51.325 | 52.428* | 0.724 | 0.874 | 1.026 | ≤16.7 |
+
+\*BEFORE contaminated by the harness's unreleased key (see caveats).
+
+### Supporting counters (AFTER)
+
+| Scenario | UI ms | DB queries/frame | Texture uploads/frame | Repaints/frame | Engine info/s |
+|---|---:|---:|---:|---:|---:|
+| idle Home | 0.207 | 0.00 | 0.000 | 1.0 | 0 |
+| idle Live game | 0.187 | 0.00 | 0.000 | 3.0 | 2 |
+| drag piece | 0.181 | 0.00 | 0.000 | 10.7 | 4 |
+| hold Right | 0.377 | 0.00 | 0.000 | 3.8 | 0 |
+| open review | 0.380 | 0.00 | 0.000 | 9.4 | 0 |
+| scroll catalog | 0.359 | 0.00 | 0.000 | 4.2 | 0 |
+| scroll moves | 0.352 | 0.00 | 0.000 | 10.2 | 0 |
+
+BEFORE counters: Home 5.00 DB queries/frame and 30.3 ms UI; Live/drag 1.00
+DB query/frame and ~12 ms UI; review hold 51 ms UI dominated by per-ply explorer
+scans; review open/scroll 1–2 ms UI.
+
+## What changed
+
+- **DB (`data/`)**: every read model screens touch per frame is served from a
+  generation-validated cache; a SQLite trace callback bumps a global generation
+  on any mutating statement on any connection, so caches clear across threads.
+  Schema v6 adds recent-game/review indexes. Settings reads are cached the same
+  way. Navigation only writes `ui.route` when the route actually changes.
+- **Explorer & review**: the opening explorer sample is mined once on a
+  background thread into a hash index; per-frame lookups are hash hits.
+  `ReviewView` precomputes eval series and per-ply FENs, and the move list /
+  game list use virtualized rows (`ScrollArea::show_rows`).
+- **Catalog**: filtered indices and per-tab counts are computed once per filter
+  change; list/grid layout allocates one spacer block and paints only the
+  clip-intersecting row range.
+- **Engine events**: one router assigns events by owner; info lines are
+  coalesced per `(role, id, multipv)` and delivered at most ~15/s; the manager
+  drains at most 512 events/frame; bound-score lines are ignored.
+- **Live game**: piece slides ease out over 135 ms; the eval bar smooths with a
+  120 ms time constant using theme colours; history browse positions are cached;
+  bot think delay is a setting (Off/Natural/Slow, capped 1.5 s, ~60 ms for
+  obvious recaptures) and a zero-delay `go` is issued in the same frame.
+- **Rendering/startup**: piece SVGs are prewarmed for all 12 pieces on the first
+  board paint and resized buckets are debounced 120 ms; glass gradient meshes
+  are built once per geometry/colour and cached; eframe runs Glow with vsync,
+  hardware acceleration preferred and `multisampling: 0` (egui feathers its own
+  shapes); release profile uses LTO and one codegen unit.
+
+## Targets
+
+Every measured scenario is well below the 16.7 ms p99 (1080p, 60 fps) target in
+the UI-thread harness. Drag pick-up and drops, move display, review opening and
+screen switches no longer make blocking DB/engine/explorer calls on the UI
+thread; all per-frame DB counts are 0.00 in the fixture run.
