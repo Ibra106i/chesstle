@@ -462,8 +462,12 @@ pub struct FreeBoard {
 impl Default for FreeBoard {
     fn default() -> Self {
         Self {
-            tree: chess_core::tree::AnalysisTree::from_fen(&Game::new().fen())
-                .expect("the standard position is valid"),
+            tree: chess_core::tree::AnalysisTree {
+                start_fen: Game::new().fen(),
+                nodes: Vec::new(),
+                roots: Vec::new(),
+                path: Vec::new(),
+            },
             board: board::BoardState::default(),
             flip: false,
             eval: None,
@@ -1442,10 +1446,7 @@ fn nearest_problem_index(view: &ReviewView, ply: usize) -> Option<usize> {
 pub fn draw(app: &mut App, ui: &mut egui::Ui, queue: bool) {
     let _span = tracing::trace_span!("review_screen").entered();
     let theme = app.theme().clone().with_board_skin(app.board_skin);
-    if app.review.is_none() {
-        app.review = Some(ReviewScreen::default());
-    }
-    let mut screen = app.review.take().expect("review screen exists");
+    let mut screen = app.review.take().unwrap_or_default();
     screen.sync_pieces(app);
 
     if !screen.games_loaded {
@@ -2554,10 +2555,8 @@ fn move_entry(
     current: bool,
 ) -> bool {
     let colour = mv.class.map(class_colour).unwrap_or(theme.text.c());
-    let text = RichText::new(&mv.san)
-        .font(fonts::mono(11.0))
-        .color(colour);
-    let mut clicked = ui.selectable_label(current, text).clicked();
+    let mut clicked =
+        widgets::text_button(ui, theme, &mv.san, fonts::mono(11.0), colour, current).clicked();
     if let Some(class) = mv.class {
         ui.spacing_mut().item_spacing.x = 2.0;
         clicked |= crate::ui::badges::badge(ui, class, 16.0).clicked();
@@ -3662,14 +3661,16 @@ fn free_lines_tab(
                     } else {
                         String::new()
                     };
-                    let label = RichText::new(format!("{prefix}{}", info.san))
-                        .font(fonts::mono(11.0))
-                        .color(if i + 1 == free.tree.path.len() {
-                            theme.accent.c()
-                        } else {
-                            theme.text.c()
-                        });
-                    if ui.selectable_label(false, label).clicked() {
+                    let active = i + 1 == free.tree.path.len();
+                    let colour = if active {
+                        theme.accent.c()
+                    } else {
+                        theme.text.c()
+                    };
+                    let label = format!("{prefix}{}", info.san);
+                    if widgets::text_button(ui, theme, &label, fonts::mono(11.0), colour, active)
+                        .clicked()
+                    {
                         jump = Some(*node);
                     }
                 }
@@ -3831,12 +3832,15 @@ fn free_tables_tab(
         );
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            let field = egui::TextEdit::singleline(&mut free.tablebase_path)
-                .hint_text("/path/to/syzygy")
-                .desired_width((ui.available_width() - 84.0).max(120.0))
-                .font(fonts::mono(10.5))
-                .text_color(theme.text.c());
-            ui.add(field);
+            let width = (ui.available_width() - 84.0).max(120.0);
+            widgets::text_field_sized(
+                ui,
+                theme,
+                &mut free.tablebase_path,
+                "/path/to/syzygy",
+                false,
+                width,
+            );
             load = widgets::button(ui, theme, "Load", widgets::ButtonKind::Secondary).clicked();
         });
         ui.add_space(4.0);
@@ -3898,13 +3902,7 @@ fn free_io_tab(ui: &mut egui::Ui, theme: &crate::theme::Theme, free: &mut FreeBo
     widgets::card(ui, theme, 12.0, |ui| {
         widgets::section_label(ui, theme, "FEN");
         ui.add_space(4.0);
-        ui.add(
-            egui::TextEdit::singleline(&mut free.fen_input)
-                .hint_text("Paste a FEN")
-                .desired_width(f32::INFINITY)
-                .font(fonts::mono(10.0))
-                .text_color(theme.text.c()),
-        );
+        widgets::text_field(ui, theme, &mut free.fen_input, "Paste a FEN", false);
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             if widgets::button(ui, theme, "Load FEN", widgets::ButtonKind::Secondary).clicked() {
@@ -3938,12 +3936,8 @@ fn free_io_tab(ui: &mut egui::Ui, theme: &crate::theme::Theme, free: &mut FreeBo
             .color(theme.text_dim.c()),
         );
         ui.add_space(4.0);
-        ui.add(
-            egui::TextEdit::multiline(&mut free.pgn_input)
-                .desired_rows(10)
-                .desired_width(f32::INFINITY)
-                .font(fonts::mono(10.0)),
-        );
+        let width = ui.available_width();
+        widgets::text_area(ui, theme, &mut free.pgn_input, 10, fonts::mono(10.0), width);
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             if widgets::button(ui, theme, "Import PGN", widgets::ButtonKind::Secondary).clicked() {

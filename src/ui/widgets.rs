@@ -568,6 +568,96 @@ pub fn text_field_sized(
     response
 }
 
+/// Styled multi-line field matching [`text_field_sized`].
+pub fn text_area(
+    ui: &mut Ui,
+    theme: &Theme,
+    value: &mut String,
+    rows: usize,
+    font: FontId,
+    width: f32,
+) -> Response {
+    let width = width.max(40.0);
+    let margin = egui::Margin::symmetric(10, 8);
+    let row_height = ui.fonts_mut(|f| f.row_height(&font));
+    let height = row_height * rows as f32 + margin.sum().y;
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let corner = CornerRadius::same(8);
+    ui.painter().rect_filled(
+        rect,
+        corner,
+        theme.bg.c().gamma_multiply(1.5),
+    );
+    ui.painter().rect_stroke(
+        rect,
+        corner,
+        Stroke::new(1.0, theme.glass_border.c()),
+        egui::StrokeKind::Inside,
+    );
+    let inner = egui::Rect::from_min_size(
+        pos2(rect.left() + margin.leftf(), rect.top() + margin.topf()),
+        vec2(
+            (rect.width() - margin.sum().x).max(16.0),
+            (height - margin.sum().y).max(row_height),
+        ),
+    );
+    let edit = egui::TextEdit::multiline(value)
+        .desired_rows(rows)
+        .desired_width(inner.width())
+        .font(font)
+        .text_color(theme.text.c())
+        .frame(egui::Frame::NONE)
+        .margin(egui::Margin::ZERO);
+    let mut response = ui.put(inner, edit);
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            rect,
+            corner,
+            Stroke::new(2.0, theme.accent_highlight.c()),
+            egui::StrokeKind::Inside,
+        );
+    }
+    response.rect = rect;
+    response
+}
+
+/// Inline text-only button with themed hover and active states, for compact
+/// controls such as move-list entries and path tokens.
+pub fn text_button(
+    ui: &mut Ui,
+    theme: &Theme,
+    text: &str,
+    font: FontId,
+    colour: Color32,
+    active: bool,
+) -> Response {
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font, colour);
+    let size = galley.size() + vec2(12.0, 6.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let cr = CornerRadius::same(6);
+    if active {
+        ui.painter()
+            .rect_filled(rect, cr, theme.accent.with_alpha(34));
+        ui.painter().rect_stroke(
+            rect,
+            cr,
+            Stroke::new(1.0, theme.accent.with_alpha(140)),
+            egui::StrokeKind::Inside,
+        );
+    } else if response.hovered() {
+        ui.painter()
+            .rect_filled(rect, cr, theme.text.with_alpha(12));
+    }
+    ui.painter()
+        .galley(rect.center() - galley.size() / 2.0, galley, colour);
+    response
+}
+
 /// Stat card: large mono figure with a dim caption and optional delta.
 pub fn stat_card(ui: &mut Ui, theme: &Theme, label: &str, value: &str, delta: Option<&str>) {
     card(ui, theme, 16.0, |ui| {
@@ -714,5 +804,31 @@ mod tests {
         let c = gradient_mesh(rect, 8.0, Color32::from_rgb(11, 20, 30), Color32::from_rgb(1, 2, 3));
         assert!(!Arc::ptr_eq(&a, &c), "colour change must rebuild");
         assert!(a.vertices.len() > 4 && !a.indices.is_empty());
+    }
+
+    #[test]
+    fn themed_text_controls_allocate_their_full_box() {
+        let ctx = egui::Context::default();
+        let theme = Theme::royal_black();
+        let mut value = "1. e4 e5".to_string();
+        let mut area_rect = egui::Rect::NOTHING;
+        let mut button_rect = egui::Rect::NOTHING;
+        let out = ctx.run_ui(Default::default(), |ui| {
+            let resp = text_area(ui, &theme, &mut value, 4, fonts::mono(11.0), 200.0);
+            area_rect = resp.rect;
+            let resp = text_button(
+                ui,
+                &theme,
+                "e4",
+                fonts::mono(11.0),
+                theme.text.c(),
+                true,
+            );
+            button_rect = resp.rect;
+        });
+        out.drop_without_applying_deltas();
+        assert_eq!(area_rect.width(), 200.0);
+        assert!(area_rect.height() > 40.0, "multi-line field is tall enough");
+        assert!(button_rect.width() > 20.0 && button_rect.height() >= 16.0);
     }
 }

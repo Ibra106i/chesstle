@@ -670,40 +670,35 @@ fn paste_clipboard(app: &mut App, ctx: &Context, text: &str) {
         return;
     }
     let looks_fen = looks_like_fen(trimmed);
-    if app.review.is_none() {
-        app.review = Some(ReviewScreen::default());
-    }
-    let loaded_fen = if looks_fen {
-        AnalysisTree::from_fen(trimmed)
-    } else {
+    let screen = app.review.get_or_insert_with(ReviewScreen::default);
+    if !looks_fen {
         match AnalysisTree::from_pgn(trimmed) {
             Ok((tree, warnings)) => {
-                let mut screen = app.review.take().expect("review screen exists");
                 screen.free.tree = tree;
                 screen.free.eval = None;
                 screen.free.probed_fen = None;
                 screen.free.notice = Some(if warnings.is_empty() {
                     "PGN pasted and loaded.".to_string()
                 } else {
-                    format!("PGN pasted with {} note(s): {}", warnings.len(), warnings.join(" · "))
+                    format!(
+                        "PGN pasted with {} note(s): {}",
+                        warnings.len(),
+                        warnings.join(" · ")
+                    )
                 });
                 screen.free.error = None;
                 screen.free.board.clear();
                 screen.tab = 1;
-                app.review = Some(screen);
                 app.navigate(Route::GameReview, ctx);
                 return;
             }
             Err(e) => {
-                let mut screen = app.review.take().expect("review screen exists");
                 screen.free.error = Some(format!("Clipboard was not a FEN or PGN: {e}"));
-                app.review = Some(screen);
                 return;
             }
         }
-    };
-    let mut screen = app.review.take().expect("review screen exists");
-    match loaded_fen {
+    }
+    match AnalysisTree::from_fen(trimmed) {
         Ok(tree) => {
             screen.free.tree = tree;
             screen.free.eval = None;
@@ -718,7 +713,6 @@ fn paste_clipboard(app: &mut App, ctx: &Context, text: &str) {
             screen.free.error = Some(format!("Clipboard was not a FEN or PGN: {e}"));
         }
     }
-    app.review = Some(screen);
     app.navigate(Route::GameReview, ctx);
 }
 
@@ -987,6 +981,25 @@ mod tests {
         let screen = app.review.as_ref().expect("review screen");
         assert_eq!(screen.tab, 1);
         assert_eq!(screen.free.tree.nodes.len(), 4, "four plies loaded");
+    }
+
+    #[test]
+    fn invalid_paste_reports_an_error_without_panicking() {
+        let mut app = test_app();
+        assert!(app.review.is_none());
+        let ctx = egui::Context::default();
+        run(
+            &ctx,
+            &mut app,
+            RawInput {
+                events: vec![Event::Paste("not a fen or a pgn {{{".into())],
+                ..Default::default()
+            },
+        );
+        let screen = app.review.as_ref().expect("review screen exists");
+        let error = screen.free.error.as_deref().unwrap_or("");
+        assert!(error.contains("not a FEN or PGN"), "got {error:?}");
+        assert!(screen.free.tree.nodes.is_empty());
     }
 
     #[test]

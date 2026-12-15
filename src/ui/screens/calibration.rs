@@ -980,12 +980,8 @@ fn anchor_inputs(
                 .font(FontId::proportional(10.5))
                 .color(theme.text_dim.c()),
         );
-        ui.add(
-            egui::TextEdit::singleline(buf)
-                .desired_width(ui.available_width())
-                .font(fonts::mono(12.0))
-                .hint_text("e.g. 1250"),
-        );
+        let width = ui.available_width();
+        widgets::text_field_sized(ui, theme, buf, "e.g. 1250", false, width);
         buf.trim()
             .parse::<u32>()
             .ok()

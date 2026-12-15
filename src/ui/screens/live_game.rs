@@ -646,9 +646,8 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, wood: bool) {
         .and_then(|s| s.board.pending_promotion);
     if let Some((from, to)) = promotion {
         let theme = theme.clone();
-        let chosen = {
-            let state = app.live.as_mut().expect("live game state exists");
-            widgets::card(ui, &theme, 10.0, |ui| {
+        let chosen = match app.live.as_mut() {
+            Some(state) => widgets::card(ui, &theme, 10.0, |ui| {
                 ui.horizontal(|ui| {
                     widgets::section_label(ui, &theme, "Promote to");
                     board::promotion_picker(
@@ -660,7 +659,8 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, wood: bool) {
                     )
                 })
                 .inner
-            })
+            }),
+            None => None,
         };
         if let Some(role) = chosen {
             if let Some(state) = app.live.as_mut() {
@@ -833,7 +833,9 @@ fn board_card(
     action: &mut Option<BoardAction>,
 ) {
     let _span = tracing::trace_span!("live_board_card").entered();
-    let state = app.live.as_mut().expect("live game state exists");
+    let Some(state) = app.live.as_mut() else {
+        return;
+    };
     let mode = state.mode();
     let mut overlay = coach_overlay(state);
     overlay.animate = !app.perf.reduced_motion && app.perf.animations;
@@ -924,11 +926,11 @@ fn board_card(
                 }
             }
             let shown = match state.browse_ply {
-                Some(_) => &state
+                Some(_) => state
                     .browse_game
                     .as_ref()
-                    .expect("browse position is cached")
-                    .1,
+                    .map(|(_, game)| game)
+                    .unwrap_or(&state.game),
                 None => &state.game,
             };
             let (_, got) = board::show(
@@ -993,7 +995,9 @@ fn players_card(
     theme: &crate::theme::Theme,
     opponent: &Option<String>,
 ) {
-    let state = app.live.as_ref().expect("live game state exists");
+    let Some(state) = app.live.as_ref() else {
+        return;
+    };
     let player = app
         .active_profile()
         .map(|p| p.name.clone())
@@ -1171,7 +1175,9 @@ fn game_card(
     theme: &crate::theme::Theme,
 ) -> Option<GameCommand> {
     let (ply, saved, plan, book, session, finished, player_turn, can_takeback, confirm) = {
-        let state = app.live.as_ref().expect("live game state exists");
+        let Some(state) = app.live.as_ref() else {
+            return None;
+        };
         (
             state.game.ply(),
             state.saved_id,

@@ -101,7 +101,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         if let Some(mut buf) = state.rename_buffer.clone() {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut buf).desired_width(220.0));
+                widgets::text_field_sized(ui, &theme, &mut buf, "Theme name", false, 220.0);
                 if widgets::button(ui, &theme, "Save name", ButtonKind::Primary).clicked() {
                     if app.themes.active < 2 {
                         app.toast("Shipped presets cannot be renamed — duplicate first", true);
@@ -158,7 +158,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                                     dirty = true;
                                 }
                                 let mut hex = token.to_hex();
-                                if let Some(v) = hex_field(ui, &hex) {
+                                if let Some(v) = hex_field(ui, &theme, &hex) {
                                     if let Some(parsed) = Rgba::from_hex(&v) {
                                         *token = parsed;
                                         dirty = true;
@@ -278,11 +278,14 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                         .color(theme.text_dim.c()),
                 );
                 ui.add_space(6.0);
-                ui.add(
-                    egui::TextEdit::multiline(&mut state.export_text)
-                        .desired_rows(18)
-                        .desired_width(f32::INFINITY)
-                        .font(fonts::mono(11.0)),
+                let width = ui.available_width();
+                widgets::text_area(
+                    ui,
+                    &theme,
+                    &mut state.export_text,
+                    18,
+                    fonts::mono(11.0),
+                    width,
                 );
                 ui.horizontal(|ui| {
                     if widgets::button(ui, &theme, "Copy", ButtonKind::Primary).clicked() {
@@ -311,12 +314,8 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                         .color(theme.text_dim.c()),
                 );
                 ui.add_space(6.0);
-                ui.add(
-                    egui::TextEdit::multiline(&mut import)
-                        .desired_rows(14)
-                        .desired_width(f32::INFINITY)
-                        .font(fonts::mono(11.0)),
-                );
+                let width = ui.available_width();
+                widgets::text_area(ui, &theme, &mut import, 14, fonts::mono(11.0), width);
                 ui.horizontal(|ui| {
                     if widgets::button(ui, &theme, "Validate and import", ButtonKind::Primary).clicked() {
                         match serde_json::from_str::<Theme>(&import) {
@@ -404,13 +403,9 @@ fn preview(theme: &Theme, pieces: &mut PieceArt, ui: &mut egui::Ui) {
     });
 }
 
-fn hex_field(ui: &mut egui::Ui, current: &str) -> Option<String> {
+fn hex_field(ui: &mut egui::Ui, theme: &Theme, current: &str) -> Option<String> {
     let mut buf = current.to_string();
-    let resp = ui.add(
-        egui::TextEdit::singleline(&mut buf)
-            .desired_width(78.0)
-            .font(fonts::mono(11.0)),
-    );
+    let resp = widgets::text_field_sized(ui, theme, &mut buf, "", false, 78.0);
     if resp.changed() {
         Some(buf)
     } else {
