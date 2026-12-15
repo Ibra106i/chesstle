@@ -918,11 +918,11 @@ impl ReviewScreen {
                     {
                         if let Some(m) = chess_core::parse_uci(position.position(), &mv.uci) {
                             if let Some(to) = chess_core::move_to(m) {
-                                overlay.badges.push((
+                                overlay.marks.push(board::BoardMark {
+                                    from: chess_core::move_from(m),
                                     to,
-                                    class.symbol().to_string(),
-                                    class_colour(class),
-                                ));
+                                    class,
+                                });
                             }
                         }
                     }
@@ -1110,6 +1110,16 @@ fn judge_attempt(view: &ReviewView, retry: &RetryState, info: &SearchInfo) -> Op
     let attempt_uci = retry.attempt.clone()?;
     let before = view.position_at(graded.ply);
     let mv = chess_core::parse_uci(before.position(), &attempt_uci)?;
+    let legal_moves = before.position().legal_moves().len();
+    let is_capture = review::is_capture(mv);
+    let prev_to = graded
+        .ply
+        .checked_sub(1)
+        .and_then(|p| view.moves.iter().find(|m| m.ply == p))
+        .and_then(|m| chess_core::parse_uci(view.position_at(m.ply).position(), &m.uci))
+        .and_then(chess_core::move_to);
+    let is_recapture = is_capture
+        && chess_core::move_to(mv).is_some_and(|to| Some(to) == prev_to);
     let judgement = Judgement {
         played_uci: attempt_uci,
         best_uci: graded.best_uci.clone(),
@@ -1118,6 +1128,10 @@ fn judge_attempt(view: &ReviewView, retry: &RetryState, info: &SearchInfo) -> Op
         after: Some(score),
         in_book: false,
         sacrifice: review::is_sacrifice(before.position(), mv),
+        legal_moves,
+        is_recapture,
+        capture_excluded: false,
+        prev_loss: None,
         time_pressure: false,
         ply: graded.ply,
     };
@@ -1439,6 +1453,7 @@ fn review_body(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, sc
     let mut retry_exit = false;
     let mut open_free: Option<Game> = None;
     let mut flip = screen.flip;
+    let animate_badges = !app.perf.reduced_motion;
 
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {
@@ -1448,6 +1463,7 @@ fn review_body(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, sc
                 theme,
                 screen,
                 board_side,
+                animate_badges,
                 &mut goto,
                 &mut focus,
                 &mut overlay_best,
@@ -1567,6 +1583,7 @@ fn board_card(
     theme: &crate::theme::Theme,
     screen: &mut ReviewScreen,
     side: f32,
+    animate_badges: bool,
     goto: &mut Option<usize>,
     focus: &mut Option<usize>,
     overlay_best: &mut bool,
@@ -1612,7 +1629,8 @@ fn board_card(
         view.position_at(screen.ply)
     };
     let turn = game.turn();
-    let overlay = screen.board_overlay();
+    let mut overlay = screen.board_overlay();
+    overlay.animate = animate_badges;
     // The retry accepts exactly one attempt; once it is on the board the
     // position is evidence, not a plaything.
     let can_play = screen
@@ -1951,7 +1969,9 @@ fn graph_card(
                 .and_then(|m| m.class)
                 .map(class_colour)
                 .unwrap_or(accent);
-            painter.circle_filled(pos2(x_at(i), y_at(series[i])), 3.2, colour);
+            let centre = pos2(x_at(i), y_at(series[i]));
+            painter.circle_filled(centre, 4.0, colour);
+            painter.circle_stroke(centre, 4.0, Stroke::new(1.5, crate::ui::badges::OUTLINE));
         }
 
         let here = screen.ply.min(n - 1);
@@ -2091,13 +2111,14 @@ fn report_card(
                             if count == 0 {
                                 continue;
                             }
+                            let badge = crate::ui::badges::badge(ui, *class, 15.0);
                             let response = widgets::chip(
                                 ui,
                                 theme,
-                                &format!("{} {count}", class.symbol()),
+                                &format!("{} {count}", class.label()),
                                 class_colour(*class),
                             );
-                            if response.clicked() {
+                            if response.clicked() || badge.clicked() {
                                 if let Some(mv) = view
                                     .moves
                                     .iter()
@@ -2154,7 +2175,12 @@ fn moment_card(
                     *goto = Some(mv.ply + 1);
                 }
                 if let Some(class) = mv.class {
-                    widgets::chip(ui, theme, class.label(), class_colour(class));
+                    let badge = crate::ui::badges::badge(ui, class, 16.0);
+                    let chip = widgets::chip(ui, theme, class.label(), class_colour(class));
+                    if badge.clicked() || chip.clicked() {
+                        *focus = Some(mv.ply);
+                        *goto = Some(mv.ply + 1);
+                    }
                 }
                 if let Some(loss) = mv.win_loss {
                     ui.label(
@@ -2193,14 +2219,15 @@ fn move_entry(
     current: bool,
 ) -> bool {
     let colour = mv.class.map(class_colour).unwrap_or(theme.text.c());
-    let text = RichText::new(format!(
-        "{} {}",
-        mv.san,
-        mv.class.map(Classification::symbol).unwrap_or("")
-    ))
-    .font(fonts::mono(11.0))
-    .color(colour);
-    ui.selectable_label(current, text).clicked()
+    let text = RichText::new(&mv.san)
+        .font(fonts::mono(11.0))
+        .color(colour);
+    let mut clicked = ui.selectable_label(current, text).clicked();
+    if let Some(class) = mv.class {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        clicked |= crate::ui::badges::badge(ui, class, 16.0).clicked();
+    }
+    clicked
 }
 
 fn move_list_card(

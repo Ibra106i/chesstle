@@ -10,7 +10,9 @@ use egui::{pos2, vec2, Align2, Color32, CornerRadius, Pos2, Rect, Response, Sens
 use crate::assets::fonts;
 use crate::assets::pieces::PieceArt;
 use crate::chess_core::{self, Game};
+use crate::review::Classification;
 use crate::theme::Theme;
+use crate::ui::badges;
 
 use shakmaty::{Color, Move, Role, Square};
 
@@ -50,6 +52,8 @@ pub struct BoardState {
     pub pending_promotion: Option<(Square, Square)>,
     /// A queued premove, as squares. Never validated here.
     pub premove: Option<(Square, Square)>,
+    /// Identity and start time of the current badge set, for the 120 ms pop-in.
+    badge_anim: Option<(u64, f64)>,
 }
 
 impl BoardState {
@@ -68,15 +72,46 @@ impl BoardState {
     }
 }
 
+/// One classified move to mark on the board. `from` is optional so callers
+/// that only know the destination still get the destination fill and badge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BoardMark {
+    pub from: Option<Square>,
+    pub to: Square,
+    pub class: Classification,
+}
+
+/// Classification fills are translucent over the board squares: the
+/// from-square at ~30% alpha and the destination at ~55%.
+pub(crate) const FILL_FROM_ALPHA: u8 = 76;
+pub(crate) const FILL_TO_ALPHA: u8 = 140;
+/// Badge centre inset from the top-right corner of the destination square.
+pub(crate) const BADGE_INSET: f32 = 0.14;
+/// Pop-in animation length for a fresh badge set (seconds).
+pub(crate) const BADGE_POP_SECONDS: f64 = 0.12;
+
+/// Centre of a board badge: top-right of `cell`, inset by `BADGE_INSET` of a
+/// square plus the badge radius, clamped so it never leaves the board rect.
+pub(crate) fn badge_centre(rect: Rect, cell: Rect, square: f32, diameter: f32) -> Pos2 {
+    let radius = diameter * 0.5;
+    let inset = square * BADGE_INSET;
+    let centre = pos2(cell.right() - inset - radius, cell.top() + inset + radius);
+    pos2(
+        centre.x.clamp(rect.left() + radius, rect.right() - radius),
+        centre.y.clamp(rect.top() + radius, rect.bottom() - radius),
+    )
+}
+
 /// Coach marks painted over the position: a best-move arrow and classification
-/// badges on destination squares. Empty by default, so the theme editor's
+/// marks on the played move's squares. Empty by default, so the theme editor's
 /// preview board is untouched.
 #[derive(Clone, Debug, Default)]
 pub struct BoardOverlay {
     /// From-square and to-square of the engine's preferred move.
     pub arrow: Option<(Square, Square)>,
-    /// Destination square, badge text, and badge colour.
-    pub badges: Vec<(Square, String, Color32)>,
+    pub marks: Vec<BoardMark>,
+    /// Pop-in animation for badges; callers turn this off under reduced motion.
+    pub animate: bool,
 }
 
 /// Draw the board and handle input.
@@ -195,6 +230,29 @@ pub fn show(
         }
     }
 
+    // Classification fills sit above the board squares and last-move gold and
+    // below the pieces: destination ~55% alpha, from-square ~30%.
+    for mark in &overlay.marks {
+        if let Some(from) = mark.from {
+            if let Some(cell) = cell_of(rect, square, grid, from) {
+                painter.rect_filled(
+                    cell,
+                    CornerRadius::ZERO,
+                    badges::with_alpha(badges::colour(mark.class), FILL_FROM_ALPHA),
+                );
+            }
+        }
+    }
+    for mark in &overlay.marks {
+        if let Some(cell) = cell_of(rect, square, grid, mark.to) {
+            painter.rect_filled(
+                cell,
+                CornerRadius::ZERO,
+                badges::with_alpha(badges::colour(mark.class), FILL_TO_ALPHA),
+            );
+        }
+    }
+
     // Legal move markers: a dot on empty squares, a ring on occupied ones.
     for mv in &legal_targets {
         let Some(to) = chess_core::move_to(*mv) else {
@@ -269,39 +327,36 @@ pub fn show(
             ));
         }
     }
-    for (sq, symbol, colour) in &overlay.badges {
-        if symbol.is_empty() {
-            continue;
+    // Classification badges use vector icons, above the pieces and below the
+    // dragged piece (which the input block paints afterwards).
+    let mut badge_scale = 1.0f32;
+    if overlay.animate && !overlay.marks.is_empty() {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        for mark in &overlay.marks {
+            mark.to.hash(&mut hasher);
+            mark.class.key().hash(&mut hasher);
         }
-        let Some(cell) = cell_of(rect, square, grid, *sq) else {
+        let key = hasher.finish();
+        let now = ui.input(|i| i.time);
+        if state.badge_anim.map(|(k, _)| k) != Some(key) {
+            state.badge_anim = Some((key, now));
+        }
+        let elapsed = (now - state.badge_anim.map(|(_, t)| t).unwrap_or(now)).max(0.0);
+        let t = (elapsed / BADGE_POP_SECONDS).clamp(0.0, 1.0) as f32;
+        let eased = 1.0 - (1.0 - t).powi(3);
+        badge_scale = 0.6 + 0.4 * eased;
+        if t < 1.0 {
+            ui.ctx().request_repaint();
+        }
+    }
+    let diameter = badges::board_diameter(square);
+    for mark in &overlay.marks {
+        let Some(cell) = cell_of(rect, square, grid, mark.to) else {
             continue;
         };
-        let radius = (square * 0.15).clamp(7.0, 13.0);
-        let centre = pos2(cell.right() - radius - 2.0, cell.top() + radius + 2.0);
-        painter.circle_filled(centre, radius, *colour);
-        let bg = theme.bg.c();
-        painter.circle_stroke(
-            centre,
-            radius,
-            Stroke::new(
-                1.0,
-                Color32::from_rgba_unmultiplied(bg.r(), bg.g(), bg.b(), 140),
-            ),
-        );
-        let luminance =
-            0.299 * colour.r() as f32 + 0.587 * colour.g() as f32 + 0.114 * colour.b() as f32;
-        let ink = if luminance > 150.0 {
-            Color32::from_rgb(12, 12, 12)
-        } else {
-            Color32::from_rgb(250, 250, 250)
-        };
-        painter.text(
-            centre,
-            Align2::CENTER_CENTER,
-            symbol,
-            fonts::mono((radius * 1.02).max(8.0)),
-            ink,
-        );
+        let centre = badge_centre(rect, cell, square, diameter);
+        badges::paint_badge(&painter, centre, diameter, mark.class, badge_scale);
     }
 
     // Input.
@@ -660,6 +715,43 @@ mod tests {
             })
         );
         assert_eq!(state.pending_promotion, Some((Square::A7, Square::A8)));
+    }
+
+    #[test]
+    fn classification_badges_stay_inside_the_board_on_h_file_and_eighth_rank() {
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 800.0));
+        let grid = chess_core::squares(false);
+        for square in [40.0f32, 70.0, 100.0, 125.0] {
+            let diameter = badges::board_diameter(square);
+            let radius = diameter * 0.5;
+            for sq in [Square::H8, Square::A8, Square::H1, Square::A1] {
+                let mut found = None;
+                for (row, rank) in grid.iter().enumerate() {
+                    for (col, cell_sq) in rank.iter().enumerate() {
+                        if *cell_sq == sq {
+                            let cell = Rect::from_min_size(
+                                pos2(col as f32 * square, row as f32 * square),
+                                vec2(square, square),
+                            );
+                            found = Some(badge_centre(rect, cell, square, diameter));
+                        }
+                    }
+                }
+                let centre = found.expect("square on grid");
+                assert!(centre.x - radius >= rect.left() - 0.01);
+                assert!(centre.x + radius <= rect.right() + 0.01);
+                assert!(centre.y - radius >= rect.top() - 0.01);
+                assert!(centre.y + radius <= rect.bottom() + 0.01);
+            }
+        }
+    }
+
+    #[test]
+    fn class_fills_are_about_thirty_and_fifty_five_percent_alpha() {
+        assert!((FILL_FROM_ALPHA as f32 / 255.0 - 0.30).abs() < 0.01);
+        assert!((FILL_TO_ALPHA as f32 / 255.0 - 0.55).abs() < 0.01);
+        assert_eq!(BADGE_POP_SECONDS, 0.12);
+        assert_eq!(BADGE_INSET, 0.14);
     }
 
     #[test]

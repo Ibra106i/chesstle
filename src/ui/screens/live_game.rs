@@ -725,7 +725,8 @@ fn board_card(
 ) {
     let state = app.live.as_mut().expect("live game state exists");
     let mode = state.mode();
-    let overlay = coach_overlay(state);
+    let mut overlay = coach_overlay(state);
+    overlay.animate = !app.perf.reduced_motion;
     let opponent_pending = !state.finished() && !state.is_player_turn();
     let mut reset_pending = false;
 
@@ -1269,14 +1270,8 @@ fn move_cell(
                 );
                 if let Some(report) = report {
                     san.on_hover_ui(|ui| report_tooltip(ui, theme, report));
-                    if !report.class.symbol().is_empty() {
-                        let badge = ui.label(
-                            RichText::new(report.class.symbol())
-                                .font(fonts::heading(10.5))
-                                .color(class_colour(report.class)),
-                        );
-                        badge.on_hover_ui(|ui| report_tooltip(ui, theme, report));
-                    }
+                    let badge = crate::ui::badges::badge(ui, report.class, 15.0);
+                    badge.on_hover_ui(|ui| report_tooltip(ui, theme, report));
                 }
             });
         }
@@ -1401,10 +1396,11 @@ fn coach_tab(
         .show(ui, |ui| {
             for report in notes {
                 ui.horizontal(|ui| {
+                    crate::ui::badges::badge(ui, report.class, 16.0);
                     widgets::chip(
                         ui,
                         theme,
-                        &format!("{} {}", report.class.symbol(), report.class.label()),
+                        report.class.label(),
                         class_colour(report.class),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1628,11 +1624,11 @@ fn coach_overlay(state: &LiveGameState) -> BoardOverlay {
         let Some(to) = report.to else {
             continue;
         };
-        overlay.badges.push((
+        overlay.marks.push(board::BoardMark {
+            from: report.from,
             to,
-            report.class.symbol().to_string(),
-            class_colour(report.class),
-        ));
+            class: report.class,
+        });
         shown += 1;
         if shown == 2 {
             break;
