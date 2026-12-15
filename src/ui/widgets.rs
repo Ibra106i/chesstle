@@ -296,7 +296,7 @@ fn paint_button(
             p.rect_filled(rect, cr, fill);
             paint_button_gradient(p, rect, cr, theme);
             if hovered {
-                p.rect_filled(rect, cr, Color32::from_white_alpha(18));
+                p.rect_filled(rect, cr, theme.text.with_alpha(18));
             }
             p.rect_stroke(
                 rect,
@@ -541,13 +541,11 @@ pub fn text_field_sized(
         pos2(rect.left() + margin.leftf(), rect.top() + margin.topf()),
         vec2((rect.width() - margin.sum().x).max(16.0), text_height),
     );
-    // Pure white for the typed text: Royal Black's own text token is light
-    // cream, and white reads more clearly on the black field.
     let mut edit = egui::TextEdit::singleline(value)
         .hint_text(hint)
         .desired_width(inner.width())
         .font(font)
-        .text_color(Color32::WHITE)
+        .text_color(theme.text.c())
         .frame(egui::Frame::NONE)
         .margin(egui::Margin::ZERO);
     if secret {

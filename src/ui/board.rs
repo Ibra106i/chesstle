@@ -299,7 +299,7 @@ pub fn show(
                 }
             }
             if hovered_square == Some(sq) && interactive {
-                painter.rect_filled(cell, CornerRadius::ZERO, Color32::from_white_alpha(16));
+                painter.rect_filled(cell, CornerRadius::ZERO, theme.text.with_alpha(16));
             }
             if king_square.and_then(|c| king_of(game, c)) == Some(sq) {
                 painter.rect_filled(cell, CornerRadius::ZERO, theme.bad.with_alpha(120));

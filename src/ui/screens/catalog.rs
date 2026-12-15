@@ -791,7 +791,7 @@ fn draw_list(ui: &mut Ui, theme: &Theme, state: &mut CatalogUi, actions: &mut Ac
             child.painter().rect_filled(
                 thumb_rect,
                 CornerRadius::same(4),
-                Color32::from_black_alpha(110),
+                theme.bg.with_alpha(110),
             );
             child.painter().text(
                 thumb_rect.center(),
@@ -1027,7 +1027,7 @@ fn draw_grid(ui: &mut Ui, theme: &Theme, state: &mut CatalogUi, actions: &mut Ac
                         ui.painter().rect_filled(
                             thumb_rect,
                             CornerRadius::same(4),
-                            Color32::from_black_alpha(110),
+                            theme.bg.with_alpha(110),
                         );
                         ui.painter().text(
                             thumb_rect.center(),
