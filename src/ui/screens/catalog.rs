@@ -22,8 +22,8 @@ use crate::app::shell::page_header;
 use crate::app::{App, Route};
 use crate::assets::fonts;
 use crate::data::catalog::{
-    encode_favourites, move_count_label, parse_favourites, replay_final, visible_indices,
-    CatalogRow, CatalogSort, CatalogTab, Replay, FAVOURITES_KEY,
+    encode_favourites, filter_counts, move_count_label, parse_favourites, replay_final,
+    visible_indices, CatalogRow, CatalogSort, CatalogTab, Replay, FAVOURITES_KEY,
 };
 use crate::data::format_date;
 use crate::import::{Platform, PlayerResult};
@@ -62,6 +62,48 @@ pub struct CatalogUi {
     pub pieces_rev: Option<u64>,
     pub error: Option<String>,
     pub notice: Option<String>,
+    /// Filtered, sorted row indices and per-tab counts, rebuilt only when a
+    /// filter, search, sort, favourites or row set changes.
+    visible: Vec<usize>,
+    counts: [usize; 7],
+    view_key: Option<FilterKey>,
+    rows_rev: u64,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct FilterKey {
+    tab: CatalogTab,
+    platform: Option<Platform>,
+    sort: CatalogSort,
+    search: String,
+    fav_len: usize,
+    rows_rev: u64,
+}
+
+impl CatalogUi {
+    fn refresh_view(&mut self) {
+        let key = FilterKey {
+            tab: self.tab,
+            platform: self.platform,
+            sort: self.sort,
+            search: self.search.clone(),
+            fav_len: self.favourites.len(),
+            rows_rev: self.rows_rev,
+        };
+        if self.view_key.as_ref() == Some(&key) {
+            return;
+        }
+        self.counts = filter_counts(&self.rows, self.platform, &self.search, &self.favourites);
+        self.visible = visible_indices(
+            &self.rows,
+            self.tab,
+            self.platform,
+            self.sort,
+            &self.search,
+            &self.favourites,
+        );
+        self.view_key = Some(key);
+    }
 }
 
 impl Default for CatalogUi {
@@ -82,6 +124,10 @@ impl Default for CatalogUi {
             pieces_rev: None,
             error: None,
             notice: None,
+            visible: Vec::new(),
+            counts: [0; 7],
+            view_key: None,
+            rows_rev: 0,
         }
     }
 }
@@ -109,6 +155,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         match app.db.catalog_rows(profile) {
             Ok(rows) => {
                 state.rows = rows;
+                state.rows_rev = state.rows_rev.wrapping_add(1);
                 state.error = None;
                 state.loaded = true;
                 let ids: HashSet<i64> = state.rows.iter().map(|r| r.id).collect();
@@ -208,15 +255,11 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
             });
         });
     } else {
-        let visible = visible_indices(
-            &state.rows,
-            state.tab,
-            state.platform,
-            state.sort,
-            &state.search,
-            &state.favourites,
-        );
-        filters_card(ui, &theme, &mut state, visible.len(), &mut actions);
+        state.refresh_view();
+        filters_card(ui, &theme, &mut state, &mut actions);
+        // A tab, platform, sort or search change inside the card takes effect
+        // in the same frame without rebuilding when nothing changed.
+        state.refresh_view();
         ui.add_space(10.0);
         if let Some(msg) = state.notice.clone() {
             ui.horizontal(|ui| {
@@ -232,12 +275,12 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         if let Some(err) = state.error.clone() {
             error_banner(ui, &theme, &err, &mut actions);
         }
-        if visible.is_empty() {
+        if state.visible.is_empty() {
             no_matches_card(ui, &theme, &state, &mut actions);
         } else if state.view_grid {
-            draw_grid(ui, &theme, &mut state, &visible, &mut actions);
+            draw_grid(ui, &theme, &mut state, &mut actions);
         } else {
-            draw_list(ui, &theme, &mut state, &visible, &mut actions);
+            draw_list(ui, &theme, &mut state, &mut actions);
         }
     }
 
@@ -374,28 +417,9 @@ fn queue_label(n: usize) -> String {
     }
 }
 
-fn filters_card(
-    ui: &mut Ui,
-    theme: &Theme,
-    state: &mut CatalogUi,
-    visible_count: usize,
-    actions: &mut Actions,
-) {
-    let counts: Vec<usize> = CatalogTab::ALL
-        .iter()
-        .map(|&tab| {
-            visible_indices(
-                &state.rows,
-                tab,
-                state.platform,
-                state.sort,
-                &state.search,
-                &state.favourites,
-            )
-            .len()
-        })
-        .collect();
-
+fn filters_card(ui: &mut Ui, theme: &Theme, state: &mut CatalogUi, actions: &mut Actions) {
+    let counts = state.counts;
+    let visible_count = state.visible.len();
     widgets::card(ui, theme, 16.0, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
@@ -679,28 +703,56 @@ fn view_toggle(ui: &mut Ui, theme: &Theme, grid: &mut bool) -> bool {
     }
 }
 
-fn draw_list(
-    ui: &mut Ui,
-    theme: &Theme,
-    state: &mut CatalogUi,
-    visible: &[usize],
-    actions: &mut Actions,
-) {
+/// Row indices whose fixed-pitch rects intersect `clip`, given the block's
+/// top edge. Used to skip off-screen rows without laying out or painting them.
+fn visible_row_range(
+    clip: Rect,
+    top: f32,
+    pitch: f32,
+    count: usize,
+) -> std::ops::Range<usize> {
+    if count == 0 || pitch <= 0.0 {
+        return 0..0;
+    }
+    let first = ((clip.top() - top) / pitch).floor().max(0.0) as usize;
+    if first >= count {
+        return 0..0;
+    }
+    let last = (((clip.bottom() - top) / pitch).ceil().max(0.0) as usize).min(count);
+    if last <= first {
+        0..0
+    } else {
+        first..last
+    }
+}
+
+fn draw_list(ui: &mut Ui, theme: &Theme, state: &mut CatalogUi, actions: &mut Actions) {
     let CatalogUi {
         rows,
         replays,
         pieces,
         favourites,
         selected,
+        visible,
         ..
     } = state;
     let width = ui.available_width();
-    for &idx in visible {
+    let pitch = ROW_H + 4.0 + 12.0;
+    let total_h = visible.len() as f32 * pitch;
+    let (_, block) = ui.allocate_space(vec2(width, total_h));
+    let range = visible_row_range(ui.clip_rect(), block.top(), pitch, visible.len());
+    for pos in range {
+        let Some(&idx) = visible.get(pos) else { continue };
         let Some(row) = rows.get(idx) else { continue };
-        let (rect, bg_resp) = ui.allocate_exact_size(vec2(width, ROW_H), Sense::hover());
-        if !ui.is_rect_visible(rect) {
-            continue;
-        }
+        let rect = Rect::from_min_size(
+            pos2(block.left(), block.top() + pos as f32 * pitch),
+            vec2(width, ROW_H),
+        );
+        let bg_resp = ui.interact(
+            rect,
+            ui.scope_id().with(("catalog-row-bg", row.id)),
+            Sense::hover(),
+        );
         paint_row_card(ui.painter(), theme, rect, bg_resp.hovered());
 
         let inner = rect.shrink2(vec2(ROW_PAD_X, ROW_PAD_Y));
@@ -884,24 +936,17 @@ fn draw_list(
                 }
             },
         );
-
-        ui.add_space(12.0);
     }
 }
 
-fn draw_grid(
-    ui: &mut Ui,
-    theme: &Theme,
-    state: &mut CatalogUi,
-    visible: &[usize],
-    actions: &mut Actions,
-) {
+fn draw_grid(ui: &mut Ui, theme: &Theme, state: &mut CatalogUi, actions: &mut Actions) {
     let CatalogUi {
         rows,
         replays,
         pieces,
         favourites,
         selected,
+        visible,
         ..
     } = state;
     let avail = ui.available_width();
@@ -909,12 +954,19 @@ fn draw_grid(
     let card_w = ((avail - GRID_GAP * (cols as f32 - 1.0)) / cols as f32)
         .floor()
         .max(240.0);
+    let pitch = GRID_CARD_H + 4.0;
+    let row_count = visible.len().div_ceil(cols);
+    let (_, block) = ui.allocate_space(vec2(avail, row_count as f32 * pitch));
+    let range = visible_row_range(ui.clip_rect(), block.top(), pitch, row_count);
 
-    for chunk in visible.chunks(cols) {
-        let (row_rect, _) = ui.allocate_exact_size(vec2(avail, GRID_CARD_H), Sense::hover());
-        if !ui.is_rect_visible(row_rect) {
-            continue;
-        }
+    for row_i in range {
+        let start = row_i * cols;
+        let end = (start + cols).min(visible.len());
+        let chunk = &visible[start..end];
+        let row_rect = Rect::from_min_size(
+            pos2(block.left(), block.top() + row_i as f32 * pitch),
+            vec2(avail, GRID_CARD_H),
+        );
         for (slot, &idx) in chunk.iter().enumerate() {
             let Some(row) = rows.get(idx) else { continue };
             let rect = Rect::from_min_size(
@@ -1494,4 +1546,95 @@ fn check_row(ui: &mut Ui, theme: &Theme, checked: bool, label: &str) -> bool {
         );
     }
     resp.clicked()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::import::TimeClass;
+    use shakmaty::Color;
+
+    fn test_row(id: i64, class: Option<TimeClass>, day: i64, opening: &str) -> CatalogRow {
+        CatalogRow {
+            id,
+            platform: Platform::ChessCom,
+            url: format!("https://example.test/{id}"),
+            white: format!("White{id}"),
+            black: format!("Black{id}"),
+            white_elo: Some(1500),
+            black_elo: Some(1500),
+            result: "1-0".into(),
+            time_control: Some("600".into()),
+            time_class: class,
+            player_colour: Some(Color::White),
+            rated: true,
+            eco: Some("B22".into()),
+            opening: opening.into(),
+            played_at: Some(day),
+            imported_at: day,
+            pgn: String::new(),
+            account_username: Some("me".into()),
+            accuracy_white: None,
+            accuracy_black: None,
+            queue_state: None,
+            termination: None,
+            white_rating_diff: None,
+            black_rating_diff: None,
+        }
+    }
+
+    #[test]
+    fn catalog_view_cache_rebuilds_only_when_filters_change() {
+        let mut state = CatalogUi::default();
+        state.rows = vec![
+            test_row(1, Some(TimeClass::Blitz), 100, "Sicilian Defense"),
+            test_row(2, Some(TimeClass::Rapid), 200, "Caro-Kann Defense"),
+        ];
+        state.refresh_view();
+        assert_eq!(state.visible, vec![1, 0]);
+        assert_eq!(state.counts[0], 2);
+        let rapid_idx = CatalogTab::ALL
+            .iter()
+            .position(|&t| t == CatalogTab::Rapid)
+            .unwrap();
+        assert_eq!(state.counts[rapid_idx], 1);
+        let key_after_first = state.view_key.take().unwrap();
+        state.refresh_view();
+        assert_eq!(state.view_key.as_ref().unwrap(), &key_after_first);
+
+        state.tab = CatalogTab::Rapid;
+        state.refresh_view();
+        assert_eq!(state.visible, vec![1]);
+        state.search = "sicilian".into();
+        state.refresh_view();
+        assert!(state.visible.is_empty());
+        state.search.clear();
+        state.favourites.insert(2);
+        state.refresh_view();
+        state.tab = CatalogTab::Favourites;
+        state.refresh_view();
+        assert_eq!(state.visible, vec![1]);
+
+        // Reloading rows bumps the revision and rebuilds the view.
+        state.rows_rev += 1;
+        state.rows.push(test_row(3, Some(TimeClass::Rapid), 300, "Italian Game"));
+        state.favourites.insert(3);
+        state.refresh_view();
+        assert_eq!(state.visible.len(), 2);
+    }
+
+    #[test]
+    fn visible_row_range_skips_offscreen_rows() {
+        let clip = Rect::from_min_size(pos2(0.0, 0.0), vec2(1920.0, 1080.0));
+        let range = visible_row_range(clip, 0.0, 192.0, 5000);
+        assert_eq!(range, 0..6);
+        let scrolled = visible_row_range(clip, -10_000.0, 192.0, 5000);
+        assert!(scrolled.start >= 52 && scrolled.end <= 58, "{scrolled:?}");
+        assert!(scrolled.len() <= 7);
+        // Past the end there is nothing to paint.
+        assert_eq!(visible_row_range(clip, -2_000_000.0, 192.0, 5000), 0..0);
+        // A clip above the block yields an empty range.
+        assert_eq!(visible_row_range(clip, 2000.0, 192.0, 5000), 0..0);
+        assert_eq!(visible_row_range(clip, 0.0, 192.0, 0), 0..0);
+    }
 }

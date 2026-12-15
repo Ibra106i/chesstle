@@ -531,6 +531,47 @@ impl CatalogSort {
     }
 }
 
+/// Whether `row` passes the platform, tab and search filters (ignoring sort).
+pub fn row_matches(
+    row: &CatalogRow,
+    tab: CatalogTab,
+    platform: Option<Platform>,
+    query_lower: &str,
+    favourites: &std::collections::HashSet<i64>,
+) -> bool {
+    if let Some(platform) = platform {
+        if row.platform != platform {
+            return false;
+        }
+    }
+    match tab {
+        CatalogTab::All => {}
+        CatalogTab::Favourites => {
+            if !favourites.contains(&row.id) {
+                return false;
+            }
+        }
+        other => {
+            if row.time_class != other.time_class() {
+                return false;
+            }
+        }
+    }
+    if query_lower.is_empty() {
+        return true;
+    }
+    let haystack = format!(
+        "{} {} {} {} {}",
+        row.white,
+        row.black,
+        row.opening,
+        row.eco.as_deref().unwrap_or(""),
+        row.account_username.as_deref().unwrap_or("")
+    )
+    .to_lowercase();
+    haystack.contains(query_lower)
+}
+
 /// Which rows a tab, platform filter and search leave visible, in sort order.
 ///
 /// `rows` may arrive in any order; the result is sorted by date explicitly so
@@ -547,39 +588,7 @@ pub fn visible_indices(
     let mut indices: Vec<usize> = rows
         .iter()
         .enumerate()
-        .filter(|(_, row)| {
-            if let Some(platform) = platform {
-                if row.platform != platform {
-                    return false;
-                }
-            }
-            match tab {
-                CatalogTab::All => {}
-                CatalogTab::Favourites => {
-                    if !favourites.contains(&row.id) {
-                        return false;
-                    }
-                }
-                other => {
-                    if row.time_class != other.time_class() {
-                        return false;
-                    }
-                }
-            }
-            if query.is_empty() {
-                return true;
-            }
-            let haystack = format!(
-                "{} {} {} {} {}",
-                row.white,
-                row.black,
-                row.opening,
-                row.eco.as_deref().unwrap_or(""),
-                row.account_username.as_deref().unwrap_or("")
-            )
-            .to_lowercase();
-            haystack.contains(&query)
-        })
+        .filter(|(_, row)| row_matches(row, tab, platform, &query, favourites))
         .map(|(i, _)| i)
         .collect();
 
@@ -589,6 +598,26 @@ pub fn visible_indices(
         CatalogSort::Oldest => indices.sort_by(|&a, &b| key(&rows[a]).cmp(&key(&rows[b]))),
     }
     indices
+}
+
+/// Counts for every tab in [`CatalogTab::ALL`] order under the current
+/// platform and search filters. One pass; independent of sort order.
+pub fn filter_counts(
+    rows: &[CatalogRow],
+    platform: Option<Platform>,
+    search: &str,
+    favourites: &std::collections::HashSet<i64>,
+) -> [usize; 7] {
+    let query = search.trim().to_lowercase();
+    let mut counts = [0usize; 7];
+    for row in rows {
+        for (i, tab) in CatalogTab::ALL.into_iter().enumerate() {
+            if row_matches(row, tab, platform, &query, favourites) {
+                counts[i] += 1;
+            }
+        }
+    }
+    counts
 }
 
 /// The profile setting that stores favourite catalog games as a JSON id list.
@@ -781,6 +810,15 @@ mod tests {
         assert_eq!(by_player, vec![2]);
         let none = visible_indices(&rows, CatalogTab::Blitz, Some(Platform::Lichess), CatalogSort::Newest, "", &favourites);
         assert!(none.is_empty());
+
+        // Tab counts come from one pass and must agree with each tab's list.
+        for (platform, search) in [(None, ""), (Some(Platform::Lichess), ""), (None, "caro"), (None, "WHITE3")] {
+            let counts = filter_counts(&rows, platform, search, &favourites);
+            for (i, tab) in CatalogTab::ALL.into_iter().enumerate() {
+                let expected = visible_indices(&rows, tab, platform, CatalogSort::Newest, search, &favourites);
+                assert_eq!(counts[i], expected.len(), "count mismatch for {:?}", tab);
+            }
+        }
     }
 
     fn db_with_profile() -> (Db, i64) {
