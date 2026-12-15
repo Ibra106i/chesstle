@@ -227,21 +227,23 @@ impl Db {
     }
 
     pub fn rating_map(&self) -> Result<RatingCurve> {
-        let mut stmt = self.conn.prepare(
-            "SELECT stockfish_elo, chesscom_elo, fide_elo, calibrated
-             FROM rating_map ORDER BY stockfish_elo",
-        )?;
-        let rows = stmt
-            .query_map([], |r| {
-                Ok(RatingPoint {
-                    stockfish: r.get(0)?,
-                    chesscom: r.get(1)?,
-                    fide: r.get(2)?,
-                    calibrated: r.get::<_, i64>(3)? != 0,
-                })
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(RatingCurve::new(rows))
+        self.cached(("rating_map", 0, 0), |conn| {
+            let mut stmt = conn.prepare(
+                "SELECT stockfish_elo, chesscom_elo, fide_elo, calibrated
+                 FROM rating_map ORDER BY stockfish_elo",
+            )?;
+            let rows = stmt
+                .query_map([], |r| {
+                    Ok(RatingPoint {
+                        stockfish: r.get(0)?,
+                        chesscom: r.get(1)?,
+                        fide: r.get(2)?,
+                        calibrated: r.get::<_, i64>(3)? != 0,
+                    })
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(RatingCurve::new(rows))
+        })
     }
 
     /// Write one point. `calibrated` marks where the number came from.

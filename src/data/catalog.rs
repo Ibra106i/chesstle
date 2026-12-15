@@ -195,7 +195,8 @@ impl Db {
     /// Local games have no URL and are not part of the catalog: it lists what
     /// came from a linked account.
     pub fn catalog_rows(&self, profile_id: i64) -> Result<Vec<CatalogRow>> {
-        let mut stmt = self.conn.prepare(
+        self.cached(("catalog_rows", profile_id, 0), |conn| {
+        let mut stmt = conn.prepare(
             "SELECT g.id, g.platform, COALESCE(g.url, ''), g.white, g.black,
                     g.white_elo, g.black_elo, COALESCE(g.result, ''),
                     g.time_control, g.time_class, g.player_colour, g.rated,
@@ -244,6 +245,7 @@ impl Db {
             .collect::<rusqlite::Result<Vec<_>>>()?;
 
         Ok(raw.into_iter().map(CatalogRow::from_parts).collect())
+        })
     }
 }
 

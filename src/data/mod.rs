@@ -1519,6 +1519,25 @@ mod tests {
     }
 
     #[test]
+    fn queue_and_catalog_reads_are_revalidated_when_data_changes() {
+        let db = db();
+        let owner = db.create_profile("Player", "").unwrap();
+        assert_eq!(db.queue_counts(owner).unwrap().pending, 0);
+        assert!(db.queue(owner).unwrap().is_empty());
+        let game = save_one_game(&db, owner);
+        db.enqueue_games(owner, &[game]).unwrap();
+        // Cached reads must see the queue write on the next call.
+        assert_eq!(db.queue_counts(owner).unwrap().pending, 1);
+        assert_eq!(db.queue(owner).unwrap().len(), 1);
+        let item = db.queue(owner).unwrap()[0].id;
+        db.set_queue_state(owner, item, crate::data::library::QueueState::Failed, Some("bad"))
+            .unwrap();
+        assert_eq!(db.queue_failures(owner).unwrap().len(), 1);
+        assert_eq!(db.queue_counts(owner).unwrap().failed, 1);
+        assert_eq!(db.latest_ratings(999).unwrap().len(), 0);
+    }
+
+    #[test]
     fn cache_invalidates_across_two_connections() {
         let path = std::env::temp_dir().join(format!(
             "chesstle-cache-test-{}-{}.sqlite",

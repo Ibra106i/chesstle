@@ -318,30 +318,32 @@ impl Db {
 
     /// Every account this profile has linked, oldest first.
     pub fn linked_accounts(&self, profile_id: i64) -> Result<Vec<LinkedAccount>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT a.id, a.platform, a.username, a.last_sync_at, a.created_at,
-                    (SELECT COUNT(*) FROM games g WHERE g.account_id = a.id),
-                    (SELECT s.status FROM sync_runs s
-                     WHERE s.account_id = a.id ORDER BY s.started_at DESC, s.id DESC LIMIT 1)
-             FROM linked_accounts a
-             WHERE a.profile_id = ?1
-             ORDER BY a.created_at, a.id",
-        )?;
-        let rows = stmt
-            .query_map(params![profile_id], |r| {
-                let platform: String = r.get(1)?;
-                Ok(LinkedAccount {
-                    id: r.get(0)?,
-                    platform: Platform::parse(&platform).unwrap_or(Platform::ChessCom),
-                    username: r.get(2)?,
-                    last_sync_at: r.get(3)?,
-                    created_at: r.get(4)?,
-                    games: r.get(5)?,
-                    last_status: r.get(6)?,
-                })
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(rows)
+        self.cached(("linked_accounts", profile_id, 0), |conn| {
+            let mut stmt = conn.prepare(
+                "SELECT a.id, a.platform, a.username, a.last_sync_at, a.created_at,
+                        (SELECT COUNT(*) FROM games g WHERE g.account_id = a.id),
+                        (SELECT s.status FROM sync_runs s
+                         WHERE s.account_id = a.id ORDER BY s.started_at DESC, s.id DESC LIMIT 1)
+                 FROM linked_accounts a
+                 WHERE a.profile_id = ?1
+                 ORDER BY a.created_at, a.id",
+            )?;
+            let rows = stmt
+                .query_map(params![profile_id], |r| {
+                    let platform: String = r.get(1)?;
+                    Ok(LinkedAccount {
+                        id: r.get(0)?,
+                        platform: Platform::parse(&platform).unwrap_or(Platform::ChessCom),
+                        username: r.get(2)?,
+                        last_sync_at: r.get(3)?,
+                        created_at: r.get(4)?,
+                        games: r.get(5)?,
+                        last_status: r.get(6)?,
+                    })
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
+        })
     }
 
     #[cfg(test)]
@@ -451,29 +453,31 @@ impl Db {
 
     /// Recent sync attempts, newest first, for the history panel.
     pub fn sync_runs(&self, profile_id: i64, limit: u32) -> Result<Vec<SyncRun>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, account_id, platform, started_at, finished_at, status,
-                    games_seen, games_added, games_skipped, error
-             FROM sync_runs WHERE profile_id = ?1
-             ORDER BY started_at DESC, id DESC LIMIT ?2",
-        )?;
-        let rows = stmt
-            .query_map(params![profile_id, limit], |r| {
-                Ok(SyncRun {
-                    id: r.get(0)?,
-                    account_id: r.get(1)?,
-                    platform: r.get(2)?,
-                    started_at: r.get(3)?,
-                    finished_at: r.get(4)?,
-                    status: r.get(5)?,
-                    games_seen: r.get(6)?,
-                    games_added: r.get(7)?,
-                    games_skipped: r.get(8)?,
-                    error: r.get(9)?,
-                })
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(rows)
+        self.cached(("sync_runs", profile_id, limit as i64), |conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, account_id, platform, started_at, finished_at, status,
+                        games_seen, games_added, games_skipped, error
+                 FROM sync_runs WHERE profile_id = ?1
+                 ORDER BY started_at DESC, id DESC LIMIT ?2",
+            )?;
+            let rows = stmt
+                .query_map(params![profile_id, limit], |r| {
+                    Ok(SyncRun {
+                        id: r.get(0)?,
+                        account_id: r.get(1)?,
+                        platform: r.get(2)?,
+                        started_at: r.get(3)?,
+                        finished_at: r.get(4)?,
+                        status: r.get(5)?,
+                        games_seen: r.get(6)?,
+                        games_added: r.get(7)?,
+                        games_skipped: r.get(8)?,
+                        error: r.get(9)?,
+                    })
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
+        })
     }
 
     // ---- imported games -------------------------------------------------
@@ -541,15 +545,17 @@ impl Db {
     /// The PGN is not loaded: lists show the header, and a game's moves are
     /// read only when it opens.
     pub fn library(&self, profile_id: i64, limit: u32) -> Result<Vec<FilterRow>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, white, black, white_elo, black_elo, result, time_class,
-                    player_colour, played_at, rated, eco, opening
-             FROM games WHERE profile_id = ?1 AND url IS NOT NULL
-             ORDER BY COALESCE(played_at, imported_at) DESC, id DESC LIMIT ?2",
-        )?;
-        let rows = stmt
-            .query_map(params![profile_id, limit], row_to_filter)?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        self.cached(("library", profile_id, limit as i64), |conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, white, black, white_elo, black_elo, result, time_class,
+                        player_colour, played_at, rated, eco, opening
+                 FROM games WHERE profile_id = ?1 AND url IS NOT NULL
+                 ORDER BY COALESCE(played_at, imported_at) DESC, id DESC LIMIT ?2",
+            )?;
+            let rows = stmt
+                .query_map(params![profile_id, limit], row_to_filter)?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        })
     }
 
     /// Games imported through one account.
@@ -647,81 +653,88 @@ impl Db {
     /// Queued games in the order they should be reviewed: unfinished first,
     /// oldest added first, finished ones last.
     pub fn queue(&self, profile_id: i64) -> Result<Vec<QueueItem>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT q.id, q.game_id, q.state, q.note, q.added_at, q.finished_at,
-                    g.white, g.black, g.result, g.played_at
-             FROM review_queue q JOIN games g ON g.id = q.game_id
-             WHERE q.profile_id = ?1
-             ORDER BY CASE q.state WHEN 'running' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END,
-                      q.added_at, q.id",
-        )?;
-        let rows = stmt
-            .query_map(params![profile_id], |r| {
-                let state: String = r.get(2)?;
-                Ok(QueueItem {
-                    id: r.get(0)?,
-                    game_id: r.get(1)?,
-                    state: QueueState::parse(&state).unwrap_or(QueueState::Pending),
-                    note: r.get(3)?,
-                    added_at: r.get(4)?,
-                    finished_at: r.get(5)?,
-                    white: r.get(6)?,
-                    black: r.get(7)?,
-                    result: r.get(8)?,
-                    played_at: r.get(9)?,
-                })
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(rows)
+        self.cached(("queue", profile_id, 0), |conn| {
+            let mut stmt = conn.prepare(
+                "SELECT q.id, q.game_id, q.state, q.note, q.added_at, q.finished_at,
+                        g.white, g.black, g.result, g.played_at
+                 FROM review_queue q JOIN games g ON g.id = q.game_id
+                 WHERE q.profile_id = ?1
+                 ORDER BY CASE q.state WHEN 'running' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END,
+                          q.added_at, q.id",
+            )?;
+            let rows = stmt
+                .query_map(params![profile_id], |r| {
+                    let state: String = r.get(2)?;
+                    Ok(QueueItem {
+                        id: r.get(0)?,
+                        game_id: r.get(1)?,
+                        state: QueueState::parse(&state).unwrap_or(QueueState::Pending),
+                        note: r.get(3)?,
+                        added_at: r.get(4)?,
+                        finished_at: r.get(5)?,
+                        white: r.get(6)?,
+                        black: r.get(7)?,
+                        result: r.get(8)?,
+                        played_at: r.get(9)?,
+                    })
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
+        })
     }
 
     /// One queued game by its queue id, for "review just this one".
     pub fn queue_item(&self, profile_id: i64, item_id: i64) -> Result<Option<QueueItem>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT q.id, q.game_id, q.state, q.note, q.added_at, q.finished_at,
-                    g.white, g.black, g.result, g.played_at
-             FROM review_queue q JOIN games g ON g.id = q.game_id
-             WHERE q.profile_id = ?1 AND q.id = ?2",
-        )?;
-        let item = stmt
-            .query_row(params![profile_id, item_id], |r| {
-                let state: String = r.get(2)?;
-                Ok(QueueItem {
-                    id: r.get(0)?,
-                    game_id: r.get(1)?,
-                    state: QueueState::parse(&state).unwrap_or(QueueState::Pending),
-                    note: r.get(3)?,
-                    added_at: r.get(4)?,
-                    finished_at: r.get(5)?,
-                    white: r.get(6)?,
-                    black: r.get(7)?,
-                    result: r.get(8)?,
-                    played_at: r.get(9)?,
+        self.cached(("queue_item", profile_id, item_id), |conn| {
+            let mut stmt = conn.prepare(
+                "SELECT q.id, q.game_id, q.state, q.note, q.added_at, q.finished_at,
+                        g.white, g.black, g.result, g.played_at
+                 FROM review_queue q JOIN games g ON g.id = q.game_id
+                 WHERE q.profile_id = ?1 AND q.id = ?2",
+            )?;
+            let item = stmt
+                .query_row(params![profile_id, item_id], |r| {
+                    let state: String = r.get(2)?;
+                    Ok(QueueItem {
+                        id: r.get(0)?,
+                        game_id: r.get(1)?,
+                        state: QueueState::parse(&state).unwrap_or(QueueState::Pending),
+                        note: r.get(3)?,
+                        added_at: r.get(4)?,
+                        finished_at: r.get(5)?,
+                        white: r.get(6)?,
+                        black: r.get(7)?,
+                        result: r.get(8)?,
+                        played_at: r.get(9)?,
+                    })
                 })
-            })
-            .optional()?;
-        Ok(item)
+                .optional()?;
+            Ok(item)
+        })
     }
 
-    pub fn queue_counts(&self, profile_id: i64) -> Result<QueueCounts> {        let mut stmt = self.conn.prepare(
-            "SELECT state, COUNT(*) FROM review_queue WHERE profile_id = ?1 GROUP BY state",
-        )?;
-        let mut counts = QueueCounts::default();
-        let rows = stmt.query_map(params![profile_id], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
-        })?;
-        for row in rows {
-            let (state, n) = row?;
-            match QueueState::parse(&state) {
-                Some(QueueState::Pending) => counts.pending = n,
-                Some(QueueState::Running) => counts.running = n,
-                Some(QueueState::Done) => counts.done = n,
-                Some(QueueState::Failed) => counts.failed = n,
-                Some(QueueState::Skipped) => counts.skipped = n,
-                None => {}
+    pub fn queue_counts(&self, profile_id: i64) -> Result<QueueCounts> {
+        self.cached(("queue_counts", profile_id, 0), |conn| {
+            let mut stmt = conn.prepare(
+                "SELECT state, COUNT(*) FROM review_queue WHERE profile_id = ?1 GROUP BY state",
+            )?;
+            let mut counts = QueueCounts::default();
+            let rows = stmt.query_map(params![profile_id], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+            })?;
+            for row in rows {
+                let (state, n) = row?;
+                match QueueState::parse(&state) {
+                    Some(QueueState::Pending) => counts.pending = n,
+                    Some(QueueState::Running) => counts.running = n,
+                    Some(QueueState::Done) => counts.done = n,
+                    Some(QueueState::Failed) => counts.failed = n,
+                    Some(QueueState::Skipped) => counts.skipped = n,
+                    None => {}
+                }
             }
-        }
-        Ok(counts)
+            Ok(counts)
+        })
     }
 
     /// Move one queued game to a new state.
@@ -799,22 +812,24 @@ impl Db {
     /// Game ids that have failed in the queue, with the reason, for the
     /// failure report.
     pub fn queue_failures(&self, profile_id: i64) -> Result<Vec<(i64, String, String)>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT g.id, g.white || ' vs ' || g.black, COALESCE(q.note, '')
-             FROM review_queue q JOIN games g ON g.id = q.game_id
-             WHERE q.profile_id = ?1 AND q.state = 'failed'
-             ORDER BY q.finished_at DESC, q.id DESC",
-        )?;
-        let rows = stmt
-            .query_map(params![profile_id], |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                ))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(rows)
+        self.cached(("queue_failures", profile_id, 0), |conn| {
+            let mut stmt = conn.prepare(
+                "SELECT g.id, g.white || ' vs ' || g.black, COALESCE(q.note, '')
+                 FROM review_queue q JOIN games g ON g.id = q.game_id
+                 WHERE q.profile_id = ?1 AND q.state = 'failed'
+                 ORDER BY q.finished_at DESC, q.id DESC",
+            )?;
+            let rows = stmt
+                .query_map(params![profile_id], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
+        })
     }
 }
 

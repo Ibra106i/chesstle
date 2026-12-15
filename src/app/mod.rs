@@ -711,13 +711,16 @@ impl App {
         if route == Route::GameCatalog && self.route != Route::GameCatalog {
             self.catalog_ui.loaded = false;
         }
+        let changed = route != self.route;
         self.route = route;
         self.yield_engine_to(route);
-        if let Err(e) = self
-            .db
-            .set_setting(self.active_profile, "ui.route", route_key(route))
-        {
-            warn!("could not persist route: {e}");
+        if changed {
+            if let Err(e) = self
+                .db
+                .set_setting(self.active_profile, "ui.route", route_key(route))
+            {
+                warn!("could not persist route: {e}");
+            }
         }
         ctx.memory_mut(|m| m.request_focus(egui::Id::NULL));
     }

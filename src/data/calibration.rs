@@ -68,21 +68,23 @@ impl Db {
 
     /// Most recent runs first. Unfinished runs come back with no report.
     pub fn calibration_runs(&self, profile_id: i64, limit: u32) -> Result<Vec<CalibrationRun>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, started_at, finished_at, games, result_json
-             FROM calibration_runs WHERE profile_id = ?1
-             ORDER BY started_at DESC, id DESC LIMIT ?2",
-        )?;
-        let rows = stmt.query_map(params![profile_id, limit], |r| {
-            Ok(CalibrationRun {
-                id: r.get(0)?,
-                started_at: r.get(1)?,
-                finished_at: r.get(2)?,
-                games: r.get::<_, i64>(3)? as u32,
-                result_json: r.get(4)?,
-            })
-        })?;
-        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+        self.cached(("calibration_runs", profile_id, limit as i64), |conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, started_at, finished_at, games, result_json
+                 FROM calibration_runs WHERE profile_id = ?1
+                 ORDER BY started_at DESC, id DESC LIMIT ?2",
+            )?;
+            let rows = stmt.query_map(params![profile_id, limit], |r| {
+                Ok(CalibrationRun {
+                    id: r.get(0)?,
+                    started_at: r.get(1)?,
+                    finished_at: r.get(2)?,
+                    games: r.get::<_, i64>(3)? as u32,
+                    result_json: r.get(4)?,
+                })
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+        })
     }
 
     /// Record what a gauntlet observed for one bot. The reference rating is
@@ -130,33 +132,35 @@ impl Db {
 
     /// Every bot the player has finished a game against, with the record.
     pub fn played_bots(&self, profile_id: i64) -> Result<Vec<(i64, u32, u32, u32)>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT bot_id, player_colour, result FROM bot_games
-             WHERE profile_id = ?1 AND bot_id IS NOT NULL AND result IS NOT NULL",
-        )?;
-        let rows = stmt.query_map(params![profile_id], |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-            ))
-        })?;
-        let mut by_bot: std::collections::BTreeMap<i64, (u32, u32, u32)> =
-            std::collections::BTreeMap::new();
-        for row in rows {
-            let (bot, colour, result) = row?;
-            let entry = by_bot.entry(bot).or_insert((0, 0, 0));
-            match player_outcome(&result, &colour) {
-                Some(Outcome::Win) => entry.0 += 1,
-                Some(Outcome::Draw) => entry.1 += 1,
-                Some(Outcome::Loss) => entry.2 += 1,
-                None => {}
+        self.cached(("played_bots", profile_id, 0), |conn| {
+            let mut stmt = conn.prepare(
+                "SELECT bot_id, player_colour, result FROM bot_games
+                 WHERE profile_id = ?1 AND bot_id IS NOT NULL AND result IS NOT NULL",
+            )?;
+            let rows = stmt.query_map(params![profile_id], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })?;
+            let mut by_bot: std::collections::BTreeMap<i64, (u32, u32, u32)> =
+                std::collections::BTreeMap::new();
+            for row in rows {
+                let (bot, colour, result) = row?;
+                let entry = by_bot.entry(bot).or_insert((0, 0, 0));
+                match player_outcome(&result, &colour) {
+                    Some(Outcome::Win) => entry.0 += 1,
+                    Some(Outcome::Draw) => entry.1 += 1,
+                    Some(Outcome::Loss) => entry.2 += 1,
+                    None => {}
+                }
             }
-        }
-        Ok(by_bot
-            .into_iter()
-            .map(|(id, (w, d, l))| (id, w, d, l))
-            .collect())
+            Ok(by_bot
+                .into_iter()
+                .map(|(id, (w, d, l))| (id, w, d, l))
+                .collect())
+        })
     }
 
     /// Store the player's anchor, replacing any previous one.
@@ -184,23 +188,24 @@ impl Db {
     }
 
     pub fn anchor(&self, profile_id: i64) -> Result<Option<Anchor>> {
-        Ok(self
-            .conn
-            .query_row(
-                "SELECT stockfish_elo, chesscom_elo, fide_elo, games
-                 FROM calibration_anchors WHERE profile_id = ?1
-                 ORDER BY created_at DESC, id DESC LIMIT 1",
-                params![profile_id],
-                |r| {
-                    Ok(Anchor {
-                        stockfish: r.get(0)?,
-                        chesscom: r.get(1)?,
-                        fide: r.get(2)?,
-                        games: r.get::<_, i64>(3)? as u32,
-                    })
-                },
-            )
-            .optional()?)
+        self.cached(("anchor", profile_id, 0), |conn| {
+            Ok(conn
+                .query_row(
+                    "SELECT stockfish_elo, chesscom_elo, fide_elo, games
+                     FROM calibration_anchors WHERE profile_id = ?1
+                     ORDER BY created_at DESC, id DESC LIMIT 1",
+                    params![profile_id],
+                    |r| {
+                        Ok(Anchor {
+                            stockfish: r.get(0)?,
+                            chesscom: r.get(1)?,
+                            fide: r.get(2)?,
+                            games: r.get::<_, i64>(3)? as u32,
+                        })
+                    },
+                )
+                .optional()?)
+        })
     }
 
     pub fn clear_anchor(&self, profile_id: i64) -> Result<()> {

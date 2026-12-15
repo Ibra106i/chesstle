@@ -312,52 +312,64 @@ impl Db {
     /// The built-in ladder, ordered weakest first and resolved against the
     /// stored rating curve.
     pub fn ladder(&self) -> Result<Vec<Bot>> {
-        let curve = self.rating_curve()?;
-        let mut stmt = self.conn.prepare(
-            "SELECT id, name, tagline, style, stockfish_elo, blunder_rate,
-                    measured_elo, measured_games, config_json
-             FROM bots WHERE profile_id IS NULL
-             ORDER BY stockfish_elo, id",
-        )?;
-        let rows = stmt.query_map([], |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, Option<String>>(2)?.unwrap_or_default(),
-                r.get::<_, Option<String>>(3)?.unwrap_or_default(),
-                r.get::<_, i64>(4)?,
-                r.get::<_, f64>(5)?,
-                r.get::<_, Option<i64>>(6)?,
-                r.get::<_, i64>(7)?,
-                r.get::<_, Option<String>>(8)?,
-            ))
-        })?;
-        let mut bots = Vec::new();
-        for row in rows {
-            let (id, name, tagline, style, elo, blunder, measured, games, config) = row?;
-            bots.push(resolve(
-                id,
-                name,
-                tagline,
-                style,
-                elo as u32,
-                blunder as f32,
-                measured.map(|m| m as u32),
-                games as u32,
-                config.as_deref(),
-                &curve,
-                true,
-            ));
-        }
-        Ok(bots)
+        self.cached(("ladder", 0, 0), |conn| {
+            let curve = self.rating_curve()?;
+            let mut stmt = conn.prepare(
+                "SELECT id, name, tagline, style, stockfish_elo, blunder_rate,
+                        measured_elo, measured_games, config_json
+                 FROM bots WHERE profile_id IS NULL
+                 ORDER BY stockfish_elo, id",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                    r.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                    r.get::<_, i64>(4)?,
+                    r.get::<_, f64>(5)?,
+                    r.get::<_, Option<i64>>(6)?,
+                    r.get::<_, i64>(7)?,
+                    r.get::<_, Option<String>>(8)?,
+                ))
+            })?;
+            let mut bots = Vec::new();
+            for row in rows {
+                let (id, name, tagline, style, elo, blunder, measured, games, config) = row?;
+                bots.push(resolve(
+                    id,
+                    name,
+                    tagline,
+                    style,
+                    elo as u32,
+                    blunder as f32,
+                    measured.map(|m| m as u32),
+                    games as u32,
+                    config.as_deref(),
+                    &curve,
+                    true,
+                ));
+            }
+            Ok(bots)
+        })
     }
 
     /// One bot by id, for the live game. `None` when the id belongs to a
     /// profile that is not the active one.
     pub fn bot(&self, id: i64, profile_id: i64) -> Result<Option<Bot>> {
-        let curve = self.rating_curve()?;
-        let row = self
-            .conn
+        self.cached(("bot", id, profile_id), |conn| {
+            let curve = self.rating_curve()?;
+            Self::load_bot(conn, &curve, id, profile_id)
+        })
+    }
+
+    pub(crate) fn load_bot(
+        conn: &rusqlite::Connection,
+        curve: &RatingCurve,
+        id: i64,
+        profile_id: i64,
+    ) -> Result<Option<Bot>> {
+        let row = conn
             .query_row(
                 "SELECT id, name, tagline, style, stockfish_elo, profile_id,
                         blunder_rate, measured_elo, measured_games, config_json
@@ -394,7 +406,7 @@ impl Db {
                 measured.map(|m| m as u32),
                 games as u32,
                 config.as_deref(),
-                &curve,
+                curve,
                 owner.is_none(),
             ))
         }))

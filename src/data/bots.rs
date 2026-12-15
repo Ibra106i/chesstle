@@ -170,29 +170,34 @@ impl BotFile {
 impl Db {
     /// Every custom bot owned by a profile, weakest first.
     pub fn custom_bots(&self, profile_id: i64) -> Result<Vec<Bot>> {
-        let ids: Vec<i64> = {
-            let mut stmt = self.conn.prepare(
-                "SELECT id FROM bots WHERE profile_id = ?1 ORDER BY stockfish_elo, id",
-            )?;
-            let rows = stmt.query_map(params![profile_id], |r| r.get::<_, i64>(0))?;
-            rows.collect::<rusqlite::Result<Vec<_>>>()?
-        };
-        let mut bots = Vec::new();
-        for id in ids {
-            if let Some(bot) = self.bot(id, profile_id)? {
-                bots.push(bot);
+        self.cached(("custom_bots", profile_id, 0), |conn| {
+            let ids: Vec<i64> = {
+                let mut stmt = conn.prepare(
+                    "SELECT id FROM bots WHERE profile_id = ?1 ORDER BY stockfish_elo, id",
+                )?;
+                let rows = stmt.query_map(params![profile_id], |r| r.get::<_, i64>(0))?;
+                rows.collect::<rusqlite::Result<Vec<_>>>()?
+            };
+            let curve = self.rating_curve()?;
+            let mut bots = Vec::new();
+            for id in ids {
+                if let Some(bot) = Db::load_bot(conn, &curve, id, profile_id)? {
+                    bots.push(bot);
+                }
             }
-        }
-        Ok(bots)
+            Ok(bots)
+        })
     }
 
     /// The full ladder for one profile: the shared built-ins plus that
     /// profile's custom bots, ordered by strength.
     pub fn ladder_for(&self, profile_id: i64) -> Result<Vec<Bot>> {
-        let mut bots = self.ladder()?;
-        bots.extend(self.custom_bots(profile_id)?);
-        bots.sort_by_key(|b| (b.reference_elo, b.id));
-        Ok(bots)
+        self.cached(("ladder_for", profile_id, 0), |_conn| {
+            let mut bots = self.ladder()?;
+            bots.extend(self.custom_bots(profile_id)?);
+            bots.sort_by_key(|b| (b.reference_elo, b.id));
+            Ok(bots)
+        })
     }
 
     /// Insert or update a custom bot. Returns its row id.
@@ -299,7 +304,9 @@ impl Db {
     }
 
     pub fn bot_avatar(&self, profile_id: i64, bot_id: i64) -> Result<Option<Vec<u8>>> {
-        self.get_bytes(profile_id, &avatar_key(bot_id))
+        self.cached(("bot_avatar", profile_id, bot_id), |_| {
+            self.get_bytes(profile_id, &avatar_key(bot_id))
+        })
     }
 
     /// Import a bot file into a profile. Returns the new bot and its avatar.
