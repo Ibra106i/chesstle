@@ -1,0 +1,499 @@
+[
+  {
+    "name": "n_for_n_trade_is_not_a_sacrifice",
+    "fen": "r3k3/8/4n3/8/3N4/8/8/4K3 w - - 0 1",
+    "move": "d4e6",
+    "before": "cp:0",
+    "after": "cp:0",
+    "alternatives": [
+      {
+        "uci": "d4e6",
+        "score": "cp:0",
+        "pv": [
+          "d4e6"
+        ]
+      }
+    ],
+    "pv": [
+      "d4e6"
+    ],
+    "legal_moves": 10,
+    "is_recapture": false,
+    "in_book": false,
+    "prev_loss": null,
+    "expected_sacrifice": false,
+    "expected_class": "Best"
+  },
+  {
+    "name": "bishop_for_pawn_recaptured_is_not_brilliant",
+    "fen": "4k3/8/2p5/3p4/2B5/8/8/4K3 w - - 0 1",
+    "move": "c4d5",
+    "before": "cp:180",
+    "after": "cp:-180",
+    "alternatives": [
+      {
+        "uci": "c4d5",
+        "score": "cp:180",
+        "pv": [
+          "c4d5",
+          "c6d5",
+          "e1d2",
+          "e8d7",
+          "d2e3",
+          "d7e6"
+        ]
+      }
+    ],
+    "pv": [
+      "c4d5",
+      "c6d5",
+      "e1d2",
+      "e8d7",
+      "d2e3",
+      "d7e6"
+    ],
+    "legal_moves": 12,
+    "is_recapture": false,
+    "in_book": false,
+    "prev_loss": null,
+    "expected_sacrifice": true,
+    "expected_class": "Best"
+  },
+  {
+    "name": "queen_trade_is_not_a_sacrifice",
+    "fen": "3qk3/8/8/8/8/8/3Q4/4K3 w - - 0 1",
+    "move": "d2d8",
+    "before": "cp:0",
+    "after": "cp:0",
+    "alternatives": [
+      {
+        "uci": "d2d8",
+        "score": "cp:0",
+        "pv": [
+          "d2d8"
+        ]
+      }
+    ],
+    "pv": [
+      "d2d8"
+    ],
+    "legal_moves": 20,
+    "is_recapture": false,
+    "in_book": false,
+    "prev_loss": null,
+    "expected_sacrifice": false,
+    "expected_class": "Best"
+  },
+  {
+    "name": "pawn_trade_is_not_a_sacrifice",
+    "fen": "4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 1",
+    "move": "e4d5",
+    "before": "cp:0",
+    "after": "cp:0",
+    "alternatives": [
+      {
+        "uci": "e4d5",
+        "score": "cp:0",
+        "pv": [
+          "e4d5"
+        ]
+      }
+    ],
+    "pv": [
+      "e4d5"
+    ],
+    "legal_moves": 8,
+    "is_recapture": false,
+    "in_book": false,
+    "prev_loss": null,
+    "expected_sacrifice": false,
+    "expected_class": "Best"
+  },
+  {
+    "name": "plain_recapture_is_best_not_brilliant",
+    "fen": "4k3/8/8/8/3p4/2P5/8/4K3 w - - 0 1",
+    "move": "c3d4",
+    "before": "cp:0",
+    "after": "cp:0",
+    "alternatives": [
+      {
+        "uci": "c3d4",
+        "score": "cp:0",
+        "pv": [
+          "c3d4",
+          "e8e7",
+          "e1d2",
+          "e7e6",
+          "d2e3",
+          "e6e5"
+        ]
+      }
+    ],
+    "pv": [
+      "c3d4",
+      "e8e7",
+      "e1d2",
+      "e7e6",
+      "d2e3",
+      "e6e5"
+    ],
+    "legal_moves": 6,
+    "is_recapture": true,
+    "in_book": false,
+    "prev_loss": null,
+    "expected_sacrifice": false,
+    "expected_class": "Best"
+  },
+  {
+    "name": "true_piece_sacrifice_with_winning_position_is_brilliant",
+    "fen": "4k3/8/3p4/8/8/5N2/8/4K3 w - - 0 1",
+    "move": "f3e5",
+    "before": "cp:150",
+    "after": "cp:-150",
+    "alternatives": [
+      {
+        "uci": "f3e5",
+        "score": "cp:150",
+        "pv": [
+          "f3e5",
+          "d6e5",
+          "e1d2",
+          "e8d7",
+          "d2e3",
+          "d7e6",
+          "e3e4"
+        ]
+      }
+    ],
+    "pv": [
+      "f3e5",
+      "d6e5",
+      "e1d2",
+      "e8d7",
+      "d2e3",
+      "d7e6",
+      "e3e4"
+    ],
+    "legal_moves": 12,
+    "is_recapture": false,
+    "in_book": false,
+    "prev_loss": null,
+    "expected_sacrifice": true,
+    "expected_class": "Brilliant"
+  },
+  {
+    "name": "quiet_exchange_sacrifice_with_compensation_is_brilliant",
+    "fen": "4k3/2p5/8/8/8/8/8/3RK3 w - - 0 1",
+    "move": "d1d6",
+    "before": "cp:100",
+    "after": "cp:-100",
+    "alternatives": [
+      {
+        "uci": "d1d6",
+        "score": "cp:100",
+        "pv": [
+          "d1d6",
+          "c7d6",
+          "e1d2",
+          "e8d7",
+          "d2e3",
+          "d7e6",
+          "e3e4"
+        ]
+      }
+    ],
+    "pv": [
+      "d1d6",
+      "c7d6",
+      "e1d2",
+      "e8d7",
+      "d2e3",
+      "d7e6",
+      "e3e4"
+    ],
+    "legal_moves": 30,
+    "is_recapture": false,
+    "in_book": false,
+    "prev_loss": null,
+    "expected_sacrifice": true,
+    "expected_class": "Brilliant"
+  },
+  {
+    "name": "hanging_piece_blunder",
+    "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+    "move": "a2a3",
+    "before": "cp:0",
+    "after": "cp:500",
+    "alternatives": [
+      {
+        "uci": "e2e4",
+        "score": "cp:0",
+        "pv": [
+          "e2e4"
+        ]
+      },
+      {
+        "uci": "d2d4",
+        "score": "cp:-100",
+        "pv": [
+          "d2d4"
+        ]
+      }
+    ],
+    "pv": [
+      "a2a3"
+    ],
+    "legal_moves": 20,
+    "is_recapture": false,
+    "in_book": false,
+    "prev_loss": null,
+    "expected_sacrifice": false,
+    "expected_class": "Blunder"
+  },
+  {
+    "name": "only_move_defence_is_great",
+    "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+    "move": "e2e4",
+    "before": "cp:100",
+    "after": "cp:-100",
+    "alternatives": [
+      {
+        "uci": "e2e4",
+        "score": "cp:100",
+        "pv": [
+          "e2e4"
+        ]
+      },
+      {
+        "uci": "a2a3",
+        "score": "cp:-500",
+        "pv": [
+          "a2a3"
+        ]
+      }
+    ],
+    "pv": [
+      "e2e4"
+    ],
+    "legal_moves": 20,
+    "is_recapture": false,
+    "in_book": false,
+    "prev_loss": null,
+    "expected_sacrifice": false,
+    "expected_class": "Great"
+  },
+  {
+    "name": "forced_single_legal_move_is_never_great",
+    "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+    "move": "e2e4",
+    "before": "cp:100",
+    "after": "cp:-100",
+    "alternatives": [
+      {
+        "uci": "e2e4",
+        "score": "cp:100",
+        "pv": [
+          "e2e4"
+        ]
+      },
+      {
+        "uci": "a2a3",
+        "score": "cp:-500",
+        "pv": [
+          "a2a3"
+        ]
+      }
+    ],
+    "pv": [
+      "e2e4"
+    ],
+    "legal_moves": 1,
+    "is_recapture": false,
+    "in_book": false,
+    "prev_loss": null,
+    "expected_sacrifice": false,
+    "expected_class": "Best"
+  },
+  {
+    "name": "sacrifice_where_mover_already_won_is_not_brilliant",
+    "fen": "4k3/8/3p4/8/8/5N2/8/4K3 w - - 0 1",
+    "move": "f3e5",
+    "before": "cp:400",
+    "after": "cp:-400",
+    "alternatives": [
+      {
+        "uci": "f3e5",
+        "score": "cp:400",
+        "pv": [
+          "f3e5",
+          "d6e5",
+          "e1d2",
+          "e8d7",
+          "d2e3",
+          "d7e6",
+          "e3e4"
+        ]
+      }
+    ],
+    "pv": [
+      "f3e5",
+      "d6e5",
+      "e1d2",
+      "e8d7",
+      "d2e3",
+      "d7e6",
+      "e3e4"
+    ],
+    "legal_moves": 12,
+    "is_recapture": false,
+    "in_book": false,
+    "prev_loss": null,
+    "expected_sacrifice": true,
+    "expected_class": "Best"
+  },
+  {
+    "name": "sacrifice_in_lost_position_is_not_brilliant",
+    "fen": "4k3/8/3p4/8/8/5N2/8/4K3 w - - 0 1",
+    "move": "f3e5",
+    "before": "cp:-300",
+    "after": "cp:100",
+    "alternatives": [
+      {
+        "uci": "e1d2",
+        "score": "cp:-300",
+        "pv": [
+          "e1d2"
+        ]
+      }
+    ],
+    "pv": [
+      "f3e5",
+      "d6e5",
+      "e1d2",
+      "e8d7",
+      "d2e3",
+      "d7e6",
+      "e3e4"
+    ],
+    "legal_moves": 12,
+    "is_recapture": false,
+    "in_book": false,
+    "prev_loss": null,
+    "expected_sacrifice": true,
+    "expected_class": "Great"
+  },
+  {
+    "name": "recapture_gap_below_swing_is_not_great",
+    "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+    "move": "e2e4",
+    "before": "cp:100",
+    "after": "cp:-100",
+    "alternatives": [
+      {
+        "uci": "e2e4",
+        "score": "cp:100",
+        "pv": [
+          "e2e4"
+        ]
+      },
+      {
+        "uci": "d2d4",
+        "score": "cp:-10",
+        "pv": [
+          "d2d4"
+        ]
+      }
+    ],
+    "pv": [
+      "e2e4"
+    ],
+    "legal_moves": 20,
+    "is_recapture": true,
+    "in_book": false,
+    "prev_loss": null,
+    "expected_sacrifice": false,
+    "expected_class": "Best"
+  },
+  {
+    "name": "miss_after_opponents_error_and_missed_tactic",
+    "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+    "move": "a2a3",
+    "before": "cp:0",
+    "after": "cp:140",
+    "alternatives": [
+      {
+        "uci": "e2e4",
+        "score": "cp:400",
+        "pv": [
+          "e2e4"
+        ]
+      },
+      {
+        "uci": "d2d4",
+        "score": "cp:0",
+        "pv": [
+          "d2d4"
+        ]
+      }
+    ],
+    "pv": [
+      "a2a3"
+    ],
+    "legal_moves": 20,
+    "is_recapture": false,
+    "in_book": false,
+    "prev_loss": 0.15,
+    "expected_sacrifice": false,
+    "expected_class": "Miss"
+  },
+  {
+    "name": "book_move_in_theory_is_book",
+    "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+    "move": "e2e4",
+    "before": "cp:20",
+    "after": "cp:-20",
+    "alternatives": [
+      {
+        "uci": "e2e4",
+        "score": "cp:20",
+        "pv": [
+          "e2e4"
+        ]
+      }
+    ],
+    "pv": [
+      "e2e4"
+    ],
+    "legal_moves": 20,
+    "is_recapture": false,
+    "in_book": true,
+    "prev_loss": null,
+    "expected_sacrifice": false,
+    "expected_class": "Book"
+  },
+  {
+    "name": "short_pv_opening_pawn_push_is_not_a_sacrifice",
+    "fen": "rnbq1rk1/ppppppbp/5np1/8/2PP1B2/2N2N2/PP2PPPP/R2QKB1R b KQ - 2 5",
+    "move": "d7d5",
+    "before": "cp:-7",
+    "after": "cp:7",
+    "alternatives": [
+      {
+        "uci": "d7d5",
+        "score": "cp:-7",
+        "pv": [
+          "d7d5"
+        ]
+      }
+    ],
+    "pv": [
+      "d7d5"
+    ],
+    "legal_moves": 31,
+    "is_recapture": false,
+    "in_book": false,
+    "prev_loss": null,
+    "expected_sacrifice": false,
+    "expected_class": "Best"
+  }
+]

@@ -14,7 +14,7 @@ use shakmaty::{Chess, Position, Square};
 use crate::engine::{SearchInfo, Score};
 
 use super::commentary::{self, Note};
-use super::{Classification, Judgement, Line, PositionEval};
+use super::{captures_equal_or_lesser, Classification, Judgement, Line, PositionEval};
 
 /// MultiPV width for the live coach. Three lines is enough to tell "best"
 /// from "only good move" without spending the whole second on analysis.
@@ -100,6 +100,8 @@ pub struct MoveRecord {
     pub time_pressure: bool,
     /// The move leaves real material en prise.
     pub sacrifice: bool,
+    /// The move captured a piece, so the opponent's reply can be a recapture.
+    pub captured: bool,
 }
 
 /// One classified move, ready for the board and the move report.
@@ -107,6 +109,7 @@ pub struct MoveRecord {
 pub struct MoveReport {
     pub ply: usize,
     pub san: String,
+    pub from: Option<Square>,
     pub to: Option<Square>,
     pub class: Classification,
     pub note: Note,
@@ -350,6 +353,37 @@ impl CoachState {
         let Some(mv) = crate::chess_core::parse_uci(position, &record.uci) else {
             return;
         };
+        let played_pv = before_eval
+            .lines
+            .iter()
+            .find(|l| l.uci.eq_ignore_ascii_case(&record.uci))
+            .map(|l| l.pv.clone())
+            .unwrap_or_else(|| vec![record.uci.clone()]);
+        let legal_moves = position.legal_moves().len();
+        let is_capture = super::is_capture(mv);
+        let prev_record = self.records.get(ply.wrapping_sub(2)).and_then(|r| r.as_ref());
+        let prev_to = prev_record.and_then(|r| r.to);
+        let prev_captured = prev_record.is_some_and(|r| r.captured);
+        let is_recapture = is_capture
+            && prev_captured
+            && crate::chess_core::move_to(mv).is_some_and(|to| Some(to) == prev_to);
+        let prev_loss = if ply >= 2 {
+            match (
+                self.evals.get(ply - 2).and_then(|e| e.as_ref()).and_then(|e| e.score()),
+                self.evals.get(ply - 1).and_then(|e| e.as_ref()).and_then(|e| e.score()),
+            ) {
+                (Some(before_prev), Some(after_prev)) => Some(
+                    (super::expectation(before_prev.centipawns())
+                        - (1.0 - super::expectation(after_prev.centipawns())))
+                    .max(0.0),
+                ),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let sacrifice = record.sacrifice
+            && super::is_true_sacrifice(position, mv, &played_pv, &super::Rules::load_default());
         let judgement = Judgement {
             played_uci: record.uci.clone(),
             best_uci: before_eval.best_uci().map(str::to_string),
@@ -357,7 +391,11 @@ impl CoachState {
             before: Some(before),
             after: Some(after),
             in_book: record.in_book,
-            sacrifice: record.sacrifice,
+            sacrifice,
+            legal_moves,
+            is_recapture,
+            capture_excluded: captures_equal_or_lesser(mv),
+            prev_loss,
             time_pressure: record.time_pressure,
             ply: record.ply,
         };
@@ -370,6 +408,7 @@ impl CoachState {
         self.reports[ply - 1] = Some(MoveReport {
             ply: record.ply,
             san: record.san,
+            from: crate::chess_core::move_from(mv),
             to: record.to,
             class,
             note,
@@ -521,6 +560,7 @@ mod tests {
             in_book: false,
             time_pressure: false,
             sacrifice: false,
+            captured: false,
         });
         coach.cover(1);
         coach.begin(1, 2);
@@ -615,6 +655,7 @@ mod tests {
             in_book: false,
             time_pressure: false,
             sacrifice: false,
+            captured: false,
         });
         let mut with_blunder = history.clone();
         with_blunder.push("h5f7".into());

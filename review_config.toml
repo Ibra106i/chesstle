@@ -1,0 +1,29 @@
+# Move-classification constants for Chesstle reviews and the live coach.
+# All win-probability values are shares of the expected score (0.0–1.0).
+# Loaded by src/review/mod.rs (Rules::load_default) and overridable per
+# profile through the analysis-settings card.
+
+[thresholds]
+excellent_max = 0.02
+good_max = 0.05
+inaccuracy_max = 0.10
+mistake_max = 0.20
+miss_winning_at = 0.75
+great_gap = 0.15
+
+[brilliant]
+max_loss = 0.02
+win_before_max = 0.75
+win_after_min = 0.45
+sacrifice_min_pawns = 2
+pv_min_plies = 6
+
+[great]
+max_loss = 0.02
+second_gap = 0.15
+recapture_swing = 0.20
+
+[miss]
+prev_loss_min = 0.10
+loss_min = 0.10
+tactic_gain_min = 0.20

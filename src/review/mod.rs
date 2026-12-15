@@ -16,7 +16,7 @@ pub mod commentary;
 pub mod pipeline;
 pub mod queue;
 
-use shakmaty::{Chess, Color, Move, Position};
+use shakmaty::{Chess, Color, Move, Position, Square};
 
 use crate::engine::Score;
 
@@ -39,7 +39,96 @@ pub const MISTAKE_MAX: f64 = 0.20;
 pub const MISS_WINNING_AT: f64 = 0.75;
 /// How far behind the best line a second choice must be for the best move to
 /// count as the only good one ("great").
-pub const GREAT_GAP: f64 = 0.10;
+pub const GREAT_GAP: f64 = 0.15;
+
+/// The classification constants from `review_config.toml`.
+///
+/// They are loaded once from the repository file with a small flat TOML
+/// reader (section names are ignored, keys are unique) and fall back to the
+/// values below if the file is unreadable. `Thresholds` remains the per-profile
+/// override for the loss boundaries; these rules cover the Brilliant, Great and
+/// Miss special cases.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rules {
+    pub brilliant_max_loss: f64,
+    pub brilliant_win_before_max: f64,
+    pub brilliant_win_after_min: f64,
+    pub sacrifice_min_pawns: i32,
+    pub pv_min_plies: usize,
+    pub great_max_loss: f64,
+    pub great_second_gap: f64,
+    pub great_recapture_swing: f64,
+    pub miss_prev_loss_min: f64,
+    pub miss_loss_min: f64,
+    pub miss_tactic_gain_min: f64,
+}
+
+impl Default for Rules {
+    fn default() -> Self {
+        Self {
+            brilliant_max_loss: 0.02,
+            brilliant_win_before_max: 0.75,
+            brilliant_win_after_min: 0.45,
+            sacrifice_min_pawns: 2,
+            pv_min_plies: 6,
+            great_max_loss: 0.02,
+            great_second_gap: 0.15,
+            great_recapture_swing: 0.20,
+            miss_prev_loss_min: 0.10,
+            miss_loss_min: 0.10,
+            miss_tactic_gain_min: 0.20,
+        }
+    }
+}
+
+impl Rules {
+    /// Parse the flat `key = value` layout of `review_config.toml`.
+    pub fn from_toml(text: &str) -> Result<Self, String> {
+        let mut rules = Self::default();
+        let mut seen = 0usize;
+        for raw in text.lines() {
+            let line = raw.trim();
+            if line.is_empty() || line.starts_with('#') || line.starts_with('[') {
+                continue;
+            }
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
+            let key = key.trim();
+            let value = value.trim();
+            let number = |v: &str| -> Result<f64, String> {
+                v.parse::<f64>().map_err(|_| format!("invalid number for {key}: {v}"))
+            };
+            match key {
+                "brilliant_max_loss" => rules.brilliant_max_loss = number(value)?,
+                "brilliant_win_before_max" => rules.brilliant_win_before_max = number(value)?,
+                "brilliant_win_after_min" => rules.brilliant_win_after_min = number(value)?,
+                "sacrifice_min_pawns" => {
+                    rules.sacrifice_min_pawns = number(value)?.round() as i32
+                }
+                "pv_min_plies" => rules.pv_min_plies = number(value)?.round().max(1.0) as usize,
+                "great_max_loss" => rules.great_max_loss = number(value)?,
+                "great_second_gap" => rules.great_second_gap = number(value)?,
+                "great_recapture_swing" => rules.great_recapture_swing = number(value)?,
+                "miss_prev_loss_min" => rules.miss_prev_loss_min = number(value)?,
+                "miss_loss_min" => rules.miss_loss_min = number(value)?,
+                "miss_tactic_gain_min" => rules.miss_tactic_gain_min = number(value)?,
+                _ => continue, // threshold keys are owned by `Thresholds`
+            }
+            seen += 1;
+        }
+        if seen == 0 {
+            return Err("review_config.toml contains none of the classification rules".into());
+        }
+        Ok(rules)
+    }
+
+    /// The bundled `review_config.toml`, or the built-in defaults if the file
+    /// is missing or malformed.
+    pub fn load_default() -> Self {
+        Self::from_toml(include_str!("../../review_config.toml")).unwrap_or_default()
+    }
+}
 
 /// The loss boundaries a classification uses, as a share of the expected
 /// score (0.0–1.0).
@@ -302,6 +391,14 @@ pub struct Judgement {
     pub after: Option<Score>,
     pub in_book: bool,
     pub sacrifice: bool,
+    /// Number of legal moves in the position before the move.
+    pub legal_moves: usize,
+    /// The played move captured on the square the opponent just moved to.
+    pub is_recapture: bool,
+    /// The move captured an equal or lesser piece, excluding Brilliant.
+    pub capture_excluded: bool,
+    /// Expected-score loss of the opponent's previous move, when known.
+    pub prev_loss: Option<f64>,
     /// The clock was under thirty seconds when the move was played.
     pub time_pressure: bool,
     /// Index of the position the move was played in: 0 for White's first move.
@@ -383,7 +480,74 @@ impl Judgement {
     /// band is book, the engine's own move is best (or great/brilliant), and
     /// only then do the loss boundaries apply from smallest to largest.
     pub fn classification_with(&self, thresholds: &Thresholds) -> Option<Classification> {
+        self.classification_with_rules(thresholds, Self::default_rules())
+    }
+
+    fn default_rules() -> &'static Rules {
+        static RULES: std::sync::OnceLock<Rules> = std::sync::OnceLock::new();
+        RULES.get_or_init(Rules::load_default)
+    }
+
+    fn best_score(&self) -> Option<i32> {
+        self.alternatives
+            .first()
+            .map(|l| l.score.centipawns())
+            .or_else(|| self.before.map(|s| s.centipawns()))
+    }
+
+    fn second_gap(&self) -> Option<f64> {
+        let second = self.alternatives.get(1)?;
+        let best = self.best_score()?;
+        Some(expectation(best) - expectation(second.score.centipawns()))
+    }
+
+    fn before_win(&self) -> f64 {
+        self.before.map(|s| expectation(s.centipawns())).unwrap_or(0.5)
+    }
+
+    fn after_win(&self) -> f64 {
+        self.after
+            .map(|s| 1.0 - expectation(s.centipawns()))
+            .unwrap_or(0.5)
+    }
+
+    /// The engine had a mating line or a move at least 20 win% better than the
+    /// next one: the tactic was there to be played.
+    fn best_was_tactic(&self, rules: &Rules) -> bool {
+        if matches!(self.before, Some(Score::Mate(n)) if n > 0) {
+            return true;
+        }
+        if matches!(self.alternatives.first().map(|l| l.score), Some(Score::Mate(n)) if n > 0) {
+            return true;
+        }
+        if matches!(self.alternatives.first().map(|l| l.score), Some(Score::Mate(0))) {
+            return true;
+        }
+        self.second_gap()
+            .is_some_and(|gap| gap >= rules.miss_tactic_gain_min)
+    }
+
+    /// Result classes: losing (<35%), equal (35–65%), winning (>65%).
+    fn result_class(win: f64) -> u8 {
+        if win < 0.35 {
+            0
+        } else if win > 0.65 {
+            2
+        } else {
+            1
+        }
+    }
+
+    /// The category using the bundled rules and a caller's loss boundaries.
+    pub fn classification_with_rules(
+        &self,
+        thresholds: &Thresholds,
+        rules: &Rules,
+    ) -> Option<Classification> {
         let loss = self.loss()?;
+        let before_win = self.before_win();
+        let after_win = self.after_win();
+
         if self.missed_mate() {
             return Some(Classification::Miss);
         }
@@ -395,13 +559,33 @@ impl Judgement {
         if self.in_book && loss <= thresholds.inaccuracy_max {
             return Some(Classification::Book);
         }
-        if self.played_is_best() {
-            if self.sacrifice && loss <= thresholds.excellent_max {
-                return Some(Classification::Brilliant);
-            }
-            if self.is_critical_with(thresholds) {
+
+        // Brilliant: a sound true sacrifice that keeps a real advantage.
+        let brilliant = loss <= rules.brilliant_max_loss
+            && self.sacrifice
+            && !self.capture_excluded
+            && before_win <= rules.brilliant_win_before_max
+            && after_win >= rules.brilliant_win_after_min
+            && !self.is_recapture
+            && !self.in_book;
+        if brilliant {
+            return Some(Classification::Brilliant);
+        }
+
+        // Great: near-best, and either the only move or a result-class jump.
+        if loss <= rules.great_max_loss && self.legal_moves > 1 {
+            let gap = self.second_gap().unwrap_or(0.0);
+            let recapture_block = self.is_recapture && gap < rules.great_recapture_swing;
+            let result_jump = (Self::result_class(before_win) == 0
+                && Self::result_class(after_win) == 1)
+                || (Self::result_class(before_win) == 1
+                    && Self::result_class(after_win) == 2);
+            if !recapture_block && (gap >= rules.great_second_gap || result_jump) {
                 return Some(Classification::Great);
             }
+        }
+
+        if self.played_is_best() {
             return Some(Classification::Best);
         }
         if loss <= thresholds.excellent_max {
@@ -413,10 +597,19 @@ impl Judgement {
         if loss <= thresholds.inaccuracy_max {
             return Some(Classification::Inaccuracy);
         }
+
+        // Miss: the opponent just erred and a winning tactic was available.
+        let best_was_missed_tactic = self
+            .prev_loss
+            .is_some_and(|prev| prev >= rules.miss_prev_loss_min)
+            && loss >= rules.miss_loss_min
+            && self.best_was_tactic(rules);
+        if best_was_missed_tactic {
+            return Some(Classification::Miss);
+        }
         if loss <= thresholds.mistake_max {
             return Some(Classification::Mistake);
         }
-        let before_win = self.before.map(|s| expectation(s.centipawns())).unwrap_or(0.5);
         if before_win >= thresholds.miss_winning_at {
             return Some(Classification::Miss);
         }
@@ -437,35 +630,166 @@ pub fn value(role: shakmaty::Role) -> i32 {
     }
 }
 
-/// True when the move offers material: the piece lands on a square where the
-/// opponent attacks it and the mover does not defend it, and the piece is
-/// worth at least a minor piece.
+/// Total non-king material for one colour, in pawns.
+pub fn material_pawns(board: &shakmaty::Board, colour: Color) -> i32 {
+    let mut total = 0;
+    for sq in Square::ALL {
+        if let Some(piece) = board.piece_at(sq) {
+            if piece.color == colour && piece.role != shakmaty::Role::King {
+                total += value(piece.role);
+            }
+        }
+    }
+    total
+}
+
+fn moved_role(mv: Move) -> Option<shakmaty::Role> {
+    match mv {
+        Move::Normal { role, .. } => Some(role),
+        Move::Put { role, .. } => Some(role),
+        _ => None,
+    }
+}
+
+fn captured_role(mv: Move) -> Option<shakmaty::Role> {
+    match mv {
+        Move::Normal { capture, .. } => capture,
+        Move::EnPassant { .. } => Some(shakmaty::Role::Pawn),
+        _ => None,
+    }
+}
+
+/// True when `mv` captures a piece.
+pub fn is_capture(mv: Move) -> bool {
+    captured_role(mv).is_some()
+}
+
+/// Material balance for `mover`, in pawns.
+fn balance_for(board: &shakmaty::Board, mover: Color) -> i32 {
+    material_pawns(board, mover) - material_pawns(board, !mover)
+}
+
+/// Whether the side to move has any legal capture.
+fn has_capture(position: &Chess) -> bool {
+    position
+        .legal_moves()
+        .into_iter()
+        .any(|mv| captured_role(mv).is_some())
+}
+
+/// Optimal capture-only continuation from `pos`, returning the material
+/// balance (for `mover`), the number of capture plies played and whether the
+/// sequence reached a quiet position within `depth`.
 ///
-/// This is deliberately conservative. A sacrifice that is fully defended is
-/// not counted, so "Brilliant" means a real, takeable offer, not a tactical
-/// position the classifier guessed at.
+/// Both sides choose the continuation that favours their own material, and
+/// either side may decline a capture ("stop") when taking would be worse. This
+/// keeps a truncated engine PV from manufacturing a false sacrifice: a greedy
+/// MVV-LVA capture chain can end with an artificial material deficit.
+fn capture_extension(
+    pos: &Chess,
+    mover: Color,
+    depth: usize,
+) -> (i32, usize, bool) {
+    let current = balance_for(pos.board(), mover);
+    if depth == 0 || !has_capture(pos) {
+        return (current, 0, depth > 0);
+    }
+    let side = pos.turn();
+    // Stopping is always available; at a non-quiet node that is not a quiet
+    // end, which the caller sees through `quiet`.
+    let mut best_value = current;
+    let mut best_plies = 0usize;
+    let mut best_quiet = false;
+    for mv in pos.legal_moves() {
+        if captured_role(mv).is_none() {
+            continue;
+        }
+        let Ok(next) = pos.clone().play(mv) else {
+            continue;
+        };
+        let (value, plies, quiet) = capture_extension(&next, mover, depth - 1);
+        let better = if side == mover {
+            value > best_value
+        } else {
+            value < best_value
+        };
+        if better {
+            best_value = value;
+            best_plies = plies + 1;
+            best_quiet = quiet;
+        }
+    }
+    (best_value, best_plies, best_quiet)
+}
+
+/// A true sacrifice: the mover's material at the end of the played move's PV
+/// (extended with optimal capture play to a quiet position) is at least
+/// `rules.sacrifice_min_pawns` worse than before the move, and the move is not
+/// a capture of an equal or lesser piece.
+///
+/// Trades that return material inside the PV are therefore not sacrifices.
+pub fn is_true_sacrifice(
+    before: &Chess,
+    mv: Move,
+    played_pv: &[String],
+    rules: &Rules,
+) -> bool {
+    let mover = before.turn();
+    let material_before = balance_for(before.board(), mover);
+    let Ok(mut pos) = before.clone().play(mv) else {
+        return false;
+    };
+    let mut plies = 1usize;
+    let played_uci = crate::chess_core::move_to_uci(mv);
+    let rest: &[String] = match played_pv.first() {
+        Some(first) if first.eq_ignore_ascii_case(&played_uci) => &played_pv[1..],
+        _ => played_pv,
+    };
+    for uci in rest {
+        let Some(next) = crate::chess_core::parse_uci(&pos, uci) else {
+            break;
+        };
+        let Ok(next_pos) = pos.clone().play(next) else {
+            break;
+        };
+        pos = next_pos;
+        plies += 1;
+    }
+    let material_at_pv_end = balance_for(pos.board(), mover);
+    if has_capture(&pos) && plies < 12 {
+        let remaining = 12usize.saturating_sub(plies);
+        let (value, extra, quiet) = capture_extension(&pos, mover, remaining);
+        plies += extra;
+        if quiet {
+            if plies < rules.pv_min_plies {
+                return false;
+            }
+            return material_before - value >= rules.sacrifice_min_pawns;
+        }
+        // The capture sequence did not settle inside the bound. Only trust the
+        // PV's own endpoint when it is already deep enough and quiet.
+        return false;
+    }
+    if plies < rules.pv_min_plies {
+        return false;
+    }
+    material_before - material_at_pv_end >= rules.sacrifice_min_pawns
+}
+
+/// True when the move captures a piece worth the same as or less than the
+/// moving piece. Such captures are excluded from "Brilliant" even when the PV
+/// later shows a material drop.
+pub fn captures_equal_or_lesser(mv: Move) -> bool {
+    match (captured_role(mv), moved_role(mv)) {
+        (Some(captured), Some(moved)) => value(captured) <= value(moved),
+        _ => false,
+    }
+}
+
+/// True when the move offers material: a true sacrifice under the bundled
+/// rules, with the PV extension coming from forced captures.
 pub fn is_sacrifice(before: &Chess, mv: Move) -> bool {
-    let Ok(after) = before.clone().play(mv) else {
-        return false;
-    };
-    let to = mv.to();
-    let (mover, role) = match after.board().piece_at(to) {
-        Some(p) => (p.color, p.role),
-        None => return false,
-    };
-    if value(role) < 3 {
-        return false;
-    }
-    let board = after.board();
-    let opponent = !mover;
-    let occupied = board.occupied();
-    if board.attacks_to(to, opponent, occupied).is_empty() {
-        return false;
-    }
-    // Friendly coverage of `to`, excluding the piece standing on it.
-    let defenders = board.attacks_to(to, mover, occupied)
-        & !shakmaty::Bitboard::from_square(to);
-    defenders.is_empty()
+    is_true_sacrifice(before, mv, &[], &Rules::default())
 }
 
 /// Describe a colour as the interface spells it.
@@ -504,6 +828,10 @@ mod tests {
             after,
             in_book: false,
             sacrifice: false,
+            legal_moves: 20,
+            is_recapture: false,
+            capture_excluded: false,
+            prev_loss: None,
             time_pressure: false,
             ply: 8,
         }
@@ -554,7 +882,7 @@ mod tests {
 
     #[test]
     fn a_sacrifice_that_is_best_is_brilliant() {
-        let mut j = judgement(Some(cp(300)), Some(cp(-300)), "d2d4", "d2d4");
+        let mut j = judgement(Some(cp(250)), Some(cp(-250)), "d2d4", "d2d4");
         j.sacrifice = true;
         j.alternatives[1].score = cp(0);
         assert_eq!(j.classification(), Some(Classification::Brilliant));
@@ -613,6 +941,120 @@ mod tests {
     fn no_evaluations_means_no_classification() {
         let j = judgement(None, None, "e2e4", "d2d4");
         assert_eq!(j.classification(), None);
+    }
+
+    #[derive(serde::Deserialize)]
+    struct FixtureAlt {
+        uci: String,
+        score: String,
+        #[serde(default)]
+        pv: Vec<String>,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Fixture {
+        name: String,
+        fen: String,
+        #[serde(rename = "move")]
+        mv: String,
+        before: String,
+        after: String,
+        #[serde(default)]
+        alternatives: Vec<FixtureAlt>,
+        #[serde(default)]
+        pv: Vec<String>,
+        legal_moves: usize,
+        is_recapture: bool,
+        in_book: bool,
+        prev_loss: Option<f64>,
+        expected_sacrifice: bool,
+        expected_class: String,
+    }
+
+    fn parse_score(text: &str) -> Score {
+        let (kind, value) = text.split_once(':').expect("score kind:value");
+        let n: i32 = value.parse().expect("score number");
+        match kind {
+            "cp" => Score::Cp(n),
+            "mate" => Score::Mate(n),
+            other => panic!("unknown score kind {other}"),
+        }
+    }
+
+    #[test]
+    fn classification_fixtures_cover_the_spec_rules() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/classification/cases.json");
+        let text = std::fs::read_to_string(path).expect("classification fixtures");
+        let cases: Vec<Fixture> = serde_json::from_str(&text).expect("valid fixture JSON");
+        assert!(cases.len() >= 14, "expected at least 14 positions, got {}", cases.len());
+        let rules = Rules::load_default();
+        let thresholds = Thresholds::default();
+        for case in &cases {
+            let game = crate::chess_core::Game::from_fen(&case.fen)
+                .unwrap_or_else(|e| panic!("{}: bad FEN: {e}", case.name));
+            let position = game.position();
+            let mv = crate::chess_core::parse_uci(position, &case.mv)
+                .unwrap_or_else(|| panic!("{}: illegal move {}", case.name, case.mv));
+            let sacrifice = is_true_sacrifice(position, mv, &case.pv, &rules);
+            assert_eq!(
+                sacrifice, case.expected_sacrifice,
+                "{}: sacrifice flag",
+                case.name
+            );
+            let alternatives: Vec<Line> = if case.alternatives.is_empty() {
+                vec![Line {
+                    uci: case.mv.clone(),
+                    score: parse_score(&case.before),
+                    pv: case.pv.clone(),
+                }]
+            } else {
+                case.alternatives
+                    .iter()
+                    .map(|alt| Line {
+                        uci: alt.uci.clone(),
+                        score: parse_score(&alt.score),
+                        pv: alt.pv.clone(),
+                    })
+                    .collect()
+            };
+            let best_uci = alternatives.first().map(|l| l.uci.clone());
+            let judgement = Judgement {
+                played_uci: case.mv.clone(),
+                best_uci,
+                alternatives,
+                before: Some(parse_score(&case.before)),
+                after: Some(parse_score(&case.after)),
+                in_book: case.in_book,
+                sacrifice,
+                legal_moves: case.legal_moves,
+                is_recapture: case.is_recapture,
+                capture_excluded: captures_equal_or_lesser(mv),
+                prev_loss: case.prev_loss,
+                time_pressure: false,
+                ply: 10,
+            };
+            let got = judgement
+                .classification_with_rules(&thresholds, &rules)
+                .unwrap_or_else(|| panic!("{}: no classification", case.name));
+            assert_eq!(
+                got.key(),
+                case.expected_class.to_ascii_lowercase(),
+                "{} (loss {:?})",
+                case.name,
+                judgement.loss()
+            );
+        }
+    }
+
+    #[test]
+    fn sacrifice_detection_requires_six_plies_and_quiet_extension() {
+        // A move that drops material immediately, with a PV shorter than six
+        // plies and no captures to extend it, is not confirmed as a sacrifice.
+        let game = crate::chess_core::Game::from_fen("4k3/8/3p4/8/8/5N2/8/4K3 w - - 0 1")
+            .unwrap();
+        let mv = crate::chess_core::parse_uci(game.position(), "f3e5").unwrap();
+        let rules = Rules::default();
+        assert!(!is_true_sacrifice(game.position(), mv, &["f3e5".into()], &rules));
     }
 
     #[test]

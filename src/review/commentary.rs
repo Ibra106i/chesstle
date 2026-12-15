@@ -1014,6 +1014,10 @@ mod tests {
             after: Some(Score::Cp(0)),
             in_book: false,
             sacrifice: false,
+            legal_moves: 20,
+            is_recapture: false,
+            capture_excluded: crate::review::captures_equal_or_lesser(mv),
+            prev_loss: None,
             time_pressure: false,
             ply: 8,
         }

@@ -292,6 +292,7 @@ impl LiveGameState {
         let ply = self.game.ply();
         let pressure = self.time_pressure() > 0.0;
         let sacrifice = review::is_sacrifice(self.game.position(), mv);
+        let captured = review::is_capture(mv);
         let (played_from, played_to, record) = {
             let entry = self.game.play(mv).map_err(|e| e.to_string())?;
             (
@@ -306,6 +307,7 @@ impl LiveGameState {
                     in_book: false,
                     time_pressure: pressure,
                     sacrifice,
+                    captured,
                 },
             )
         };
@@ -331,8 +333,9 @@ impl LiveGameState {
         let fen_before = self.game.fen();
         let ply = self.game.ply();
         let pressure = self.time_pressure() > 0.0;
-        let sacrifice = chess_core::parse_uci(self.game.position(), uci)
-            .is_some_and(|m| review::is_sacrifice(self.game.position(), m));
+        let parsed_mv = chess_core::parse_uci(self.game.position(), uci);
+        let sacrifice = parsed_mv.is_some_and(|m| review::is_sacrifice(self.game.position(), m));
+        let captured = parsed_mv.is_some_and(review::is_capture);
         let (played_from, played_to, record) = {
             let entry = self
                 .game
@@ -350,6 +353,7 @@ impl LiveGameState {
                     in_book,
                     time_pressure: pressure,
                     sacrifice,
+                    captured,
                 },
             )
         };

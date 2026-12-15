@@ -609,21 +609,26 @@ mod tests {
         (db, profile, ids)
     }
 
-    /// The two events one search produces: a line, then the best move.
+    /// The events one MultiPV-3 search produces: three lines (including the
+    /// played moves of the fixture game), then the best move.
     fn answer(id: u64, uci: &str, depth: u32) -> Vec<EngineEvent> {
-        vec![
-            EngineEvent::Info {
+        let mut events = Vec::new();
+        for (slot, line) in [(1, uci), (2, "e7e5"), (3, "e2e4")] {
+            let mut info = fake_info(20, line, depth);
+            info.multipv = slot;
+            events.push(EngineEvent::Info {
                 role: EngineRole::Coach,
                 id,
-                info: fake_info(20, uci, depth),
-            },
-            EngineEvent::BestMove {
-                role: EngineRole::Coach,
-                id,
-                mv: uci.into(),
-                ponder: None,
-            },
-        ]
+                info,
+            });
+        }
+        events.push(EngineEvent::BestMove {
+            role: EngineRole::Coach,
+            id,
+            mv: uci.into(),
+            ponder: None,
+        });
+        events
     }
 
     #[test]
