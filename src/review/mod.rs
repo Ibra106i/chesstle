@@ -693,27 +693,85 @@ fn has_capture(position: &Chess) -> bool {
 /// sides stop voluntarily when taking would be worse; in check there is no
 /// stop option. The returned line is the moves played from `pos`.
 fn quiescence_line(pos: &Chess, mover: Color, depth: usize) -> (Vec<Move>, i32) {
+    let mut cache = std::collections::HashMap::new();
+    quiescence_ab(
+        pos,
+        mover,
+        depth,
+        i32::MIN / 4,
+        i32::MAX / 4,
+        &mut cache,
+    )
+}
+
+/// Alpha-beta search behind [`quiescence_line`]. Values are material for
+/// `mover`: nodes where `mover` is to move maximise, replies minimise. A
+/// transposition table keyed on `(zobrist, remaining depth)` keeps capture
+/// chains that converge on the same position cheap, which matters because
+/// this runs for every candidate move of every reviewed game.
+fn quiescence_ab(
+    pos: &Chess,
+    mover: Color,
+    depth: usize,
+    mut alpha: i32,
+    mut beta: i32,
+    cache: &mut std::collections::HashMap<(u64, usize), (Vec<Move>, i32)>,
+) -> (Vec<Move>, i32) {
+    use shakmaty::zobrist::Zobrist64;
     let current = balance_for(pos.board(), mover);
-    if depth == 0 || (!pos.is_check() && !has_capture(pos)) {
+    if depth == 0 {
         return (Vec::new(), current);
     }
-    let side = pos.turn();
+    let key = (
+        pos.zobrist_hash::<Zobrist64>(shakmaty::EnPassantMode::Legal).0,
+        depth,
+    );
+    if let Some(hit) = cache.get(&key) {
+        return hit.clone();
+    }
     let in_check = pos.is_check();
+    let maximizing = pos.turn() == mover;
+    let mut candidates: Vec<Move> = Vec::new();
+    for mv in pos.legal_moves() {
+        if in_check || captured_role(mv).is_some() {
+            candidates.push(mv);
+        }
+    }
+    if !in_check && candidates.is_empty() {
+        let result = (Vec::new(), current);
+        cache.insert(key, result.clone());
+        return result;
+    }
+    // Biggest captures first: alpha-beta prunes most of the rest.
+    candidates.sort_by_key(|mv| {
+        let gain = captured_role(*mv).map(value).unwrap_or(0);
+        let cost = moved_role(*mv).map(value).unwrap_or(0);
+        std::cmp::Reverse(gain * 16 - cost)
+    });
+
+    // Standing pat is an option unless in check.
     let mut best_value = current;
     let mut best_line: Vec<Move> = Vec::new();
     let mut have_candidate = !in_check;
-    for mv in pos.legal_moves() {
-        if !in_check && captured_role(mv).is_none() {
-            continue;
-        }
+    if maximizing {
+        alpha = alpha.max(current);
+    } else {
+        beta = beta.min(current);
+    }
+    if alpha >= beta {
+        return (best_line, best_value);
+    }
+
+    let mut cutoff = false;
+    for mv in candidates {
         let Ok(next) = pos.clone().play(mv) else {
             continue;
         };
-        let (mut line, value) = quiescence_line(&next, mover, depth - 1);
+        let (mut line, value) = quiescence_ab(&next, mover, depth - 1, alpha, beta, cache);
         line.insert(0, mv);
         let better = if !have_candidate {
             true
-        } else if side == mover {
+        } else if maximizing {
             value > best_value
         } else {
             value < best_value
@@ -723,8 +781,21 @@ fn quiescence_line(pos: &Chess, mover: Color, depth: usize) -> (Vec<Move>, i32) 
             best_value = value;
             best_line = line;
         }
+        if maximizing {
+            alpha = alpha.max(best_value);
+        } else {
+            beta = beta.min(best_value);
+        }
+        if alpha >= beta {
+            cutoff = true;
+            break;
+        }
     }
-    (best_line, best_value)
+    let result = (best_line, best_value);
+    if !cutoff {
+        cache.insert(key, result.clone());
+    }
+    result
 }
 
 /// One position along the material trace used to detect a sacrifice.
@@ -1259,6 +1330,120 @@ mod tests {
             assert!(keys.insert(c.key()), "duplicate key {}", c.key());
             assert!(Classification::from_key(c.key()) == Some(c));
             assert!(c.label().len() > 2);
+        }
+    }
+
+    /// Re-run the current classification rules over every stored review in a
+    /// copy of the audit database and print each move whose old or new class
+    /// is Brilliant. Run with:
+    /// `CT_NEW_DB=/path/to/chess-trainer.sqlite cargo test --release --bin
+    /// chess-trainer review::tests::new_classifier_over_stored_reviews --
+    /// --ignored --nocapture`.
+    #[test]
+    #[ignore = "evidence harness; needs CT_NEW_DB pointing at the audit database"]
+    fn new_classifier_over_stored_reviews() {
+        let path = std::env::var("CT_NEW_DB").expect("CT_NEW_DB");
+        let conn = rusqlite::Connection::open(&path).expect("db");
+        let mut reviews: Vec<(i64, i64)> = Vec::new();
+        {
+            let mut stmt = conn
+                .prepare("SELECT id, game_id FROM reviews ORDER BY game_id, id")
+                .unwrap();
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+            for row in rows {
+                reviews.push(row.unwrap());
+            }
+        }
+        let thresholds = Thresholds::default();
+        let rules = Rules::load_default();
+        for (review_id, game_id) in reviews {
+            let pgn: String = conn
+                .query_row("SELECT pgn FROM games WHERE id = ?1", [game_id], |r| r.get(0))
+                .unwrap();
+            let parsed = crate::chess_core::parse_pgn(&pgn).unwrap();
+            let first = parsed.first().expect("game");
+            let (game, skipped) = crate::chess_core::game_from_parsed(first).unwrap();
+            assert!(skipped.is_empty(), "skipped moves: {skipped:?}");
+            let mut stored: Vec<(usize, String, Option<String>, Option<i32>, Option<i32>, Option<String>, Option<String>)> = Vec::new();
+            {
+                let mut stmt = conn
+                    .prepare("SELECT ply, san, classification, cp_before, cp_after, best_move, comment FROM review_moves WHERE review_id = ?1 ORDER BY ply")
+                    .unwrap();
+                let rows = stmt
+                    .query_map([review_id], |r| {
+                        Ok((r.get::<_, i64>(0)? as usize, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))
+                    })
+                    .unwrap();
+                for row in rows {
+                    stored.push(row.unwrap());
+                }
+            }
+            let mut walk = crate::chess_core::Game::new();
+            let mut ucis: Vec<String> = Vec::new();
+            let mut prev_to: Option<shakmaty::Square> = None;
+            let mut prev_captured = false;
+            let mut prev_loss: Option<f64> = None;
+            for (ply, san, stored_class, cp_before, cp_after, best_move, comment) in stored {
+                let entry = game.entries()[ply].clone();
+                ucis.push(entry.uci.clone());
+                let position = walk.position().clone();
+                let played_mv = crate::chess_core::parse_uci(&position, &entry.uci).unwrap();
+                let legal_moves = position.legal_moves().len();
+                let is_cap = is_capture(played_mv);
+                let to_sq = crate::chess_core::move_to(played_mv);
+                let is_recapture = is_cap && to_sq.is_some() && to_sq == prev_to && prev_captured;
+                let played_pv = vec![entry.uci.clone()];
+                let sacrifice = !is_recapture
+                    && !captures_equal_or_lesser(played_mv)
+                    && is_true_sacrifice(&position, played_mv, &played_pv, &rules);
+                let in_book = crate::learn::options::is_theory(&ucis);
+                let alternatives = match &best_move {
+                    Some(best) => vec![Line {
+                        uci: best.clone(),
+                        score: Score::Cp(cp_before.unwrap_or(0)),
+                        pv: vec![best.clone()],
+                    }],
+                    None => Vec::new(),
+                };
+                let j = Judgement {
+                    played_uci: entry.uci.clone(),
+                    best_uci: best_move.clone(),
+                    alternatives,
+                    before: cp_before.map(Score::Cp),
+                    after: cp_after.map(Score::Cp),
+                    in_book,
+                    sacrifice,
+                    legal_moves,
+                    is_recapture,
+                    capture_excluded: captures_equal_or_lesser(played_mv),
+                    prev_loss,
+                    time_pressure: false,
+                    ply,
+                };
+                let class = j.classification_with_rules(&thresholds, &rules);
+                let key = class.map(|c| c.key().to_string()).unwrap_or_default();
+                let loss = j.loss().unwrap_or(0.0);
+                if key == "brilliant" || stored_class.as_deref() == Some("brilliant") {
+                    let note = commentary::note(&position, played_mv, &j, class.unwrap());
+                    let reason = note
+                        .as_ref()
+                        .map(|n| n.paragraphs().join("\n\n"))
+                        .unwrap_or_else(|| comment.clone().unwrap_or_default());
+                    println!(
+                        "NEWBRILLIANT\tgame={game_id}\tply={ply}\tSAN={san}\told_class={}\tnew_class={key}\tsacrifice={sacrifice}\tcp_before={:?}\tcp_after={:?}\twin_before={:.3}\twin_after={:.3}\tloss={loss:.4}\treason={}",
+                        stored_class.as_deref().unwrap_or("-"),
+                        cp_before,
+                        cp_after,
+                        j.before_win(),
+                        j.after_win(),
+                        reason.replace(['\t', '\n'], " "),
+                    );
+                }
+                prev_loss = Some(loss);
+                prev_to = to_sq;
+                prev_captured = is_cap;
+                walk.play(entry.mv).unwrap();
+            }
         }
     }
 }

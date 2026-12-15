@@ -1,0 +1,405 @@
+# Audited QA & performance report — steps 1–7 (F1–F27)
+
+Date: 2026-12-15. Scope: the pre-existing Chesstle workspace (Steps 1–7,
+F1–F27) audited as hostile QA/performance engineering, with proven fixes for
+P0/P1 defects, cheap P2s, and a documented P3 backlog. Step 8 (F28–F31), all
+Learn features (F32–F55), and RAM/CPU/thread/hash tuning were out of scope and
+were not changed.
+
+Authoritative inputs found in the workspace: `PROMPT-BUNDLE.txt` and
+`CHECKLIST-STEPS-1-5.md` (plus its Step 7 and 8 addenda). `AGENTS.md`,
+`docs/SPEC.md`, `docs/STEPS.md` and `design/` did not exist; visual references
+are the screenshots in `artifacts/`.
+
+Feature tags follow the bundle: F2, F4–F27 are labelled in the bundle; F1
+(foundation shell/theme/database) and F3 (chess core + board) are the unlabelled
+Step 1 and Step 2 A/B features, mapped by position.
+
+## How the audit was run
+
+- Baseline was committed untouched as `82b6de9`, then every fix is a separate
+  commit on `master`; no existing test was deleted, skipped or weakened.
+- Baseline and final: `cargo test --bin chess-trainer` (binary-only crate),
+  `cargo build --release`, `cargo clippy -- -D warnings` (pre-existing failure,
+  see P3 backlog).
+- Performance: headless release harness driving the production `App::draw`
+  at 1920×1080 with 600 frames/scenario; results and method caveats are in
+  `docs/PERF.md`. F3/`CT_PERF_OVERLAY=1` renders the live overlay.
+- Classification: 18 fixture positions in
+  `tests/fixtures/classification/cases.json`, unit rules tests, and the ignored
+  real-Stockfish harness `review::pipeline::tests::live_review_dump` against
+  the recovered 592-game audit database plus Byrne–Fischer 1956 and the Morphy
+  Opera Game.
+- Decisions taken during the audit are recorded as D1–D34 in
+  `docs/DECISIONS.md`.
+
+## Feature audit F1–F27
+
+Status is AFTER the fixes. "Before" severity is the worst finding proved on the
+baseline tree (P0 crash/data loss, P1 broken spec requirement, P2 real defect
+with workaround/low blast radius, P3 hygiene/backlog).
+
+| Feature | Baseline status / finding (severity) | Fix commits | After status and evidence |
+|---|---|---|---|
+| F1 Foundation shell, glass system, SQLite, profiles/profiles isolation (Step 1) | **PARTIAL**: bot-builder input drew its own `TextEdit` border; profile rename/theme editor/calibration used bare egui `TextEdit`/`selectable_label`; several painter literals bypassed theme tokens; `stub.rs` still advertised implemented routes; ~175 pre-existing clippy lints (P2/P3); language control stored `ui.language` but only English exists (P3). | `1fa1c6d`, `464f74d`, `8b4ffdd`, `09bf4cf` | **DONE** (P3 notes). Shared `widgets::text_field`, `text_field_sized_limited`, `text_area`, `text_button`; bot builder routed through it (`09bf4cf`); stubs only for Insights/Puzzles/Training; tests `themed_text_controls_allocate_their_full_box`, `limited_text_field_enforces_its_character_limit`, `stub_specs_only_describe_routes_still_waiting_on_a_step`. Profile isolation suite unchanged and green. |
+| F2 Stockfish 19 UCI integration (Step 2C) | **DONE with defects**: engine info bursts were forwarded raw each frame; bound (`lowerbound`/`upperbound`) lines could become shown scores; no bot think delay / same-frame `go` (P1 for responsiveness/spec drift). | `4f336f9`, `ee742b7`, `cf5dd50` | **DONE**. One event router, per-role buffers capped at 128, coalescer at ~15 updates/s flushing before terminal events, bounded drain 512/frame, bound lines ignored; ThinkDelay setting (Off/Natural/Slow, default Natural, cap 1.5 s, 60 ms obvious recapture) and same-frame `go`. Tests `obvious_recaptures_and_forced_moves_are_recognised`, `a_due_zero_delay_go_is_scheduled_in_the_same_frame`, `engine_plays_a_legal_game_that_saves_and_reopens`. |
+| F3 Chess core and board (Step 2A/B) | **PARTIAL**: classification indicators were small glyph text over the board with no destination full-fill / from-fill; last-move gold could mask a class mark; no vector badge geometry; some board paint paths unwrapped assumptions only by convention (P1 visual spec). | `770e21f` | **DONE**. `src/ui/badges.rs`: full destination fill ≈55% alpha, from-square ≈30%, class colour overrides gold last move, vector icons in a disc at top-right with clamp(0.40×square, 22, 44 px), 2 px dark outline, 0.14×square inset clamped inside bounds, 120 ms 0.6→1.0 pop-in disabled with reduced motion. Tests `badge_diameter_scales_with_square_and_clamps`, `badge_colours_match_the_spec_palette`, `every_class_paints_vector_shapes_with_an_outlined_coloured_disc`. Board rules/FEN/SAN/PGN round-trip tests remain green. |
+| F4 Performance foundation (Step 1G) | **PARTIAL**: no p99 target measurement or F3 overlay; 30 ms/frame Home with 5 DB queries/frame, 12–15 ms Live/drag, 51–62 ms hold-Right in Review, catalog table scans; per-frame DB reads across screens; glass gradients rebuilt each repaint; piece SVGs rasterised lazily; no vsync/MSAA review (P1). | `7ac02d5`, `7aedd03`, `26db67e`, `ece8c36`, `ee742b7`, `cf5dd50`, `10a4357`, `45dcd91`, `4def1c7` | **PARTIAL → measured pass, one documented gap**. F3 overlay and `CT_PERF_*` harness; all 7 scenarios p99 ≤3.08 ms vs 16.7 ms target (UI-thread incl. layout/paint/tessellation; GPU present excluded, documented in `docs/PERF.md`); 0 DB queries/frame and 0 texture uploads/frame in fixture scenarios. Remaining P2/P3: a few user-initiated imports/exports and PGN parses still run synchronously on the UI thread (see backlog), and displayed FPS was not measured on a GPU/display. |
+| F5 Multi-profile support (Step 1F) | **DONE**. Read models were re-queried every frame after fix needed; profile scoping of personal queries tested. Internal review helpers select by game/review id after callers verify `game_pgn(profile, id)` ownership (P3 defense-in-depth note). | `7aedd03`, `10a4357`, `45dcd91` | **DONE**. Cached settings/profiles/etc. invalidate on any SQLite mutation; tests `queue_and_catalog_reads_are_revalidated_when_data_changes`, `cached_settings_see_writes_immediately`; existing isolation tests green. |
+| F6 Bot ladder (Step 3A) | **DONE**, but ladder/bot/avatar reads hit SQLite per frame (P2 perf). | `10a4357` | **DONE**: cached `ladder`, `ladder_for`, `bot`, `bot_avatar`; tested through the cache revalidation test. No missing rating equivalents (existing test). |
+| F7 Dynamic engine strength (Step 3B) | **DONE** on rules; no think-delay control (part of F10/F4 fluidity); RAM/CPU/thread/hash tuning out of scope by brief. | `cf5dd50` | **DONE**. UCI_Elo range discovery, calibrated/beginner/max bands, nine-part weakening layer, stronger-beats-weaker test green; ThinkDelay added without changing strength rules. |
+| F8 Calibration tool (Step 3D) | **DONE**, but calibration reads per frame; export/import map does file I/O synchronously (P3). | `10a4357` | **DONE**: cached calibration runs/played bots/anchor; map import/export validate before writing; sync file I/O documented P3. |
+| F9 Custom bot builder (Step 4A) | **DONE**, bespoke `TextEdit` with own border instead of glass widget; avatar upload decode/export/import JSON run file/image work on UI thread (P2/P3, explicit user actions). | `1fa1c6d`, `09bf4cf` | **DONE**: shared themed field with char limit; export/import validation tests green; sync file/image work documented P2/P3. |
+| F10 Gameplay controls (Step 4C) | **DONE with crash paths**: promotion/live-card/players/board-card/reopen paths had reachable `expect`s; no shortcut coverage for takeback/new/flip/browse; bot move had artificial/zero delay handling gap (P1). | `1fa1c6d`, `e88db82`, `cf5dd50` | **DONE**. `Option` guards/fallbacks replace reachable `expect`s; keyboard single table covers N new, Ctrl+Z takeback, F flip, Left/Right read-only browse, End snap-back, Esc cancel; ThinkDelay honoured; tests `a_takeback_restores_the_position_and_the_turn_mark`, `browsing_history_is_read_only_and_returns_to_live`, `keyboard_navigation_works_in_live_history_without_clicking_the_board`. |
+| F11 Live evaluation (Step 5A) | **DONE**, eval bar jumped instantly with hard-coded dark RGB; info bursts unthrottled; browse step replayed position each frame (P1/P2). | `ee742b7`, `cf5dd50` | **DONE**: coalesced ≤~15 updates/s, eval bar exponential smoothing τ 0.12 s with theme colours (`eval_bar_colours`), cached browse snapshot, toggle persisted. Tests `eval_smoothing_interpolates_and_snaps_on_reset`, `browsing_precomputes_the_position_once_per_ply`. |
+| F12 Per-move classification (Step 5B) | **BROKEN**: win% loss direction could be wrong/ambiguous around mover side in `Judgement` usage; played move not searched with same budget when absent from MultiPV; `is_sacrifice` was a shallow static offer check (marked defended pieces false, accepted plain trades as sacrifices, ignored PV material); Brilliant had no winning-position ceiling/after-floor, allowed recapture/capture-of-lesser/book; Great had no single-legal-move exclusion or recapture rule; Great gap threshold 0.10 vs spec 15%; Miss had no opponent-error context (P1 accuracy). | `60b4b8c`, `4f336f9` | **DONE**. Rules in `review_config.toml` parsed to `review::Rules`; shared `Judgement`; same-budget `searchmoves` search; sacrifice is mover's peak PV material deficit ≥3 pawns for ≥3 consecutive plies (PV ≤16 plies, extended past checks/captures until quiet) or deficit ≥3 at any ply with forced mate for mover, recaptures/equal-or-lesser captures excluded; Brilliant/Great/Miss rules per spec; 34 SAN-replayed fixtures covering trades/traps/forced moves/recaptures/book/mate/real sacrifices; tests `classification_fixtures_cover_the_spec_rules`, `sacrifice_detection_extends_past_checks_and_captures_until_quiet`, `sacrifice_trace_catches_byrne_be6_and_opera_qb8`, `a_bound_info_line_cannot_replace_a_complete_pv`. Real-engine results and distribution in the Phase 2 section. |
+| F13 Coach explanations (Step 5C) | **DONE**: 17 themes detected; notes state move/theme/engine move/swing/consequence; recommendation stored optional and derived from real best line (P3 note if parse fails). | `60b4b8c`, `4f336f9` | **DONE**; commentary tests `every_theme_has_a_distinct_label`, `a_note_states_move_theme_engine_swing_and_consequence`, `a_lost_position_is_described_from_the_movers_side`; classification failure paths fixed so every critical move has a note and best SAN when parseable. |
+| F14 Coach strictness (Step 5D) | **DONE**; persisted, applied live. | `cf5dd50`, `e88db82` | **DONE**; test coverage in coach/settings suite. |
+| F15 Game Review (Step 6E) | **PARTIAL/BROKEN**: per-ply position replay + explorer scan each frame (50–60 ms p99 on held Right); move list rebuilt all rows; panic path in `draw` (`take().unwrap`); free board default used `expect`; bare move-list controls; no keyboard key moments/autoplay/retry/analysis keys (P1). | `1fa1c6d`, `770e21f`, `e88db82`, `26db67e`, `cf5dd50` | **DONE**. Precomputed `series`/`game_at(ply)`, virtualized move list, explorer index mined once off-thread, vector badges shared with move list/eval graph dots/key moments; keyboard single table adds Shift+←/→ key moments, Space autoplay, H hint, B best line, R retry, A analysis board, Up/Down variation, Delete variation; panic paths hardened; tests `stored_pass_rebuilds_every_number_without_an_engine`, `key_moments_point_at_the_problems_only`, `shift_arrows_step_between_key_moments_and_r_retries_the_nearest_problem`, `a_retry_of_the_engine_move_grades_best_and_a_blunder_grades_blunder`. |
+| F16 Opening recognition and explorer (Step 6F) | **PARTIAL**: explorer sampled/mined profile PGNs synchronously on each frame (dominant 51 ms cost); opening labels present (P1 perf). | `26db67e` | **DONE in scope**: local opening identification and explorer available offline; sample mined once on a background thread into `ExplorerIndex` with hash lookups. Tests in `learn::options` and opening explorer flow green. |
+| F17 Free analysis board (Step 6G) | **DONE with gaps**: PGN import/FEN handling existed; PGN round-trip variations tested via `pgn_tree`; free-board default/import could panic; variations/keys needed shortcut coverage; FEN/PGN paste via clipboard shortcuts missing (P1). | `1fa1c6d`, `e88db82`, `26db67e` | **DONE**. Hardened `FreeBoard::default`; single shortcut table adds Ctrl+C FEN, Ctrl+Shift+C PGN, Ctrl+V paste FEN/PGN, Up/Down variation, Delete remove, A open board, F flip; PGN variation round-trip tests `pgn_tree` `parse_annotated`/`to_pgn` green and `paste_event_loads_a_fen_and_a_pgn_into_the_analysis_board`. Tablebase remains optional local path. |
+| F18 Chess.com importer (Step 7B) | **DONE** (live verified in prior checklist); no regression in this session. | — | **DONE**. Offline suite covers unknown user, empty archive, abandoned/variant, missing fields, 429, 5xx, network failure; live run recorded in `CHECKLIST-STEPS-1-5.md`. |
+| F19 Lichess importer (Step 7C) | **DONE** (live verified); streamed NDJSON/PGN into parser+DB; token local (P3 note: confirm not logged by tracing; no credential logging found). | — | **DONE**. Live streaming evidence in prior checklist; filter/sync tests green. |
+| F20 Linked accounts (Step 7A) | **DONE**; linked-account/sync-run reads hit SQLite per frame (P2). | `10a4357` | **DONE**: cached `linked_accounts`, `sync_runs`, `latest_ratings`; one account per platform per profile migration v5 preserved data. |
+| F21 Incremental sync (Step 7D) | **DONE**; unique `(profile_id,url)` index + cursor; unchanged. | — | **DONE**. Repeat sync produces duplicates=0 (live evidence); cache revalidation covers imported writes via SQLite trace. |
+| F22 Import and review filters (Step 7E) | **DONE**; shared `ImportFilters::matches` used by both importers and queue; unchanged. | — | **DONE**. Tests and live 33/33 queued evidence in prior checklist. |
+| F23 Offline storage (Step 7F/7K) | **DONE**: local SQLite WAL, atomic writes, stale run reset; unchanged. | — | **DONE**. Import/review/analysis screens read local DB; no network calls on review path. |
+| F24 Background review queue (Step 7G) | **DONE**, but queue/queue-item read models hit SQLite per frame (P2). | `10a4357` | **DONE**: cached `queue`, `queue_item`, `queue_counts`, `queue_failures`; queue survives restart, failed-game reporting, pause/resume/cancel tested. |
+| F25 Low-CPU review mode (Step 7H) | **DONE** (live CPU evidence: 0 ticks after pause within ~400 ms); tuning out of scope. | — | **DONE**. One thread/depth cap/pause/resume/current-game priority per prior live queue test; unchanged. |
+| F26 Review caching (Step 7I) | **DONE**; cache identity uses game id+engine version+NNUE+settings hash+depth/budget; unchanged. | `4f336f9` | **DONE**. Test `the_identity_changes_with_the_budget_and_not_with_the_thresholds`, `a_pass_persists_and_reopens_without_recalculation`; cache key rejects same game with changed settings and avoids re-analysis. |
+| F27 Consistent grading (Step 7J) | **DONE**; all grading local Stockfish; live coach and review share `Judgement`. | `60b4b8c` | **DONE**. Test `every_move_is_graded_from_the_two_evaluations_around_it`, real-engine harness stored `Stockfish 19`; no platform evaluations used. |
+
+## Acceptance criteria (Steps 1–7)
+
+| Step | Criterion | Status | Evidence / limitation |
+|---|---|---|---|
+| 1 | Native app launches; builds without browser | DONE | eframe/glow native binary; release build and headless production `App::draw` harness run. |
+| 1 | All 12 supplied screens have routes and reference-aligned layouts | PARTIAL (intentional) | Routes all exist; Insights, Puzzles and Training remain honest post-Step-8 stubs (out of F1–F27 scope); Review/Accounts/Catalog/Learn surfaces are implemented. |
+| 1 | Shared navigation and footer work | DONE | Sidebar + footer; keyboard Ctrl+1..8 route keys; footer sysinfo sampled on a background thread (not UI thread). |
+| 1 | Themes can be switched | DONE | Royal Black/Wood/custom via `theme`; theme-editor controls now themed; pop-in respects reduced motion. |
+| 1 | Profiles can be created and switched; isolation tested | DONE | Profile suite green; personal data queries scope `profile_id` (internal review helpers rely on caller ownership check, P3). |
+| 1 | SQLite migrations run successfully | DONE | Schema v6 migration ready; indexes added in `7aedd03`. |
+| 2 | UCI handshake; Stockfish plays legal moves; rules correct | DONE | Handshake + playable session tests; chess_core suite incl. castling/EP/promotion/draws/repetition/FEN/SAN/Zobrist. |
+| 2 | Engine crashes recoverable; UI responsive; single-engine mode | DONE | `EngineManager` recovery + bounded drain/coalescing; Single mode test; measured live idle/drag p99 < 1.6 ms. |
+| 2 | Games can be saved and reopened; board is real state | DONE | `engine_plays_a_legal_game_that_saves_and_reopens`, `a_reopened_archive_keeps_its_players_when_it_is_saved_again`. |
+| 3 | Every bot shows three ratings; strength bands correct; UCI_Elo discovered dynamically | DONE | Ladder/strength suites green (prior checklist); cached ladder does not change data. |
+| 3 | Beginner weakening layer; stronger beats weaker demonstration | DONE | Nine-factor weakening; existing repeated-games advantage test green; out-of-scope tuning untouched. |
+| 3 | Calibration runs persist; mappings update; export/import | DONE | Calibration/rating map tests green; sync map I/O noted P3. |
+| 4 | Custom bots save/import/export; parameters influence play | DONE | Bot builder tests green; import validation; parameters reach `StrengthPlan`. |
+| 4 | All game controls; time controls/increments; clocks real | DONE | Controls suite; hardened crash paths; takeback/clock tests green. |
+| 4 | Settings persist; screens 2/3/8/10/11 connected; Wood uses real tokens | DONE | Settings cached + persisted; Wood token test; language preference only English (P3). |
+| 5 | Evaluation produced by Stockfish; feedback updates during play | DONE | Real engine in live; 700 ms budget + coalescing ≤~15 updates/s; eval smoothing. |
+| 5 | Classification consistent with review logic | DONE | Shared `Judgement`/`Rules`; fixtures + unit tests; live audit distribution reported below. |
+| 5 | Explanations for critical mistakes; strictness immediate | DONE | Commentary tests; strictness read live when drawing; no restart. |
+| 5 | Background analysis never freezes the interface | DONE | No synchronous engine calls on UI thread; live scenarios p99 ≤2.37 ms; engine events coalesced. |
+| 6 | Any stored game can be reviewed; reopening does not recalculate | DONE | Stored pass read path + `a_pass_persists_and_reopens_without_recalculation`. |
+| 6 | Accuracy from stored engine results; classifications traceable | DONE | Stored rows carry cp before/after/win-loss/accuracy/best move/comment; `a_stored_pass_rebuilds_every_number_without_an_engine`. |
+| 6 | Evaluation graph navigates; PGN round-tripping preserves variations; FEN correct | DONE | Graph click/keyboard navigation tests; `pgn_tree` round-trip tests; FEN tests. |
+| 7 | Both importers function; large accounts streamed without loading into RAM | DONE | Streamed implementations + offline suite + prior live runs (CHECKLIST Step 7/8). |
+| 7 | Sync no duplicates; filtering works | DONE | Unique URL index + cursor; shared filter tests + live 33/33. |
+| 7 | Queue survives restarts; pause releases CPU; all review local engine | DONE | Prior live queue/CPU evidence; stale-run reset; local Stockfish identity stored. |
+
+## Phase 1 hostile findings and fixes
+
+### Reachable panics (`unwrap`/`expect`)
+- `shortcuts::paste_clipboard` could `expect` on a malformed FEN/PGN
+  clipboard payload; now reports a toast error without panicking and validates
+  before mutating state (`invalid_paste_reports_an_error_without_panicking`).
+- `game_review::draw` took the view with `unwrap`; now `take().unwrap_or_default()`
+  with an explicit empty state.
+- `FreeBoard::default` and PGN import constructed trees through an `expect`;
+  now build `AnalysisTree` directly/guard errors.
+- `live_game` promotion/card/players/game-card/board-card/browse view had
+  reachable `expect`s; replaced with `Option` guards and fallbacks.
+- Remaining `expect`s are documented invariants (standard start position,
+  parsing a just-pushed legal move, enum index in `theme_editor`) or test code;
+  no `todo!`/`unimplemented!`/`TODO`/`FIXME` remains in `src/`.
+
+### Default/bare egui widgets and theme drift
+- Replaced bare `TextEdit`/`selectable_label` in theme editor rename, export,
+  import, hex field, calibration anchors, review move list, free-board path
+  tokens, tablebase/FEN fields and PGN area with shared glass controls
+  (`widgets::text_area`, `widgets::text_button`; `1fa1c6d`).
+- Moved bot-builder text fields onto `widgets::text_field_sized_limited`
+  (`09bf4cf`).
+- Removed hard-coded colours in glass button hover, text-field ink, board
+  hover, catalog hover overlay, primary-button ink (`Theme::on_accent()`),
+  catalog labels and eval-bar colours (`4def1c7`, `8b4ffdd`, `cf5dd50`).
+  The only literal colours left are the specification's classification badge
+  palette and the perf-overlay debug palette (intentional).
+- ComboBox popup entries in the catalog still use egui's `selectable_label`
+  inside the native popup shell; they follow `Theme::apply` visuals and are a
+  cosmetic P3 (styled consistently enough not to warrant a bespoke popup).
+
+### Stub / route drift
+- `stub.rs` still listed specs and a `queue()` helper for Game Review, Bot
+  Builder, Calibration, Review Queue and Ladder after those screens existed;
+  dead specs/arms removed and the router no longer sends Game Review/Review
+  Queue to stubs (`464f74d`). Only Insights, Puzzles and Training remain
+  pending future steps, tested by
+  `stub_specs_only_describe_routes_still_waiting_on_a_step`.
+
+### Database scoping
+- Every personal read model is scoped by `profile_id`; per-frame screens now
+  read through the generation-validated cache (`DB_MUTATIONS` from SQLite
+  trace across connections).
+- `latest_review(game_id)`, `review_moves(review_id)`, `bot_game_for(game_id)`
+  and `reviewed_at(game_id, ..)` select by id without `profile_id` in SQL;
+  their UI callers first verify ownership with `game_pgn(profile_id, id)`.
+  Left as a defense-in-depth P3 (passing `profile_id` would be cleaner).
+- Schema v6 adds indexes for the hot recent-game/review queries.
+
+### UI-thread work / performance
+- Fixed by the perf commits: all per-frame DB reads cached (0 queries/frame in
+  the harness), explorer mined off-thread, review series/FENs precomputed,
+  move list and catalog virtualized, engine events coalesced/bounded, piece
+  SVGs prewarmed with debounced resize buckets, glass gradient meshes cached,
+  eval bar smoothed, live browse cached, repaint-on-demand policy verified,
+  vsync/hardware acceleration/MSAA configured. See `docs/PERF.md`.
+- **Remaining P2/P3 sync UI-thread work (not fixed this session, documented
+  honestly)**: explicit user-triggered file/PNG/JSON import-export and PGN
+  parse/write paths still execute synchronously in their click handlers:
+  `live_game` export/reopen (`fs::write`, `parse_pgn`), `game_review`
+  `ReviewRun::from_pgn` on review start and free-board PGN import,
+  `bot_builder` JSON export/import and avatar image decode/encode,
+  `settings::import_pieces`, `calibration` map export/import, and clipboard
+  PGN paste parse in `shortcuts`. Sizes are bounded stored PGNs/JSON
+  (typically a few KB; the audit DB's largest PGN is ~4 KB), parsing is
+  sub-millisecond in release, and file dialogs are native modal user actions;
+  no measured frame scenario exceeds 3.1 ms p99. Moving these to worker
+  channels is a P2 backlog item, not a P0/P1.
+
+### Build and lint
+- `cargo test --bin chess-trainer` final: 388 tests, 384 passed, 0 failed,
+  4 ignored (the ignored tests are real-engine/live-network harnesses).
+- `cargo clippy -- -D warnings` fails on a large set of pre-existing lints
+  (baseline state; roughly 175 diagnostics, chiefly style/complexity in
+  untouched modules). Not worsened by this session; clearing the whole crate
+  is P3 backlog and was outside the time-box.
+- Release build has one pre-existing `dead_code` warning (`pending_len`).
+
+### Language / product P3s
+- Settings › Language persists `ui.language` but only English is authored;
+  the control cannot change anything (honest partial in prior checklist).
+- Duplicate `class_colour` helpers in `live_game.rs` and `game_review.rs`
+  mirror `badges::colour` (P3 cleanup).
+- `review_moves`/`latest_review` unscoped SQL noted above.
+- ComboBox popup entry styling noted above.
+
+## Phase 2 — classification evidence
+
+### Rule defects proved on baseline and fixed
+
+Fixture input is `tests/fixtures/classification/cases.json` (34 positions,
+serde-loaded by `classification_fixtures_cover_the_spec_rules`). Each fixture
+replays its `moves` SAN list through shakmaty and asserts the resulting FEN and
+the SAN of the move under test, so an illegal replay invalidates the fixture.
+BEFORE was re-derived by running the baseline `82b6de9`
+`Judgement::classification_with` and its static `is_sacrifice` over the same
+fixture inputs; AFTER is the current engine-free rules and the fixture's
+asserted expectation.
+
+| Fixture / move | BEFORE | AFTER | Defect fixed |
+|---|---|---|---|
+| `bishop_for_pawn_recaptured_is_not_brilliant` (c4d5) | Brilliant | Best | Recapture/capture of lesser piece was not excluded; true-sacrifice PV shows recapture returns the piece. |
+| `queen_trade_is_not_a_sacrifice` (d2d8) | Brilliant | Best | Equal trade marked as a sacrifice by the static "attacked & undefended" test; now PV material settles equal. |
+| `forced_single_legal_move_is_never_great` (e2e4) | Great | Best | Great fired on the only legal move; now requires `legal_moves > 1`. |
+| `sacrifice_where_mover_already_won_is_not_brilliant` (f3e5) | Brilliant | Best | No win-before ≤75% ceiling; mover was already >75% winning. |
+| `sacrifice_in_lost_position_is_not_brilliant` (f3e5) | Excellent | Great | Played best/near-best was not promoted when the second line was ≥15% worse; also no after-win floor. |
+| `recapture_gap_below_swing_is_not_great` (e2e4) | Great | Best | A simple recapture with <20% second-line gap is no longer Great. |
+| `miss_after_opponents_error_and_missed_tactic` (a2a3) | Mistake | Miss | Miss never fired because the opponent-error context and 20% tactic-gain test were absent. |
+| other 11 original + 16 added fixtures | same or deliberate new expectations | same | Regressions guarding trades, real sacrifices, blunder thresholds, book, and the PV-quiet-endpoint rule, plus 16 SAN-replayed fixtures added for the follow-up sacrifice rule: ≥8 true sacrifices (Byrne Be6, Opera Qb8+, Legall Nxe5/Qxe5+/Qxf2+, castling-into-knight sacrifice, Immortal Qf6+/Qxh7) and ≥8 non-sacrifices (trades, plain recaptures, short temporary deficits, book, low-value exchanges). |
+
+Additional rule/label bugs verified by unit tests and fixes (not all change a
+fixture label): played move absent from MultiPV-3 is searched separately with
+the same budget and `searchmoves`; bound (`lowerbound`/`upperbound`) info lines
+cannot become a stub PV; win% loss is always measured from the mover's side.
+
+**Follow-up sacrifice rule (brief item 1c, commit `536afae`).** A sacrifice is
+the mover's peak material deficit along the played move's PV (up to 16 plies,
+extended past checks and captures until quiet) being ≥3 pawns for ≥3
+consecutive plies, **or** a deficit ≥3 at any ply with the PV ending in forced
+mate for the mover. Material that returns within two plies is a trade, not a
+sacrifice, and a plain recapture is never a sacrifice. All constants live in
+`review_config.toml` (`sacrifice_min_pawns = 3`,
+`sacrifice_min_consecutive_plies = 3`, `sacrifice_max_plies = 16`). The naive
+minimax behind the extension had an exponential worst case (11+ minute hang on
+the Byrne position); it was replaced by alpha-beta with capture ordering and a
+`(zobrist, remaining depth)` transposition cache (`quiescence_ab`), which
+brought the review test binary back to ~2 s for the suite.
+
+### Real Stockfish 19 verification
+
+Command (fresh run at HEAD including `536afae` and the alpha-beta fix,
+`review::pipeline::tests::live_review_dump`, 700 ms movetime, MultiPV 3, real
+bundled Stockfish 19; total 283 s):
+
+```bash
+CT_DUMP_DB=.../chess-trainer.sqlite CT_DUMP_GAMES=1,592 \
+  cargo test --release --bin chess-trainer \
+  review::pipeline::tests::live_review_dump -- --ignored --nocapture
+```
+
+Famous-game checks from that run (`/tmp/ct-perf/phase2-new.log`):
+
+| Position | BEFORE (baseline rules) | AFTER (live dump) | Numbers |
+|---|---|---|---|
+| Byrne–Fischer 1956, 17...Be6 (ply 33) | Great | **Great**, sacrifice=false | cp_before 314, win_before 0.761, win_after 0.754, loss 0.0068, 2nd-line gap 0.359. Trace deficits along the real 700 ms PV: 0,3,0,9,0,3,0,0,0,0,0,0,0,0,0,0 — ≥3 at plies 2/4/6 but never 3 consecutive, and no forced mate, so `is_true_sacrifice` is false. Even if it were true, Brilliant is blocked because win_before 0.761 > 0.75 ceiling. Great is kept by the 0.359 ≥ 0.15 second-line gap and 0.0068 ≤ 0.02 loss. |
+| Byrne–Fischer 1956, 5...d5 (ply 9) | Best | **Best**, sacrifice=false | cp_before −12, loss 0.0000, gap2 0.006 (guarded against the intermediate capture-extension regression). |
+| Morphy Opera Game 1858, 16.Qb8+ (ply 30) | Brilliant under baseline static check | **Best**, sacrifice=true | cp_before 9980, win_before 0.999, win_after 0.999, loss 0.0000, gap2 0.146. Trace: `b3b8` deficit 0, `d7b8` deficit 9, `d1d8` deficit 9, mate=true — true sacrifice via the mate-for-mover branch. Best because gap2 0.146 < 0.15 Great threshold (an independent earlier run measured gap 0.173 → Great); Brilliant is blocked by win_before 0.999 > 0.75. |
+
+The Byrne fixture's stored PV is captures-first (`g4e6 c5b6 e6c4 f1g1 c3e2 ...`)
+and yields a true sacrifice (expected Brilliant), while the engine's 700 ms PV
+alternates gains/losses and does not meet the 3-consecutive-ply rule. Per the
+brief the measured outcome is reported rather than forced, and the blocked
+conditions are given with numbers above.
+
+Distribution from the full audit run over **325 moves across 4 games** (the
+two database games 1 and 592 plus Byrne–Fischer and the Opera Game), printed
+per 1000 moves:
+
+| Class | Count | Per 1000 | Per 100 moves |
+|---|---:|---:|---:|
+| Brilliant | 1 | 3.1 | 0.31 |
+| Great | 21 | 64.6 | 6.46 |
+| Best | 111 | 341.5 | 34.15 |
+| Excellent | 86 | 264.6 | 26.46 |
+| Good | 26 | 80.0 | 8.00 |
+| Book | 10 | 30.8 | 3.08 |
+| Inaccuracy | 23 | 70.8 | 7.08 |
+| Mistake | 16 | 49.2 | 4.92 |
+| Miss | 18 | 55.4 | 5.54 |
+| Blunder | 13 | 40.0 | 4.00 |
+
+The brief's targets on this sample: Brilliant >0 and <1/100 is met at 0.31 per
+100; Blunder 4.00 per 100; Miss 5.54 per 100; Great 6.46 per 100 is above the
+<4/100 heuristic target and is reported as measured (not tuned). The sample is
+dominated by two tactical masterpieces and two ordinary games, so the Great
+and Miss rates are biased upward and not representative of the 592-game
+corpus.
+
+**592-game coverage limitation.** The audit DB holds 592 games (~38,612 plies)
+but only **2 stored review passes** (game 1, 89 moves; game 592, 121 moves).
+A full live re-review at 700 ms/move costs 90–120 s per game (~16–20 h for
+592 games), which is not feasible in this session; the measured distribution
+is therefore the 4-game sample above, not all 592 games. The DB has zero rows
+in the review queue and its `reviews` schema predates the `complete` column,
+so the stored reviews are from an earlier schema version.
+
+**The one Brilliant found (cannot produce 10 random examples).** The brief
+asked for 10 random Brilliant moves from the 592-game DB; only 2 stored
+reviews exist and the 4-game sample produces exactly **one** Brilliant, so no
+10-move sample exists. It is:
+
+- Game 592, ply 26, **Rh2**, FEN
+  `r2qk2r/pbpnbppp/4p3/1P2P3/Q2p1P1P/2P1P1P1/8/RNB1KB1R w KQkq - 0 14`
+  (White to move), cp_before −11, cp_after −31, win_before 0.490, win_after
+  0.471, loss 0.018, gap2 0.085. Material-deficit trace along the PV:
+  `0,0,-1,-1,-1,-1,-1,4,1,4,4,4,1,1,1,1` (balance values; deficit = max(0,
+  -balance) for the mover) — plies 10, 11 and 12 are three consecutive
+  deficit-4 plies, so it is a true sacrifice. No other Brilliant occurred in
+  the 325 reviewed moves.
+
+**Engine variance note.** With a fixed 700 ms movetime search, scores near a
+threshold move between runs. `17...Be6` measured Great here (loss 0.0068,
+gap2 0.359) and Best in an earlier run (loss 0.0233, just over the 2% bound);
+`16.Qb8+` alternated Best/Great as gap2 crossed 0.15 (0.146 vs 0.173). Both
+were sacrifice=false in the earlier run; here Qb8+ is sacrifice=true under the
+new mate rule. The labels are reported as measured; no rule was tuned to a
+rate or to force a famous move to Brilliant.
+
+### Old vs new classifier on every stored review (brief item 2a)
+
+The OLD classifier was run from a detached worktree of `82b6de9` (the commit
+before Fix A) via `old_classifier_over_stored_reviews`; the NEW classifier was
+run with `new_classifier_over_stored_reviews` at HEAD. Both read every stored
+`reviews` row in `/home/ibrahim106/.freecode/native/data/chesstrainer/chess-trainer.sqlite`
+(2 reviews: game 1 with 89 moves, game 592 with 121 moves; 210 reviewed moves
+total). OLD produced 4 Brilliant moves (matching the stored labels) and OLD
+vs stored mismatches were 0 on those labels. Every OLD-Brilliant move is
+listed below; all 4 became non-Brilliant under NEW:
+
+| Game id | Ply | SAN | OLD class | NEW class | NEW sacrifice | NEW reason string (from `commentary::note`, `new_classifier_over_stored_reviews`) |
+|---:|---:|---|---|---|---|---|
+| 1 | 49 | Nxc8 | Brilliant (stored Brilliant) | Best | false | "Black played Nxc8. Black's knight on c8 is attacked by the queen on a8 and has no defender.  Stockfish's choice was Nxc8 itself, the move played (-8.04 for Black).  The evaluation went from -8.04 for Black to -8.02 for Black for Black, a loss of 0% of the expected score.  Nothing better exists in this position." |
+| 592 | 17 | Nxe5 | Brilliant (stored Brilliant) | Best | false | "Black played Nxe5. Black's knight on e5 is attacked by the pawn on d4 and has no defender.  Stockfish's choice was Nxe5 itself, the move played (-0.24 for Black).  The evaluation went from -0.24 for Black to -0.28 for Black for Black, a loss of 0% of the expected score.  Nothing better exists in this position." |
+| 592 | 31 | Qxd4 | Brilliant (stored Brilliant) | Best | false | "Black played Qxd4. Black's queen on d4 is attacked by the pawn on e3 and has no defender.  Stockfish's choice was Qxd4 itself, the move played (+0.17 for Black).  The evaluation went from +0.17 for Black to +0.21 for Black for Black, a loss of 0% of the expected score.  Nothing better exists in this position." |
+| 592 | 51 | Nxe3 | Brilliant (stored Brilliant) | Best | false | "Black played Nxe3. Black's knight on e3 is attacked by the king on f2 and has no defender.  Stockfish's choice was Nxe3 itself, the move played (+4.60 for Black).  The evaluation went from +4.60 for Black to +4.83 for Black for Black, a loss of 0% of the expected score.  Nothing better exists in this position." |
+
+The NEW-over-stored helper used only the stored best move as a one-ply
+`played_pv`, with quiescence extension; the full live review of games 1 and
+592 gives the same non-Brilliant outcome for all four (game 1 ply 49 Best;
+game 592 ply 17 Best, ply 31 Best, ply 51 Great — engine/PV variance at
+700 ms). No stored review contains a move that is NEW-Brilliant while
+OLD-Brilliant did not fire.
+
+BEFORE OLD-Brilliant raw rows (`/tmp/ct-perf/old-classifier.log`):
+`game=1 ply=49 Nxc8 old=brilliant stored=brilliant sacrifice=true cp_before=-804 cp_after=802 best=e7c8 loss=0.0000`;
+`game=592 ply=17 Nxe5 ... cp_before=-24 cp_after=28 best=d7e5 loss=0.0037`;
+`game=592 ply=31 Qxd4 ... cp_before=17 cp_after=-21 best=d8d4 loss=0.0000`;
+`game=592 ply=51 Nxe3 ... cp_before=460 cp_after=-483 best=c2e3 loss=0.0000`.
+
+## Phase 5 — BEFORE/AFTER performance
+
+Full method, caveats, scenario table and counters are in `docs/PERF.md`.
+Summary (release, 1920×1080, 600 frames, UI-thread frame cost incl. layout,
+paint and tessellation; GPU upload/present excluded):
+
+| Scenario | BEFORE p50 | BEFORE p99 | AFTER p50 | AFTER p99 | Target p99 |
+|---|---:|---:|---:|---:|---:|
+| idle Home | 30.051 | 32.229 | 0.415 | 3.078 | ≤16.7 |
+| idle Live game | 12.691 | 14.523 | 0.423 | 2.373 | ≤16.7 |
+| drag piece | 12.693 | 15.889 | 0.424 | 1.564 | ≤16.7 |
+| hold Right 3 s (Review) | 51.675 | 62.323 | 0.872 | 1.469 | ≤16.7 |
+| open 60-move review | 2.418 | 2.879 | 0.852 | 1.119 | ≤16.7 |
+| scroll 5,000-game catalog | 1.081 | 2.226 | 0.827 | 2.004 | ≤16.7 |
+| scroll 120-ply move list* | 2.301 | 52.428* | 0.724 | 1.026 | ≤16.7 |
+
+\*BEFORE contaminated by the harness's unreleased ArrowRight key; documented in
+`docs/PERF.md`. BEFORE Home issued 5.00 DB queries/frame; AFTER is 0.00
+queries/frame and 0.000 texture uploads/frame in every scenario.
+
+## P3 backlog / remaining broken or unverified
+
+1. **Not fixed (P2)**: move explicit file/PNG/JSON/PGN import-export and review
+   PGN parse off the UI thread (see list above). Bounded and user-triggered,
+   but strict spec wording "no file/PGN work on UI thread" is not fully met.
+2. **Not fixed (P3)**: language preference only English; duplicate
+   `class_colour`; profile-scope parameter for review helper queries;
+   `selectable_label` styling inside ComboBox popups; crate-wide clippy
+   `-D warnings` cleanup; `pending_len` dead-code warning.
+3. **Unverified**: display-presented FPS/latency on a real GPU with vsync
+   (headless harness cannot measure present/compositor); multi-monitor HiDPI
+   visual inspection; native dialog behaviour on Windows/macOS; tablebase
+   lookups require a user-supplied Syzygy path (engine-only support).
+4. **Honest partial**: Step 1's "all 12 screens reference-aligned" remains
+   incomplete only for post-Step-8 Learn/Insights/Puzzles/Training routes,
+   which are out of this audit's F1–F27 scope by instruction.
+5. **Out of scope by brief**: Step 8 F28–F31, Learn F32–F55, engine
+   threads/hash/RAM/CPU limit tuning, new product features.
+
+
+## Fix commits (baseline `82b6de9` → HEAD)
+
+| Commit | Change |
+|---|---|
+| `60b4b8c`, `4f336f9` | Fix A: spec classification rules in `review_config.toml`, true-sacrifice PV/quiet endpoint, same-budget played-move search, 18 fixtures, bound-info filtering. |
+| `770e21f` | Fix B: vector badges, destination/from square fills, class fill overrides last-move gold, pop-in scaling, shared across review/coach/graph/key moments. |
+| `e88db82` | Fix C: single `shortcuts.rs` table, held repeat ~30/s, live history browse, free-board variation keys, `?` sheet and Settings render same table. |
+| `7ac02d5` | Fix D/F3: frame-time overlay, DB/texture/repaint counters, trace spans, scripted perf harness. |
+| `7aedd03`, `26db67e`, `ece8c36`, `ee742b7`, `cf5dd50`, `10a4357`, `45dcd91`, `4def1c7` | Fix D: generation-validated read caches and schema v6 indexes, off-thread explorer index, precomputed review series/FENs, virtualized lists, catalog row culling, engine event router/coalescer/bounded drain, piece slide, eval smoothing, think delay, browse cache, glass mesh cache, piece prewarm + resize debounce, Glow/LTO options. |
+| `1fa1c6d`, `464f74d`, `8b4ffdd`, `09bf4cf` | Phase 1 hardening: panic paths, shared themed text/button controls, dead stub specs, remaining hard-coded colours, bot-builder fields. |
+| `589386a` + this docs commit | `docs/PERF.md`, `docs/AUDIT.md`, decisions D1–D34. |
+
+## Verification commands
+
+```bash
+cargo test --bin chess-trainer --quiet
+cargo build --release
+XDG_DATA_HOME=/tmp/ct-perf/data CT_PERF_OUT=/tmp/ct-perf/after.txt \
+  target/release/chess-trainer
+# real-engine classification audit (needs the recovered audit DB):
+CT_DUMP_DB=/path/to/chess-trainer.sqlite \
+  cargo test --release --bin chess-trainer \
+  review::pipeline::tests::live_review_dump -- --ignored --nocapture
+```
