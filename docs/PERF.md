@@ -164,3 +164,33 @@ scenario edits. `CatalogRow` dropped `pgn`, `catalog_rows` is uncached, rows
 load on the worker pool, and visible-row PGN replays are one batched DB job
 per frame. Open time includes the harness's 1 ms poll sleep per wait
 iteration; the painted-frame count and p99 are the responsiveness evidence.
+
+## After design QA rerun
+
+Release binary built after all 20 design-pattern fixes, same harness and
+scenario names, 600 frames per scenario. The scratch fixture was rebuilt to
+the same shape as the original (schema v6, 5,000 games from
+`tools/make_catalog_fixture.py --count 5000` plus one reviewed game id 5001
+with a stored 120-ply review, `settings_hash = perf-fixture`).
+
+| Scenario | p50 | p95 | p99 | UI ms | DB/f | Repaints/f | Target p99 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| home_idle | 0.342 | 0.571 | 0.854 | 0.151 | 0.00 | 1.0 | <=16.7 |
+| live_idle | 0.415 | 0.569 | 0.825 | 0.186 | 0.00 | 1.0 | <=16.7 |
+| drag_piece | 0.475 | 0.819 | 1.014 | 0.189 | 0.00 | 2.6 | <=16.7 |
+| review_hold_right | 0.606 | 0.633 | 0.946 | 0.295 | 0.69 | 3.1 | <=16.7 |
+| review_open | 0.613 | 2.615 | 3.813 | 0.300 | 4.08 | 1.9 | <=16.7 |
+| scroll_catalog | 1.133 | 2.433 | 3.236 | 0.417 | 0.28 | 2.3 | <=16.7 |
+| scroll_moves | 0.534 | 0.578 | 0.875 | 0.238 | 3.74 | 7.2 | <=16.7 |
+
+Texture uploads/frame are 0.000 in every row (drag_piece 0.020), engine info
+is 3/s in drag_piece and 0 elsewhere. Every p99 is at or below 3.813 ms,
+comfortably under the 16.7 ms target and with no fluidity regression. Two
+p99s rose against the earlier AFTER table on the rebuilt fixture:
+`review_open` 1.119 to 3.813 ms and `scroll_catalog` 2.004 to 3.236 ms. Both
+remain far below target, and the earlier table is kept as recorded. The
+non-zero `db_per_frame` values are not interface-thread queries: the SQLite
+trace hook increments one process-global counter, so statements on background
+worker connections (the games-list load, explorer sample and batched
+visible-row PGN fetch) are included even though per-frame UI reads are served
+from the read-model cache.

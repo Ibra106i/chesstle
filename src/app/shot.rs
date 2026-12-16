@@ -129,6 +129,14 @@ impl Shotter {
                 app.accounts_ui.username = text;
             }
 
+        // `CT_SHOT_ABOUT_SECTION=privacy` opens the About tab's Privacy card
+        // instead of Terms of Use, so both summaries can be captured.
+        if route == Route::Settings
+            && std::env::var("CT_SHOT_ABOUT_SECTION").is_ok_and(|v| v == "privacy")
+        {
+            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("about-section"), 1usize));
+        }
+
         // A route that owns a background process needs real time, not just
         // frames: the handshake and the first engine reply must finish first.
         let settle = match route {

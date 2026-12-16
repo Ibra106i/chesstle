@@ -51,7 +51,7 @@ If no desktop display is available, the still set covers the same screens:
 
 ```bash
 CT_SHOT_DEMO=1 CT_SHOT_THEME=royal \
-  CT_SHOT_ROUTES=home,live-game,game-review,puzzles,training,insights,accounts,theme-editor \
+  CT_SHOT_ROUTES=home,live,review,puzzles,training,insights,accounts,theme \
   XDG_DATA_HOME=/tmp/ct-demo-shots \
   CT_SHOT_DIR=/tmp/ct-curated \
   DISPLAY=:0 target/release/chess-trainer
@@ -60,3 +60,9 @@ CT_SHOT_DEMO=1 CT_SHOT_THEME=royal \
 The stills in `docs/media/` are copied from that deterministic run. Board
 moves in the Live Game capture come from the harness's fixed `1.e4` fixture;
 the reply is a real Stockfish search.
+
+The Settings About captures use the same harness: persist `ui.settings_tab=6`
+for the demo profile, run with `CT_SHOT_ROUTES=settings`, and add
+`CT_SHOT_ABOUT_SECTION=privacy` to show the Privacy card instead of Terms of
+Use. The resulting `09-settings-about.png` and `09-settings-privacy.png` live
+in both `design_after/` theme folders.

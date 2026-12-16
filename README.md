@@ -13,7 +13,7 @@ queue, calibration and an opening explorer.
 
 Screenshots use the harness-only **Demo profile (sample data)** seeded by
 `src/data/demo.rs`, so every figure shown is reproducible and no sample data
-ships with the app. The see the deterministic walkthrough and recording
+ships with the app. To see the deterministic walkthrough and recording
 instructions, read [`docs/media/RECORDING.md`](docs/media/RECORDING.md).
 
 ## Running
@@ -57,4 +57,9 @@ cargo test --bin chess-trainer
   measurement method.
 - [`docs/DECISIONS.md`](docs/DECISIONS.md): numbered design and audit
   decisions with their reasons.
+- [`docs/DESIGN_AUDIT.md`](docs/DESIGN_AUDIT.md): 20-pattern design audit with
+  BEFORE/AFTER evidence in `docs/media/design_before/` and
+  `docs/media/design_after/`.
+- [`docs/TERMS.md`](docs/TERMS.md) and [`docs/PRIVACY.md`](docs/PRIVACY.md):
+  in-app About drafts for owner and legal review.
 - `review_config.toml`: classification thresholds and sacrifice constants.
