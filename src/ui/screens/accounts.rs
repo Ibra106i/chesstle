@@ -83,7 +83,14 @@ struct SeedData {
 }
 
 enum AccountsDone {
-    Linked(String),
+    Linked {
+        name: String,
+        platform: Platform,
+        account_id: i64,
+        /// A re-link of an account that already synced resumes from here; a
+        /// fresh link has no cursor and reads the whole archive.
+        since: Option<i64>,
+    },
     Unlinked { label: String },
     TokenSaved { cleared: bool },
     FormatSaved,
@@ -157,12 +164,34 @@ impl AccountsUi {
         self.busy = None;
         let kind = self.action_kind.take();
         match result {
-            Ok(AccountsDone::Linked(name)) => {
-                app.toast(format!("{name} linked."), false);
+            Ok(AccountsDone::Linked {
+                name,
+                platform,
+                account_id,
+                since,
+            }) => {
                 if self.username.trim() == name {
                     self.username.clear();
                 }
                 self.error = None;
+                // Linking is asking to import: do not leave the player looking
+                // at "never synced" and waiting for a second, easy-to-miss
+                // click on the row's Sync button.
+                let already_running = app.sync_job.is_some();
+                let target = AccountTarget {
+                    account_id,
+                    platform,
+                    username: name.clone(),
+                    since,
+                };
+                start_sync(app, self, target);
+                self.notice = Some(if already_running {
+                    format!(
+                        "{name} linked, but another import is already running. Select Sync on the row once it finishes."
+                    )
+                } else {
+                    format!("{name} linked. Importing its games now.")
+                });
             }
             Ok(AccountsDone::Unlinked { label }) => {
                 app.toast(
@@ -415,8 +444,8 @@ fn accounts_column(
         if accounts.is_empty() {
             ui.label(
                 RichText::new(
-                    "No username is linked yet. Add one below to import your games; \
-                     nothing is downloaded until you ask.",
+                    "No username is linked yet. Add one below and its games will \
+                     start importing straight away.",
                 )
                 .font(FontId::proportional(12.0))
                 .color(theme.text_dim.c()),
@@ -518,9 +547,23 @@ fn accounts_column(
                                 ActionKind::Link,
                                 "Linking…",
                                 move |db| {
-                                    db.link_account(profile, platform, &to_store)
+                                    let account_id = db
+                                        .link_account(profile, platform, &to_store)
                                         .map_err(|e| e.to_string())?;
-                                    Ok(AccountsDone::Linked(name))
+                                    // A repeated link of the same username
+                                    // returns its existing row; resume from its
+                                    // last successful sync instead of rereading
+                                    // every archive.
+                                    let accounts = db
+                                        .linked_accounts(profile)
+                                        .map_err(|e| e.to_string())?;
+                                    let since = resume_since(&accounts, account_id);
+                                    Ok(AccountsDone::Linked {
+                                        name,
+                                        platform,
+                                        account_id,
+                                        since,
+                                    })
                                 },
                             );
                         }
@@ -1212,11 +1255,21 @@ fn pair_width(ui: &egui::Ui) -> f32 {
     ((ui.available_width() - 10.0) / 2.0).max(60.0)
 }
 
-fn start_sync(app: &mut App, state: &mut AccountsUi, target: AccountTarget) {
-    if app.sync_job.is_some() {
-        state.error = Some("An import is already running. Wait for it or cancel it.".into());
-        return;
-    }
+/// The sync cursor to resume from after linking `account_id`.
+///
+/// A freshly linked account has not synced yet, so this resolves to `None`
+/// and the importer reads the whole archive. Re-linking an account that already
+/// synced returns its existing row and its `last_sync_at`, so only newer games
+/// are fetched.
+fn resume_since(accounts: &[LinkedAccount], account_id: i64) -> Option<i64> {
+    accounts
+        .iter()
+        .find(|a| a.id == account_id)
+        .and_then(|a| a.last_sync_at)
+}
+
+/// The request a Sync click (or a fresh link) hands to the import worker.
+fn sync_request_for(app: &App, state: &AccountsUi, target: AccountTarget) -> SyncRequest {
     let mut request = SyncRequest::new(target);
     request.filters = state.filters.clone();
     request.format = state.format;
@@ -1230,6 +1283,15 @@ fn start_sync(app: &mut App, state: &mut AccountsUi, target: AccountTarget) {
         // Chess.com's public API takes no token; sending one would be noise.
         request.token = None;
     }
+    request
+}
+
+fn start_sync(app: &mut App, state: &mut AccountsUi, target: AccountTarget) {
+    if app.sync_job.is_some() {
+        state.error = Some("An import is already running. Wait for it or cancel it.".into());
+        return;
+    }
+    let request = sync_request_for(app, state, target);
     let username = request.target.username.clone();
     let job: SyncJob = SyncJob::spawn(app.db_path.clone(), app.active_profile, request);
     app.sync_job = Some(job);
@@ -1336,6 +1398,48 @@ mod tests {
         };
         state.commit_text().unwrap();
         assert_eq!(state.filters.max_games, None);
+    }
+
+    fn linked(id: i64, last_sync_at: Option<i64>) -> LinkedAccount {
+        LinkedAccount {
+            id,
+            platform: Platform::ChessCom,
+            username: "Ibra1006i".into(),
+            last_sync_at,
+            created_at: 0,
+            games: 0,
+            last_status: None,
+        }
+    }
+
+    #[test]
+    fn resume_cursor_keeps_a_synced_accounts_timestamp() {
+        let accounts = vec![linked(1, None), linked(2, Some(1_700_000_000))];
+        assert_eq!(resume_since(&accounts, 1), None);
+        assert_eq!(resume_since(&accounts, 2), Some(1_700_000_000));
+        assert_eq!(resume_since(&accounts, 99), None);
+    }
+
+    #[test]
+    fn link_auto_sync_request_carries_the_new_account_and_no_chesscom_token() {
+        let app = crate::app::test_support::test_app();
+        let profile = app.active_profile;
+        app.db
+            .set_setting(profile, TOKEN_KEY, "lip_secret")
+            .unwrap();
+        let state = AccountsUi::default();
+        let target = AccountTarget {
+            account_id: 7,
+            platform: Platform::ChessCom,
+            username: "Ibra1006i".into(),
+            since: Some(1_700_000_000),
+        };
+        let request = sync_request_for(&app, &state, target);
+        assert_eq!(request.target.account_id, 7);
+        assert_eq!(request.target.platform, Platform::ChessCom);
+        assert_eq!(request.target.username, "Ibra1006i");
+        assert_eq!(request.target.since, Some(1_700_000_000));
+        assert_eq!(request.token, None);
     }
 
     #[test]

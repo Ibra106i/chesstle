@@ -937,6 +937,33 @@ mod tests {
     }
 
     #[test]
+    fn relinking_an_account_keeps_its_last_sync_cursor() {
+        let (db, profile) = db_with_profile();
+        let id = db
+            .link_account(profile, Platform::ChessCom, "Player")
+            .unwrap();
+        assert_eq!(
+            db.linked_accounts(profile).unwrap()[0].last_sync_at,
+            None
+        );
+        db.mark_account_synced(profile, id, 1_700_000_000).unwrap();
+
+        // Re-linking the same username returns the existing row, still
+        // carrying the timestamp a resumed import starts from.
+        let again = db
+            .link_account(profile, Platform::ChessCom, "Player")
+            .unwrap();
+        assert_eq!(again, id);
+        let account = db
+            .linked_accounts(profile)
+            .unwrap()
+            .into_iter()
+            .find(|a| a.id == again)
+            .unwrap();
+        assert_eq!(account.last_sync_at, Some(1_700_000_000));
+    }
+
+    #[test]
     fn accounts_are_isolated_per_profile() {
         let db = Db::open_in_memory().unwrap();
         let one = db.create_profile("One", "").unwrap();
