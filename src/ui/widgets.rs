@@ -1,16 +1,13 @@
 //! Shared liquid-glass components.
 //!
-//! The reference screens use translucent fills, a top-edge highlight, a hairline
-//! inner border and a soft outer glow. That is painted here with egui's painter
-//! and `Frame` — layered rounded rects and gradient-free fills — rather than a
-//! real backdrop blur, which keeps the frame budget on old hardware.
+//! Surfaces are flat translucent fills with a hairline inner border. There are
+//! no gradients, glows or sheen bands: depth comes from a one-step surface
+//! tint and a 1 px border, which keeps the frame budget low and the look
+//! restrained.
 
 use egui::{
     pos2, vec2, Align2, Color32, CornerRadius, FontId, Response, RichText, Sense, Stroke, Ui,
 };
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::sync::Arc;
 
 use crate::assets::fonts;
 use crate::theme::Theme;
@@ -19,7 +16,7 @@ pub const GAP: f32 = 12.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ButtonKind {
-    /// Gold gradient fill. One per screen region at most.
+    /// Accent fill. One per screen region at most.
     Primary,
     /// Glass fill with gold hairline.
     Secondary,
@@ -40,168 +37,6 @@ pub fn glass_fill(theme: &Theme) -> Color32 {
 
 fn let_rgba(c: Color32, a: u8) -> Color32 {
     Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a)
-}
-
-/// Outer glow pass. Painted after content but expand outside the card rect, so
-/// it never covers text.
-fn glow(ui: &Ui, rect: egui::Rect, theme: &Theme, radius: f32) {
-    let s = theme.glass_strength.clamp(0.0, 1.0);
-    if s <= 0.02 {
-        return;
-    }
-    for (i, alpha) in [(2.0, 14u8), (4.5, 7u8)] {
-        ui.painter().rect_stroke(
-            rect.expand(i * s),
-            CornerRadius::same((radius + i) as u8),
-            Stroke::new(i * s, theme.accent.with_alpha(alpha)),
-            egui::StrokeKind::Outside,
-        );
-    }
-}
-
-/// Cached vertical-gradient rounded mesh.
-///
-/// Glass fills with a subtle top-to-bottom sheen are built once per distinct
-/// rect/colour/radius and reused as an `Arc<Mesh>` on later frames, so painting
-/// a screen does not rebuild vertex buffers every repaint. The cache is a small
-/// render-thread-local map; when layout changes constantly it clears rather
-/// than growing without bound.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct GlassMeshKey {
-    rect: [u32; 4],
-    radius: u8,
-    top: [u8; 4],
-    bottom: [u8; 4],
-}
-
-thread_local! {
-    static GLASS_MESHES: RefCell<HashMap<GlassMeshKey, Arc<egui::Mesh>>> =
-        RefCell::new(HashMap::new());
-}
-
-fn gradient_mesh(
-    rect: egui::Rect,
-    radius: f32,
-    top: Color32,
-    bottom: Color32,
-) -> Arc<egui::Mesh> {
-    let key = GlassMeshKey {
-        rect: [
-            rect.left().to_bits(),
-            rect.top().to_bits(),
-            rect.right().to_bits(),
-            rect.bottom().to_bits(),
-        ],
-        radius: radius.round().clamp(0.0, 255.0) as u8,
-        top: top.to_array(),
-        bottom: bottom.to_array(),
-    };
-    if let Some(mesh) = GLASS_MESHES.with(|cache| cache.borrow().get(&key).cloned()) {
-        return mesh;
-    }
-    let mesh = Arc::new(build_gradient_mesh(rect, radius, top, bottom));
-    GLASS_MESHES.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if cache.len() >= 256 {
-            cache.clear();
-        }
-        cache.insert(key, mesh.clone());
-    });
-    mesh
-}
-
-fn build_gradient_mesh(
-    rect: egui::Rect,
-    radius: f32,
-    top: Color32,
-    bottom: Color32,
-) -> egui::Mesh {
-    use egui::epaint::Vertex;
-    let mut mesh = egui::Mesh::default();
-    let r = radius.clamp(0.0, rect.width().min(rect.height()) * 0.5);
-    if r <= 0.5 {
-        let mut add = |p: egui::Pos2| {
-            let t = ((p.y - rect.top()) / rect.height().max(1.0)).clamp(0.0, 1.0);
-            let c = top.lerp_to_gamma(bottom, t);
-            mesh.colored_vertex(p, c);
-        };
-        add(rect.left_top());
-        add(rect.right_top());
-        add(rect.left_bottom());
-        add(rect.right_bottom());
-        mesh.add_triangle(0, 1, 2);
-        mesh.add_triangle(2, 1, 3);
-        return mesh;
-    }
-    let colour_at = |y: f32| {
-        let t = ((y - rect.top()) / rect.height().max(1.0)).clamp(0.0, 1.0);
-        top.lerp_to_gamma(bottom, t)
-    };
-    let mut points: Vec<egui::Pos2> = Vec::with_capacity(16);
-    let segs = 4;
-    let corners = [
-        (pos2(rect.right() - r, rect.top() + r), -std::f32::consts::FRAC_PI_2),
-        (pos2(rect.right() - r, rect.bottom() - r), 0.0),
-        (pos2(rect.left() + r, rect.bottom() - r), std::f32::consts::FRAC_PI_2),
-        (pos2(rect.left() + r, rect.top() + r), std::f32::consts::PI),
-    ];
-    for (center, start) in corners {
-        for i in 0..=segs {
-            if i == segs {
-                // Endpoint is the next corner's start; skip to avoid a
-                // duplicate vertex.
-                continue;
-            }
-            let a = start + std::f32::consts::FRAC_PI_2 * (i as f32 / segs as f32);
-            points.push(center + vec2(a.cos(), a.sin()) * r);
-        }
-    }
-    for p in &points {
-        mesh.vertices.push(Vertex::untextured(*p, colour_at(p.y)));
-    }
-    let center = rect.center();
-    mesh.vertices
-        .push(Vertex::untextured(center, colour_at(center.y)));
-    let mid = points.len() as u32;
-    for i in 0..points.len() as u32 {
-        let next = (i + 1) % points.len() as u32;
-        mesh.add_triangle(mid, i, next);
-    }
-    mesh
-}
-
-fn paint_glass_gradient(painter: &egui::Painter, rect: egui::Rect, radius: f32, theme: &Theme) {
-    let s = theme.glass_strength.clamp(0.0, 1.0);
-    if s <= 0.02 {
-        return;
-    }
-    let base = glass_fill(theme);
-    let top = Color32::from_rgba_unmultiplied(
-        base.r(),
-        base.g(),
-        base.b(),
-        (base.a() as f32 * 0.92) as u8,
-    );
-    let bottom = Color32::from_rgba_unmultiplied(
-        (base.r() as f32 * 0.92) as u8,
-        (base.g() as f32 * 0.92) as u8,
-        (base.b() as f32 * 0.92) as u8,
-        base.a(),
-    );
-    let mesh = gradient_mesh(rect, radius, top, bottom);
-    painter.add(egui::Shape::Mesh(mesh));
-}
-
-fn paint_button_gradient(
-    painter: &egui::Painter,
-    rect: egui::Rect,
-    cr: CornerRadius,
-    theme: &Theme,
-) {
-    let top = theme.accent_highlight.with_alpha(48);
-    let bottom = theme.accent_deep.with_alpha(40);
-    let mesh = gradient_mesh(rect, cr.nw as f32, top, bottom);
-    painter.add(egui::Shape::Mesh(mesh));
 }
 
 pub fn card<R>(ui: &mut Ui, theme: &Theme, padding: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
@@ -231,20 +66,7 @@ pub fn card_sized<R>(
         }
         add(ui)
     });
-    let rect = inner.response.rect;
-
-    // Top-edge highlight: a bright hairline fading across the card width.
-    let y = rect.top() + 0.5;
-    ui.painter().line_segment(
-        [pos2(rect.left() + radius, y), rect.center_top()],
-        Stroke::new(1.0, theme.text.with_alpha(30)),
-    );
-    ui.painter().line_segment(
-        [rect.center_top(), pos2(rect.right() - radius, y)],
-        Stroke::new(1.0, theme.text.with_alpha(8)),
-    );
-    glow(ui, rect, theme, radius);
-
+    let _ = radius;
     inner.inner
 }
 
@@ -294,7 +116,6 @@ fn paint_button(
         ButtonKind::Primary => {
             let fill = if pressed { theme.accent_deep.c() } else { theme.accent.c() };
             p.rect_filled(rect, cr, fill);
-            paint_button_gradient(p, rect, cr, theme);
             if hovered {
                 p.rect_filled(rect, cr, theme.text.with_alpha(18));
             }
@@ -304,19 +125,10 @@ fn paint_button(
                 Stroke::new(1.0, theme.accent_highlight.with_alpha(150)),
                 egui::StrokeKind::Inside,
             );
-            // Crisp top sheen instead of a banded gradient.
-            p.line_segment(
-                [
-                    egui::pos2(rect.left() + cr.nw as f32, rect.top() + 1.0),
-                    egui::pos2(rect.right() - cr.ne as f32, rect.top() + 1.0),
-                ],
-                Stroke::new(1.0, theme.accent_highlight.with_alpha(200)),
-            );
             p.galley(rect.center() - galley.size() / 2.0, galley.clone(), text_colour);
         }
         ButtonKind::Secondary => {
             p.rect_filled(rect, cr, glass_fill(theme));
-            paint_glass_gradient(p, rect, cr.nw as f32, theme);
             if hovered {
                 p.rect_filled(rect, cr, theme.accent.with_alpha(24));
             }
@@ -870,15 +682,35 @@ pub fn slider(
 mod tests {
     use super::*;
 
+    fn shape_contains_mesh(shape: &egui::Shape) -> bool {
+        match shape {
+            egui::Shape::Mesh(_) => true,
+            egui::Shape::Vec(shapes) => shapes.iter().any(shape_contains_mesh),
+            _ => false,
+        }
+    }
+
     #[test]
-    fn glass_gradient_meshes_are_cached_by_geometry_and_colours() {
-        let rect = egui::Rect::from_min_size(pos2(10.0, 20.0), vec2(140.0, 40.0));
-        let a = gradient_mesh(rect, 8.0, Color32::from_rgb(10, 20, 30), Color32::from_rgb(1, 2, 3));
-        let b = gradient_mesh(rect, 8.0, Color32::from_rgb(10, 20, 30), Color32::from_rgb(1, 2, 3));
-        assert!(Arc::ptr_eq(&a, &b), "same geometry should hit the mesh cache");
-        let c = gradient_mesh(rect, 8.0, Color32::from_rgb(11, 20, 30), Color32::from_rgb(1, 2, 3));
-        assert!(!Arc::ptr_eq(&a, &c), "colour change must rebuild");
-        assert!(a.vertices.len() > 4 && !a.indices.is_empty());
+    fn cards_and_buttons_paint_flat_fills_without_meshes() {
+        let ctx = egui::Context::default();
+        let theme = Theme::royal_black();
+        let out = ctx.run_ui(Default::default(), |ui| {
+            card(ui, &theme, 8.0, |ui| {
+                ui.label("flat card");
+            });
+            button(ui, &theme, "Primary", ButtonKind::Primary);
+            button(ui, &theme, "Secondary", ButtonKind::Secondary);
+        });
+        let has_mesh = out
+            .shapes
+            .iter()
+            .any(|clipped| shape_contains_mesh(&clipped.shape));
+        out.drop_without_applying_deltas();
+        assert!(!has_mesh, "widgets must paint flat fills, never gradient meshes");
+        let a = glass_fill(&theme);
+        let b = glass_fill(&theme);
+        assert_eq!(a, b, "the glass fill is one flat colour");
+        assert!(a.a() >= 100, "restrained glass stays translucent");
     }
 
     #[test]
