@@ -479,7 +479,7 @@ impl LiveGameState {
             )
         };
         if let (Some(from), Some(to)) = (played_from, played_to) {
-            self.board.note_move(from, to);
+            self.board.note_opponent_move(from, to);
         }
         self.browse_ply = None;
         self.browse_game = None;
@@ -818,8 +818,8 @@ fn check_clock(app: &mut App) {
 /// Execute a queued premove once it is the player's turn again.
 ///
 /// The pair was never validated, so it is looked up now. When it is not legal
-/// in the new position it is discarded silently, which is the only honest
-/// reading of a queued move.
+/// in the new position it is discarded and the player is told why; dropping it
+/// without a word would look like the move was simply ignored.
 fn resolve_premove(app: &mut App) {
     let queued = app.live.as_mut().and_then(|s| {
         if s.finished() || !s.is_player_turn() {
@@ -1796,6 +1796,14 @@ fn eval_chip(state: &LiveGameState) -> Option<String> {
     Some(format!("eval {}", score_text(score, state.game.turn())))
 }
 
+/// White's share of the expected score for the evaluation bar, from a score
+/// that is relative to the side to move.
+fn white_eval_share(score: Score, to_move: Color) -> f32 {
+    let cp = score.centipawns();
+    let white_cp = if to_move == Color::White { cp } else { -cp };
+    review::expectation(white_cp) as f32
+}
+
 /// Time constant of the evaluation-bar smoothing (seconds).
 pub(crate) const EVAL_SMOOTH_TAU: f64 = 0.12;
 
@@ -1829,13 +1837,7 @@ fn eval_bar(ui: &mut egui::Ui, theme: &crate::theme::Theme, state: &mut LiveGame
     else {
         return;
     };
-    let cp = score.centipawns();
-    let white_cp = if state.game.turn() == Color::White {
-        cp
-    } else {
-        -cp
-    };
-    let target = review::expectation(white_cp) as f32;
+    let target = white_eval_share(score, state.game.turn());
     let now = ui.input(|i| i.time);
     let dt = state
         .eval_smooth_at
@@ -3380,5 +3382,76 @@ mod tests {
         // `new()` is the untimed harness game; it has no opponent identity, so
         // the PGN builder falls back to the live app state.
         assert!(LiveGameState::new().pgn_tags.is_none());
+    }
+}
+
+/// Narrow entry points for the adversarial integration tests, which live
+/// outside this module and only need to drive the same paths the UI uses.
+#[cfg(test)]
+pub(crate) mod test_support {
+    use super::*;
+
+    pub(crate) fn reset_game(app: &mut App) {
+        super::reset_game(app);
+    }
+
+    pub(crate) fn play_player_move(app: &mut App, from: Square, to: Square) {
+        super::play_player_move(app, from, to, None);
+    }
+
+    pub(crate) fn resolve_premove(app: &mut App) {
+        super::resolve_premove(app);
+    }
+
+    pub(crate) fn handle_engine_events(app: &mut App) {
+        super::handle_engine_events(app);
+    }
+
+    pub(crate) fn opponent_request(state: &LiveGameState) -> Option<u64> {
+        state.opponent_request
+    }
+
+    pub(crate) fn set_opponent_request(state: &mut LiveGameState, id: Option<u64>) {
+        state.opponent_request = id;
+    }
+
+    pub(crate) fn pending_go(state: &LiveGameState) -> bool {
+        state.pending_go.is_some()
+    }
+
+    pub(crate) fn failures(state: &LiveGameState) -> u32 {
+        state.failures
+    }
+
+    pub(crate) fn set_premove(state: &mut LiveGameState, premove: Option<(Square, Square)>) {
+        state.board.premove = premove;
+    }
+
+    pub(crate) fn premove(state: &LiveGameState) -> Option<(Square, Square)> {
+        state.board.premove
+    }
+
+    pub(crate) fn apply_uci_move(state: &mut LiveGameState, uci: &str) -> Result<SoundKind, String> {
+        state.apply_uci_move(uci, false)
+    }
+
+    pub(crate) fn takeback(state: &mut LiveGameState) -> Result<(), String> {
+        state.takeback()
+    }
+
+    pub(crate) fn marks_count(state: &LiveGameState) -> usize {
+        state.marks.len()
+    }
+
+    pub(crate) fn last_eval_white(state: &LiveGameState) -> Option<i32> {
+        state.last_eval_white
+    }
+
+    pub(crate) fn score_text(score: Score, to_move: Color) -> String {
+        super::score_text(score, to_move)
+    }
+
+    pub(crate) fn white_eval_share(score: Score, to_move: Color) -> f32 {
+        super::white_eval_share(score, to_move)
     }
 }

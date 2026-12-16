@@ -99,12 +99,22 @@ impl SlideAnim {
 impl BoardState {
     /// Record the move that was just played, for the highlight.
     pub fn note_move(&mut self, from: Square, to: Square) {
+        self.record_move(from, to);
+        // A played move consumes the queued premove.
+        self.premove = None;
+    }
+
+    /// Record the opponent's reply for the highlight without consuming the
+    /// player's queued premove: it is answered on the player's next turn.
+    pub fn note_opponent_move(&mut self, from: Square, to: Square) {
+        self.record_move(from, to);
+    }
+
+    fn record_move(&mut self, from: Square, to: Square) {
         self.last_move = Some((from, to));
         self.selected = None;
         self.drag_from = None;
         self.drag_piece = None;
-        // A played move consumes the queued premove.
-        self.premove = None;
         self.slide = None;
     }
 
