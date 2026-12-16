@@ -26,12 +26,13 @@ pub enum ButtonKind {
     Danger,
 }
 
-/// The glass surface colour for a theme: the tint lifted slightly toward the
-/// text colour so the panel reads above the background without a blur.
+/// The restrained glass surface colour for a theme: a flat translucent tint
+/// with a 1 px border. Even at full `glass_strength` the alpha stays light
+/// enough that the page background remains the dominant surface.
 pub fn glass_fill(theme: &Theme) -> Color32 {
     let s = theme.glass_strength.clamp(0.0, 1.0);
     let base = theme.glass_tint.c();
-    let alpha = (150.0 + 80.0 * s) as u8;
+    let alpha = (86.0 + 64.0 * s) as u8;
     let_rgba(base, alpha)
 }
 
@@ -757,7 +758,8 @@ mod tests {
         let a = glass_fill(&theme);
         let b = glass_fill(&theme);
         assert_eq!(a, b, "the glass fill is one flat colour");
-        assert!(a.a() >= 100, "restrained glass stays translucent");
+        assert!(a.a() >= 100, "restrained glass stays readable");
+        assert!(a.a() <= 150, "restrained glass never becomes an opaque or heavy card");
     }
 
     #[test]

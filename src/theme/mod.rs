@@ -196,7 +196,7 @@ pub struct Theme {
     pub warn: Rgba,
     pub bad: Rgba,
     pub class: [Rgba; 10],
-    /// 0.0 = flat panels, 1.0 = full liquid-glass fill and glow.
+    /// 0.0 = very light glass tint, 1.0 = heaviest restrained tint.
     pub glass_strength: f32,
     /// Panel and control corner radius in points.
     pub radius: f32,
