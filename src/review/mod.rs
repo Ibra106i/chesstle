@@ -1343,14 +1343,16 @@ mod tests {
 
     /// Re-run the current classification rules over every stored review in a
     /// copy of the audit database and print each move whose old or new class
-    /// is Brilliant. Run with:
-    /// `CT_NEW_DB=/path/to/chess-trainer.sqlite cargo test --release --bin
+    /// is Brilliant. Skips itself unless `CT_NEW_DB` points at that database:
+    /// `CT_NEW_DB=/path/to/chess-trainer.sqlite cargo test --bin
     /// chess-trainer review::tests::new_classifier_over_stored_reviews --
-    /// --ignored --nocapture`.
+    /// --nocapture`.
     #[test]
-    #[ignore = "evidence harness; needs CT_NEW_DB pointing at the audit database"]
     fn new_classifier_over_stored_reviews() {
-        let path = std::env::var("CT_NEW_DB").expect("CT_NEW_DB");
+        let Ok(path) = std::env::var("CT_NEW_DB") else {
+            eprintln!("CT_NEW_DB not set; skipping the stored-review reclassification");
+            return;
+        };
         let conn = rusqlite::Connection::open(&path).expect("db");
         let mut reviews: Vec<(i64, i64)> = Vec::new();
         {

@@ -1208,7 +1208,8 @@ mod tests {
     }
 
     /// Live verification of the queue against the real bundled Stockfish and
-    /// a scratch database filled by the live import test.
+    /// a scratch database filled by the live import test. Skips itself unless
+    /// `CT_LIVE_DB` names that database and Stockfish is installed.
     ///
     /// It reviews one real imported game in low-CPU mode (one thread, depth
     /// cap 8), pauses mid-search and reads the engine's own CPU time from
@@ -1222,15 +1223,15 @@ mod tests {
     /// ```
     #[cfg(target_os = "linux")]
     #[test]
-    #[ignore]
     fn live_queue_pauses_releases_cpu_resumes_and_finishes() {
         use crate::engine::{EngineManager, EngineMode, EngineOptions};
         use std::time::{Duration, Instant};
 
-        let path = std::path::PathBuf::from(
-            std::env::var("CT_LIVE_DB")
-                .expect("set CT_LIVE_DB to the scratch database from live_import"),
-        );
+        let Ok(path) = std::env::var("CT_LIVE_DB") else {
+            eprintln!("CT_LIVE_DB not set (run live_import first); skipping live queue check");
+            return;
+        };
+        let path = std::path::PathBuf::from(path);
         let mut db = Db::open(&path).expect("scratch database");
         let profile = db
             .profiles()
@@ -1251,7 +1252,10 @@ mod tests {
             item.title()
         );
 
-        let binary = crate::engine::discover().expect("bundled Stockfish");
+        let Some(binary) = crate::engine::discover() else {
+            eprintln!("no Stockfish installed; skipping the live queue check");
+            return;
+        };
         eprintln!("engine binary: {}", binary.path.display());
         let mut engine = EngineManager::start(
             Some(binary),

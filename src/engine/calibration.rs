@@ -816,13 +816,9 @@ mod tests {
         assert!(margin_at(&borderline, z_for_confidence(0.99)) > margin_at(&borderline, z_for_confidence(0.90)));
     }
 
-    /// Ordering check, run on request:
-    /// `cargo test a_stronger_bot_outperforms -- --ignored --nocapture`.
-    ///
-    /// Twelve games take long enough that the default suite skips them, and
-    /// the Calibration tool exposes the same measurement to the user.
+    /// Ordering check against a real engine; skips itself when Stockfish is
+    /// not installed, so it runs in CI where the binary is present.
     #[cfg(unix)]
-    #[ignore]
     #[test]
     fn a_stronger_bot_outperforms_a_weaker_one_over_repeated_games() {
         let Some(binary) = super::super::discover() else {

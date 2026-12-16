@@ -786,26 +786,26 @@ mod tests {
         assert_eq!(item.title(), "Player vs Opponent");
     }
 
-    /// Live-network verification of both importers.
-    ///
-    /// Ignored by default because it needs the internet. Run it with a scratch
-    /// database path; it deletes that file first and never touches the app's
+    /// Live-network verification of both importers. Skips itself unless
+    /// `CT_LIVE_DB` names a scratch database path (CI sets it when the network
+    /// is available); it deletes that file first and never touches the app's
     /// own database:
     ///
     /// ```text
     /// CT_LIVE_DB=/tmp/ct-live/chesstrainer/chess-trainer.sqlite \
-    ///   cargo test import::sync::tests::live_import -- --ignored --nocapture
+    ///   cargo test import::sync::tests::live_import -- --nocapture
     /// ```
     #[test]
-    #[ignore]
     fn live_import_chesscom_and_lichess() {
         use crate::data::Db;
         use crate::import::http::UreqTransport;
         use crate::import::lichess::StreamFormat;
 
-        let path = std::path::PathBuf::from(
-            std::env::var("CT_LIVE_DB").expect("set CT_LIVE_DB to a scratch database path"),
-        );
+        let Ok(path) = std::env::var("CT_LIVE_DB") else {
+            eprintln!("CT_LIVE_DB not set; skipping the live import check");
+            return;
+        };
+        let path = std::path::PathBuf::from(path);
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
         }

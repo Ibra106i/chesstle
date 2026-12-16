@@ -1282,14 +1282,14 @@ mod tests {
         assert!(error.contains("Qxf7"), "got {error}");
     }
 
-    /// Real-engine audit harness. Ignored by default (spawns Stockfish and
-    /// burns CPU for minutes).
+    /// Real-engine audit harness over the Byrne-Fischer and Opera games, plus
+    /// any games listed in `CT_DUMP_DB`/`CT_DUMP_GAMES`. Skips itself when no
+    /// Stockfish is installed so CI can run it where the binary is present.
     ///
     /// ```text
     /// CT_DUMP_DB=/tmp/ct-audit/chess-trainer.sqlite \
-    ///   cargo test --release review::pipeline::tests::live_review_dump -- --ignored --nocapture
+    ///   cargo test review::pipeline::tests::live_review_dump -- --nocapture
     /// ```
-    #[ignore]
     #[test]
     fn live_review_dump() {
         use crate::engine::{EngineManager, EngineMode, EngineOptions, EngineRole, EngineEvent};
@@ -1424,7 +1424,10 @@ mod tests {
             );
         }
 
-        let binary = crate::engine::discover().expect("bundled Stockfish");
+        let Some(binary) = crate::engine::discover() else {
+            eprintln!("no Stockfish installed; skipping the live review dump");
+            return;
+        };
         let mut manager = EngineManager::start(
             Some(binary),
             EngineMode::Single,
