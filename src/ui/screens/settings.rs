@@ -48,6 +48,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         "Appearance",
         "Account",
         "Keyboard",
+        "About",
     ];
     if widgets::segmented(ui, &theme, egui::Id::unique("settings-tabs"), &labels, &mut tab) {
         app.persist_setting(app.active_profile, "ui.settings_tab", tab.to_string());
@@ -60,8 +61,57 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         2 => performance(app, ui),
         3 => appearance(app, ui),
         4 => account(app, ui),
-        _ => keyboard(ui, &theme, app.locale),
+        5 => keyboard(ui, &theme, app.locale),
+        _ => about(app, ui),
     }
+}
+
+/// About tab: app identity, Terms of Use and Privacy summaries. The full
+/// drafts live in `docs/TERMS.md` and `docs/PRIVACY.md`.
+fn about(app: &mut App, ui: &mut egui::Ui) {
+    let theme = app.theme().clone();
+    let _ = app;
+
+    widgets::card(ui, &theme, 20.0, |ui| {
+        widgets::section_label(ui, &theme, "About Chesstle");
+        ui.add_space(8.0);
+        ui.label(
+            RichText::new(format!("Chesstle {}", env!("CARGO_PKG_VERSION")))
+                .font(fonts::heading(16.0))
+                .color(theme.text.c()),
+        );
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(
+                "Local desktop chess trainer. Games, reviews and settings stay on this machine.",
+            )
+            .font(FontId::proportional(11.5))
+            .color(theme.text_dim.c()),
+        );
+        ui.add_space(6.0);
+        widgets::chip(ui, &theme, "GNU GPL v3.0", theme.text_dim.c());
+    });
+
+    ui.add_space(widgets::GAP);
+
+    widgets::card(ui, &theme, 20.0, |ui| {
+        widgets::section_label(ui, &theme, "Terms of Use");
+        ui.add_space(8.0);
+        for line in [
+            "Chesstle is free software under the GNU GPL v3.0. You may use, study, share and modify it under that licence.",
+            "Provided as is, without warranty. The authors are not liable for data loss or other damages to the extent the licence allows.",
+            "Stockfish, the bundled fonts and the chess pieces keep their own licences, listed in THIRD-PARTY.md.",
+            "Chess.com and Lichess are independent services. Chesstle is not affiliated with or endorsed by either. You are responsible for using their interfaces within their terms.",
+            "This summary is a draft for legal review. The full text lives in docs/TERMS.md and the controlling licence is LICENSE.",
+        ] {
+            ui.label(
+                RichText::new(line)
+                    .font(FontId::proportional(11.5))
+                    .color(theme.text_dim.c()),
+            );
+            ui.add_space(4.0);
+        }
+    });
 }
 
 /// Read-only list of every shortcut, rendered from the same table the
