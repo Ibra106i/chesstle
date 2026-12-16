@@ -40,7 +40,6 @@ pub enum Theme {
 
 impl Theme {
     /// Every theme the coach can name, ordered as documented in the bundle.
-    #[allow(dead_code)] // full theme list kept for the review theme filter.
     pub const ALL: [Theme; 17] = [
         Theme::HangingPiece,
         Theme::Fork,
@@ -81,6 +80,34 @@ impl Theme {
             Theme::DevelopmentLead => "Development lead",
             Theme::TimeTrouble => "Time trouble",
         }
+    }
+
+    /// A stable storage key, used by the stored review's `themes` column.
+    pub fn key(self) -> &'static str {
+        match self {
+            Theme::HangingPiece => "hanging_piece",
+            Theme::Fork => "fork",
+            Theme::Pin => "pin",
+            Theme::Skewer => "skewer",
+            Theme::DiscoveredAttack => "discovered_attack",
+            Theme::BackRank => "back_rank",
+            Theme::MateThreat => "mate_threat",
+            Theme::MissedMate => "missed_mate",
+            Theme::TrappedPiece => "trapped_piece",
+            Theme::WeakKing => "weak_king",
+            Theme::DoubledPawns => "doubled_pawns",
+            Theme::IsolatedPawn => "isolated_pawn",
+            Theme::PassedPawn => "passed_pawn",
+            Theme::BadBishop => "bad_bishop",
+            Theme::OpenFile => "open_file",
+            Theme::DevelopmentLead => "development_lead",
+            Theme::TimeTrouble => "time_trouble",
+        }
+    }
+
+    /// Parse a stored key back into a theme; unknown keys are ignored.
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|t| t.key() == key.trim())
     }
 
     fn priority(self) -> u8 {
@@ -1102,5 +1129,18 @@ mod tests {
     #[test]
     fn theory_depth_constant_is_shared() {
         assert_eq!(crate::review::THEORY_MAX_PLY, 24);
+    }
+
+    #[test]
+    fn every_theme_key_round_trips_and_unknown_keys_are_ignored() {
+        let mut seen = std::collections::HashSet::new();
+        for theme in Theme::ALL {
+            let key = theme.key();
+            assert!(seen.insert(key), "duplicate theme key {key}");
+            assert_eq!(Theme::from_key(key), Some(theme));
+        }
+        assert_eq!(Theme::from_key("hanging_piece"), Some(Theme::HangingPiece));
+        assert_eq!(Theme::from_key("not_a_theme"), None);
+        assert_eq!(Theme::from_key(""), None);
     }
 }

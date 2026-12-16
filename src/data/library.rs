@@ -1418,7 +1418,11 @@ mod tests {
         // Simulate a V4 database that had two Chess.com usernames: roll the
         // schema back to V4's shape, insert both, and give the second a game.
         db.conn()
-            .execute_batch("DROP INDEX idx_linked_accounts_platform; PRAGMA user_version = 4;")
+            .execute_batch(
+                "DROP INDEX idx_linked_accounts_platform;
+                 ALTER TABLE review_moves DROP COLUMN themes;
+                 PRAGMA user_version = 4;",
+            )
             .unwrap();
         let keep = {
             db.conn()

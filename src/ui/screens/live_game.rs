@@ -186,6 +186,10 @@ struct LiveSaveRequest {
     pgn: String,
     result: String,
     time_control: String,
+    /// Broad time class key derived from the live control, when timed.
+    time_class: Option<String>,
+    /// The side the local player had in this game.
+    player_colour: String,
     white: String,
     black_from_tags: Option<String>,
     bot_id: Option<i64>,
@@ -2734,6 +2738,12 @@ fn build_save_request(app: &App, state: &LiveGameState) -> LiveSaveRequest {
     let pgn = pgn_for(app, state);
     let result = state.result().to_string();
     let time_control = state.control.pgn();
+    let time_class = crate::data::catalog::estimate_time_class(&time_control)
+        .map(|c| c.key().to_string());
+    let player_colour = match state.player_colour {
+        Color::White => "white",
+        Color::Black => "black",
+    };
     let (white, black_from_tags) = match &state.pgn_tags {
         Some(tags) => (tags.white.clone(), Some(tags.black.clone())),
         None => (
@@ -2799,6 +2809,8 @@ fn build_save_request(app: &App, state: &LiveGameState) -> LiveSaveRequest {
         pgn,
         result,
         time_control,
+        time_class,
+        player_colour: player_colour.to_string(),
         white,
         black_from_tags,
         bot_id: state.bot_id,
@@ -2829,6 +2841,7 @@ fn persist_coach_in(
             ),
             best_move: g.best_move.as_deref(),
             comment: Some(g.comment.as_str()),
+            themes: None,
         })
         .collect();
     let review = crate::data::ReviewInput {
@@ -2915,6 +2928,8 @@ fn save_current(app: &mut App) {
                     opening: None,
                     played_at,
                     pgn: &req.pgn,
+                    time_class: req.time_class.as_deref(),
+                    player_colour: Some(&req.player_colour),
                 };
                 db.save_game(req.profile, &new_game)
                     .map_err(|e| e.to_string())?
@@ -3294,6 +3309,8 @@ mod tests {
             opening: None,
             played_at: chrono_free_now(),
             pgn: &pgn,
+            time_class: None,
+            player_colour: Some("white"),
         };
         let id = db.save_game(profile, &row).unwrap();
         let stored = db.game_pgn(profile, id).unwrap().expect("stored pgn");

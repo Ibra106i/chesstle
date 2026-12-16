@@ -323,10 +323,27 @@ impl ReviewOutcome {
     pub fn persist(&self, db: &mut Db, profile: i64) -> anyhow::Result<i64> {
         let thresholds = self.thresholds.to_json();
         let accuracy_config = self.accuracy_config.to_json();
+        let theme_keys: Vec<Option<String>> = self
+            .moves
+            .iter()
+            .map(|m| {
+                let keys: Vec<&str> = m
+                    .note
+                    .as_ref()
+                    .map(|n| n.observations.iter().map(|o| o.theme.key()).collect())
+                    .unwrap_or_default();
+                if keys.is_empty() {
+                    None
+                } else {
+                    Some(keys.join(","))
+                }
+            })
+            .collect();
         let moves: Vec<ReviewMoveInput<'_>> = self
             .moves
             .iter()
-            .map(|m| ReviewMoveInput {
+            .zip(theme_keys.iter())
+            .map(|(m, themes)| ReviewMoveInput {
                 ply: m.ply,
                 san: &m.san,
                 classification: m.class.key(),
@@ -336,6 +353,7 @@ impl ReviewOutcome {
                 accuracy: Some(m.accuracy),
                 best_move: m.best_uci.as_deref(),
                 comment: Some(m.comment.as_str()),
+                themes: themes.as_deref(),
             })
             .collect();
         let input = ReviewInput {
@@ -1221,6 +1239,8 @@ mod tests {
                     opening: None,
                     played_at: 1_700_000_000,
                     pgn: pgn(),
+                    time_class: None,
+                    player_colour: None,
                 },
             )
             .unwrap();

@@ -305,6 +305,8 @@ mod tests {
                     opening: None,
                     played_at: now(),
                     pgn: "",
+                    time_class: None,
+                    player_colour: Some("white"),
                 },
             )
             .unwrap();

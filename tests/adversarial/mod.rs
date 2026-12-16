@@ -1273,6 +1273,7 @@ fn profiles_cannot_read_each_others_reviews_ratings_or_queue() {
                     accuracy: Some(100.0),
                     best_move: Some("e2e4"),
                     comment: Some("ok"),
+                    themes: None,
                 }],
             },
         )

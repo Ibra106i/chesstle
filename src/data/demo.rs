@@ -67,6 +67,8 @@ fn seed_demo(db: &mut Db) -> Result<i64> {
             opening: Some("Ruy Lopez"),
             played_at: base,
             pgn: &white_pgn,
+            time_class: Some("rapid"),
+            player_colour: Some("white"),
         },
     )?;
 
@@ -142,6 +144,8 @@ fn seed_demo(db: &mut Db) -> Result<i64> {
                 opening: Some(g.7),
                 played_at: base - (i as i64 + 1) * 86_400,
                 pgn,
+                time_class: Some("rapid"),
+                player_colour: Some(if g.0 == "Demo player" { "white" } else { "black" }),
             },
         )?;
     }
@@ -242,6 +246,7 @@ fn seed_demo(db: &mut Db) -> Result<i64> {
             accuracy: Some(if i % 5 == 0 { 92.0 } else { 74.5 + i as f64 }),
             best_move: best_moves[i],
             comment: comments[i],
+            themes: None,
         });
     }
     db.save_review(

@@ -4448,6 +4448,7 @@ mod tests {
             accuracy: Some(accuracy),
             best_move: Some(best.into()),
             comment: Some(format!("{san} played.")),
+            themes: Vec::new(),
         }
     }
 

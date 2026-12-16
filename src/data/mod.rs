@@ -24,7 +24,7 @@ pub mod ratings;
 pub use ratings::RatingCurve;
 
 /// Schema version applied by [`Db::migrate`]. Bump alongside a new step.
-pub const SCHEMA_VERSION: i64 = 6;
+pub const SCHEMA_VERSION: i64 = 7;
 
 /// Bumped on every statement that can modify data, on any connection. Cached
 /// screen reads compare this to their snapshot and clear when it moves, so a
@@ -205,6 +205,9 @@ impl Db {
         if version < 6 {
             tx.execute_batch(V6)?;
         }
+        if version < 7 {
+            tx.execute_batch(V7)?;
+        }
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;
         Ok(())
@@ -357,8 +360,9 @@ impl Db {
         self.conn.execute(
             "INSERT INTO games
                 (profile_id, platform, white, black, white_elo, black_elo, result,
-                 time_control, eco, opening, played_at, pgn, imported_at)
-             VALUES (?1, 'local', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                 time_control, eco, opening, played_at, pgn, imported_at,
+                 time_class, player_colour)
+             VALUES (?1, 'local', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             params![
                 profile_id,
                 game.white,
@@ -372,6 +376,8 @@ impl Db {
                 game.played_at,
                 game.pgn,
                 now(),
+                game.time_class,
+                game.player_colour,
             ],
         )?;
         Ok(self.conn.last_insert_rowid())
@@ -510,8 +516,8 @@ impl Db {
             let mut stmt = tx.prepare(
                 "INSERT INTO review_moves
                     (review_id, ply, san, classification, cp_before, cp_after,
-                     win_loss, accuracy, best_move, comment)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                     win_loss, accuracy, best_move, comment, themes)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             )?;
             for m in &review.moves {
                 stmt.execute(params![
@@ -525,6 +531,7 @@ impl Db {
                     m.accuracy,
                     m.best_move,
                     m.comment,
+                    m.themes,
                 ])?;
             }
         }
@@ -537,7 +544,7 @@ impl Db {
     pub fn review_moves(&self, profile_id: i64, review_id: i64) -> Result<Vec<StoredReviewMove>> {
         let mut stmt = self.conn.prepare(
             "SELECT m.ply, m.san, m.classification, m.cp_before, m.cp_after,
-                    m.win_loss, m.accuracy, m.best_move, m.comment
+                    m.win_loss, m.accuracy, m.best_move, m.comment, m.themes
              FROM review_moves m
              JOIN reviews r ON r.id = m.review_id
              JOIN games g ON g.id = r.game_id
@@ -546,6 +553,7 @@ impl Db {
         )?;
         let rows = stmt
             .query_map(params![profile_id, review_id], |r| {
+                let stored_themes: Option<String> = r.get(9)?;
                 Ok(StoredReviewMove {
                     ply: r.get::<_, i64>(0)? as usize,
                     san: r.get(1)?,
@@ -556,6 +564,7 @@ impl Db {
                     accuracy: r.get(6)?,
                     best_move: r.get(7)?,
                     comment: r.get(8)?,
+                    themes: parse_themes(stored_themes.as_deref()),
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -824,6 +833,18 @@ pub struct StoredReviewMove {
     pub accuracy: Option<f64>,
     pub best_move: Option<String>,
     pub comment: Option<String>,
+    /// Structured themes the coach detected when this move was graded.
+    /// Empty for reviews stored before schema V7, which had no themes column.
+    pub themes: Vec<crate::review::commentary::Theme>,
+}
+
+/// Parse the comma-separated theme keys stored on a review move.
+/// Unknown or empty keys are ignored rather than treated as an error.
+pub fn parse_themes(raw: Option<&str>) -> Vec<crate::review::commentary::Theme> {
+    raw.unwrap_or_default()
+        .split(',')
+        .filter_map(crate::review::commentary::Theme::from_key)
+        .collect()
 }
 
 /// One stored review pass: the identity of the analysis and its scores.
@@ -870,6 +891,8 @@ pub struct ReviewMoveInput<'a> {
     pub accuracy: Option<f64>,
     pub best_move: Option<&'a str>,
     pub comment: Option<&'a str>,
+    /// Comma-separated theme keys from the coach's structured observations.
+    pub themes: Option<&'a str>,
 }
 
 /// A complete pass over one game: the identity of the analysis plus its moves.
@@ -901,6 +924,10 @@ pub struct NewGame<'a> {
     pub opening: Option<&'a str>,
     pub played_at: i64,
     pub pgn: &'a str,
+    /// Broad time class key (bullet, blitz, rapid, classical, correspondence).
+    pub time_class: Option<&'a str>,
+    /// The side the local player had ("white" or "black"), when known.
+    pub player_colour: Option<&'a str>,
 }
 
 /// A stored game header plus its ply count, for lists that reopen a game.
@@ -1358,6 +1385,15 @@ CREATE INDEX IF NOT EXISTS idx_reviews_game_complete
     ON reviews(game_id, accuracy_white IS NOT NULL);
 "#;
 
+/// V7: the coach's structured themes on each stored review move.
+///
+/// The weakness report reads real detected themes, so they are kept beside the
+/// classification instead of being recovered from comment prose. Reviews
+/// stored before this column existed read as having no theme data.
+const V7: &str = r#"
+ALTER TABLE review_moves ADD COLUMN themes TEXT;
+"#;
+
 const V5: &str = r#"
 UPDATE games
 SET account_id = (
@@ -1542,6 +1578,8 @@ mod tests {
             opening: Some("Italian Game"),
             played_at: 1_700_000_000,
             pgn: "[Event \"Chess Trainer\"]\n\n1. e4 e5 1-0\n",
+            time_class: None,
+            player_colour: None,
         };
         let id = db.save_game(a, &game).unwrap();
         assert_eq!(db.profile_game_count(a).unwrap(), 1);
@@ -1596,6 +1634,8 @@ mod tests {
             opening: None,
             played_at: 1_700_000_000,
             pgn: "[Event \"Chess Trainer\"]\n\n1. e4 e5 1-0\n",
+            time_class: Some("blitz"),
+            player_colour: Some("white"),
         };
         db.save_game(profile, &game).unwrap()
     }
@@ -1633,6 +1673,7 @@ mod tests {
                 accuracy: Some(99.5),
                 best_move: Some("Stockfish played e4"),
                 comment: Some("White played e4."),
+                themes: Some("hanging_piece,fork"),
             },
             ReviewMoveInput {
                 ply: 1,
@@ -1644,6 +1685,7 @@ mod tests {
                 accuracy: Some(100.0),
                 best_move: None,
                 comment: None,
+                themes: None,
             },
         ]);
         let review = db.save_review(profile, game, &pass).unwrap();
@@ -1657,6 +1699,14 @@ mod tests {
         assert_eq!(stored[0].san, "e4");
         assert_eq!(stored[0].classification.as_deref(), Some("best"));
         assert_eq!(stored[0].cp_before, Some(24));
+        assert_eq!(
+            stored[0].themes,
+            vec![
+                crate::review::commentary::Theme::HangingPiece,
+                crate::review::commentary::Theme::Fork,
+            ]
+        );
+        assert!(stored[1].themes.is_empty());
         // Graded, but not reviewed: accuracy is what closes the queue.
         assert_eq!(db.unreviewed_count(profile).unwrap(), 1);
     }
@@ -1677,8 +1727,13 @@ mod tests {
             accuracy: Some(99.5),
             best_move: None,
             comment: None,
+            themes: Some("weak_king"),
         }]);
         let first = db.save_review(profile, game, &one).unwrap();
+        assert_eq!(
+            db.review_moves(profile, first).unwrap()[0].themes,
+            vec![crate::review::commentary::Theme::WeakKing]
+        );
 
         let mut two = live_pass(vec![
             ReviewMoveInput {
@@ -1691,6 +1746,7 @@ mod tests {
                 accuracy: Some(99.5),
                 best_move: None,
                 comment: None,
+                themes: Some("fork"),
             },
             ReviewMoveInput {
                 ply: 1,
@@ -1702,13 +1758,21 @@ mod tests {
                 accuracy: Some(98.8),
                 best_move: None,
                 comment: None,
+                themes: None,
             },
         ]);
         two.depth = Some(21);
         let second = db.save_review(profile, game, &two).unwrap();
 
         assert_eq!(first, second, "the settings identity must reuse its row");
-        assert_eq!(db.review_moves(profile, second).unwrap().len(), 2);
+        let stored = db.review_moves(profile, second).unwrap();
+        assert_eq!(stored.len(), 2);
+        assert_eq!(
+            stored[0].themes,
+            vec![crate::review::commentary::Theme::Fork],
+            "re-saving replaces the themes too"
+        );
+        assert!(stored[1].themes.is_empty());
     }
 
     #[test]
@@ -1721,6 +1785,148 @@ mod tests {
         let pass = live_pass(Vec::new());
         assert!(db.save_review(other, game, &pass).is_err());
         assert!(db.review_id_for(owner, game, pass.settings_hash).unwrap().is_none());
+    }
+
+    #[test]
+    fn local_games_store_time_class_and_player_colour() {
+        let db = db();
+        let owner = db.create_profile("Player", "").unwrap();
+        let id = save_one_game(&db, owner);
+        let (time_class, colour): (Option<String>, Option<String>) = db
+            .conn()
+            .query_row(
+                "SELECT time_class, player_colour FROM games WHERE id = ?1",
+                params![id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(time_class.as_deref(), Some("blitz"));
+        assert_eq!(colour.as_deref(), Some("white"));
+
+        // Metadata that was not known stays NULL rather than guessed.
+        let unknown = db
+            .save_game(
+                owner,
+                &NewGame {
+                    white: "Player",
+                    black: "Bot",
+                    white_elo: None,
+                    black_elo: None,
+                    result: "1-0",
+                    time_control: None,
+                    eco: None,
+                    opening: None,
+                    played_at: 1_700_000_000,
+                    pgn: "",
+                    time_class: None,
+                    player_colour: None,
+                },
+            )
+            .unwrap();
+        let (time_class, colour): (Option<String>, Option<String>) = db
+            .conn()
+            .query_row(
+                "SELECT time_class, player_colour FROM games WHERE id = ?1",
+                params![unknown],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert!(time_class.is_none());
+        assert!(colour.is_none());
+    }
+
+    #[test]
+    fn schema_v7_adds_review_move_themes_and_keeps_v6_rows() {
+        let dir = std::env::temp_dir().join("ct-migrate-v7-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("db.sqlite");
+        {
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            for sql in [V1, V2, V3, V4, V5, V6] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 6).unwrap();
+            conn.execute(
+                "INSERT INTO profiles (name, avatar, created_at) VALUES ('Old', '', 0)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO games (profile_id, platform, white, black, pgn, imported_at)
+                 VALUES (1, 'local', 'A', 'B', '1. e4 1-0', 0)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO reviews (game_id, engine_name, engine_version, settings_hash, created_at)
+                 VALUES (1, 'Stockfish', '19', 'old', 0)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO review_moves (review_id, ply, san, classification)
+                 VALUES (1, 0, 'e4', 'best')",
+                [],
+            )
+            .unwrap();
+        }
+        let mut db = Db::open(&path).unwrap();
+        // The V7 migration ran and the pre-existing rows survived.
+        let version: i64 = db
+            .conn()
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, SCHEMA_VERSION);
+        let moves = db.review_moves(1, 1).unwrap();
+        assert_eq!(moves.len(), 1);
+        assert_eq!(moves[0].san, "e4");
+        assert!(
+            moves[0].themes.is_empty(),
+            "rows stored before V7 have no theme data"
+        );
+        // Writing and reading themes works after the migration.
+        let game = db.save_game(
+            1,
+            &NewGame {
+                white: "A",
+                black: "B",
+                white_elo: None,
+                black_elo: None,
+                result: "1-0",
+                time_control: None,
+                eco: None,
+                opening: None,
+                played_at: 0,
+                pgn: "1. d4 1-0",
+                time_class: None,
+                player_colour: Some("white"),
+            },
+        )
+        .unwrap();
+        let review = live_pass(vec![ReviewMoveInput {
+            ply: 0,
+            san: "d4",
+            classification: "good",
+            cp_before: Some(0),
+            cp_after: Some(0),
+            win_loss: Some(0.0),
+            accuracy: Some(100.0),
+            best_move: None,
+            comment: None,
+            themes: Some("pin,skewer,unknown_theme"),
+        }]);
+        let id = db.save_review(1, game, &review).unwrap();
+        let stored = db.review_moves(1, id).unwrap();
+        assert_eq!(
+            stored[0].themes,
+            vec![
+                crate::review::commentary::Theme::Pin,
+                crate::review::commentary::Theme::Skewer,
+            ]
+        );
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

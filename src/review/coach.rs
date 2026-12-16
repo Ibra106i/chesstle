@@ -713,6 +713,8 @@ mod tests {
                     opening: None,
                     played_at: 1_700_000_000,
                     pgn: "1. e4 e5 2. Qh5 Nc6 3. Qxf7+ Kxf7 0-1",
+                    time_class: Some("blitz"),
+                    player_colour: Some("white"),
                 },
             )
             .unwrap();
@@ -728,6 +730,7 @@ mod tests {
                 accuracy: Some(g.accuracy),
                 best_move: g.best_move.as_deref(),
                 comment: Some(g.comment.as_str()),
+                themes: None,
             })
             .collect();
         let review = crate::data::ReviewInput {
