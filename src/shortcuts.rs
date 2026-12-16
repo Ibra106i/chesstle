@@ -1,7 +1,7 @@
 //! One keyboard shortcut table and one global handler.
 //!
 //! Every shortcut the application knows about is listed in [`SHORTCUTS`].
-//! The cheat-sheet (`?`) and Settings → Keyboard both render that table, so a
+//! The cheat-sheet (`?`) and Settings > Keyboard both render that table, so a
 //! documented key and a working key cannot drift apart.
 
 use std::time::Duration;
@@ -15,7 +15,7 @@ use crate::chess_core::PgnTags;
 use crate::ui::screens::game_review::{FreeStep, ReviewScreen};
 use crate::ui::widgets::{self, ButtonKind};
 
-/// Rows for the cheat-sheet and Settings → Keyboard, in display order.
+/// Rows for the cheat-sheet and Settings > Keyboard, in display order.
 pub struct ShortcutSection {
     pub title: &'static str,
     pub rows: &'static [(&'static str, &'static str)],
@@ -40,13 +40,13 @@ pub const SHORTCUTS: &[ShortcutSection] = &[
     ShortcutSection {
         title: "Moves and history",
         rows: &[
-            ("← / →", "Previous / next move"),
-            ("↑ / Home", "Start of the line"),
-            ("↓ / End", "End of the line"),
-            ("Hold ← / →", "Repeat navigation about 30 steps/s"),
+            ("Left / Right", "Previous / next move"),
+            ("Up / Home", "Start of the line"),
+            ("Down / End", "End of the line"),
+            ("Hold Left / Right", "Repeat navigation about 30 steps/s"),
             ("Mouse wheel over board", "Step backwards / forwards"),
-            ("Shift+← / Shift+→", "Previous / next key moment (Review)"),
-            ("↑ / ↓", "Previous / next variation (analysis board)"),
+            ("Shift+Left / Shift+Right", "Previous / next key moment (Review)"),
+            ("Up / Down", "Previous / next variation (analysis board)"),
             ("Delete", "Delete the current variation (analysis board)"),
         ],
     },
@@ -63,7 +63,7 @@ pub const SHORTCUTS: &[ShortcutSection] = &[
     ShortcutSection {
         title: "Live game",
         rows: &[
-            ("← / →", "Browse history read-only"),
+            ("Left / Right", "Browse history read-only"),
             ("End", "Return to the live position"),
             ("Ctrl+Z", "Take back the last two plies"),
         ],
@@ -909,8 +909,8 @@ mod tests {
             .flat_map(|s| s.rows.iter().map(|(k, _)| *k))
             .collect();
         for expected in [
-            "F1", "F2", "F3", "F6", "F8", "F", "N", "?", "Esc", "← / →", "↑ / Home",
-            "↓ / End", "Shift+← / Shift+→", "Delete", "Space", "H", "B", "R", "A",
+            "F1", "F2", "F3", "F6", "F8", "F", "N", "?", "Esc", "Left / Right", "Up / Home",
+            "Down / End", "Shift+Left / Shift+Right", "Delete", "Space", "H", "B", "R", "A",
             "Ctrl+Z", "Ctrl+C", "Ctrl+Shift+C", "Ctrl+V",
         ] {
             assert!(keys.contains(&expected), "missing shortcut {expected}");

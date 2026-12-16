@@ -46,7 +46,7 @@ in Review (the app's own 30/s repeat), opening a 60-move review, scrolling the
   original fixture games without URLs are intentionally excluded from the
   catalog. Review rows were added so both review scenarios have a 60-move game.
 
-## BEFORE → AFTER
+## BEFORE to AFTER
 
 BEFORE = baseline tree/before performance fixes (`/tmp/ct-perf/before.txt`),
 plus the four original perf commits. AFTER = HEAD after the remaining cache,
@@ -115,7 +115,7 @@ screen switches no longer make blocking DB/engine/explorer calls on the UI
 thread; all per-frame DB counts are 0.00 in the fixture run.
 
 
-## Input → presented latency (brief item 4)
+## Input to presented latency (brief item 4)
 
 Instrumentation: `src/perf/latency.rs` (D42–D43). Start = input batch reaches
 the app (OS/winit queue before this is outside the process). End = end of the
@@ -126,13 +126,13 @@ Native run: X11 debug build, 1440×920, XTest input, clean WM_DELETE close.
 
 | Path | Native p50 | Native p95 | Native p99 | Release harness p50 | Release p99 |
 |---|---:|---:|---:|---:|---:|
-| arrow key → board step | 2.055 | 5.516 | 6.862 | 2.106 | 53.739 |
-| press → drag start drawn | 19.099 | 20.967 | 20.967 | 1.043 | 7.257 |
-| drop → piece placed | 3.198 | 7.004 | 7.004 | 1.187 | 15.776 |
-| click → bot reply drawn (total) | 1221.644 | 1225.154 | 1225.154 | 1212.916 | 1217.031 |
-| click → bot reply drawn (draw step) | 4.302 | 7.168 | 7.168 | 0.823 | 1.710 |
-| sidebar click → screen drawn | 4.228 | 22.162 | 22.162 | 5.067 | 20.506 |
-| window resize → frame drawn | 3.539 | 7.834 | 7.834 | 0.654 | 5.779 |
+| arrow key to board step | 2.055 | 5.516 | 6.862 | 2.106 | 53.739 |
+| press to drag start drawn | 19.099 | 20.967 | 20.967 | 1.043 | 7.257 |
+| drop to piece placed | 3.198 | 7.004 | 7.004 | 1.187 | 15.776 |
+| click to bot reply drawn (total) | 1221.644 | 1225.154 | 1225.154 | 1212.916 | 1217.031 |
+| click to bot reply drawn (draw step) | 4.302 | 7.168 | 7.168 | 0.823 | 1.710 |
+| sidebar click to screen drawn | 4.228 | 22.162 | 22.162 | 5.067 | 20.506 |
+| window resize to frame drawn | 3.539 | 7.834 | 7.834 | 0.654 | 5.779 |
 | `swap_buffers` span | 0.324 | 3.156 | 10.604 (max 12.586) | n/a | n/a |
 
 All UI-driven paths are ≤2 frames at 60 Hz (33.3 ms) on the paced native run;

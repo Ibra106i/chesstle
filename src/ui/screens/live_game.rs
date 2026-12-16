@@ -1536,7 +1536,7 @@ fn report_tooltip(ui: &mut egui::Ui, theme: &crate::theme::Theme, report: &MoveR
     );
     ui.label(
         RichText::new(format!(
-            "{} → {}",
+            "{} to {}",
             score_text(report.eval_before, mover),
             score_text(report.eval_after, mover)
         ))

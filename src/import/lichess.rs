@@ -408,7 +408,7 @@ pub fn parse_pgn_game(pgn: &str, player: &str) -> Option<ImportedGame> {
     })
 }
 
-/// `2024.03.02` → Unix seconds at midnight UTC.
+/// `2024.03.02` to Unix seconds at midnight UTC.
 fn parse_pgn_date(text: &str) -> Option<i64> {
     let mut parts = text.split('.');
     let year: i64 = parts.next()?.parse().ok()?;

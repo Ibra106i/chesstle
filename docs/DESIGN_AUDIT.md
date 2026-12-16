@@ -79,14 +79,14 @@ round caps/joins, duotone accents) and is loaded by `src/assets/icons.rs`.
 |---|---|
 | Brand chess-queen glyph | `brand.svg` crown motif |
 | Sidebar route `Mark` painter (18 geometric shapes) | `route-*.svg` per route (rook, ladder, knight, board+magnifier, link, bars, jigsaw, robot, cap, gear, half-disc, book, nodes, pencil, play frame, target, stack, catalog) |
-| `▶` New game | `play.svg` in `button_with_icon` |
-| `⇅` profile switch | `swap.svg` |
-| `◐` theme toggle | `route-theme-editor.svg` |
-| `⇄` Sync games | `sync.svg` |
-| `♞` hero watermark | `route-live-game.svg` at low accent alpha |
-| `→` Solve puzzle / Go to Learn | `arrow-right.svg` with plain labels |
-| `⇅` Flip (Live Game) | `flip.svg` with plain label |
-| `⏮ ◀ ▶ ⏭` review transport (two locations) | `skip-back` / `step-back` / `step-forward` / `skip-forward` icon buttons with tooltips |
+| Play triangle glyph on New game | `play.svg` in `button_with_icon` |
+| Up-down arrow glyph on profile switch | `swap.svg` |
+| Half-circle glyph on theme toggle | `route-theme-editor.svg` |
+| Two-way arrow glyph on Sync games | `sync.svg` |
+| Chess knight glyph hero watermark | `route-live-game.svg` at low accent alpha |
+| Right arrow glyph on Solve puzzle / Go to Learn | `arrow-right.svg` with plain labels |
+| Up-down arrow glyph on Flip (Live Game) | `flip.svg` with plain label |
+| Skip and step transport glyphs on review transport (two locations) | `skip-back` / `step-back` / `step-forward` / `skip-forward` icon buttons with tooltips |
 
-Textual arrows inside sentences, shortcut labels and docs remain for Pattern 7
-and Pattern 9.
+Textual arrows, shortcut labels and docs pictographs were removed in Pattern 7;
+sentence dashes follow in Pattern 9.

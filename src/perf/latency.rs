@@ -6,7 +6,7 @@
 //! finishes presenting. Native present completion comes from eframe's own
 //! `profiling::scope!("swap_buffers")` span; the harness marks it right after
 //! tessellation. Recording the frame's reflected kinds until present means a
-//! sample measures the whole path input → frame → present, not just the time
+//! sample measures the whole path input to frame to present, not just the time
 //! spent inside the draw callback.
 //!
 //! OS input queues are not timestamped by winit, so the start is the moment

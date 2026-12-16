@@ -333,7 +333,7 @@ pub fn rating_diff(text: &str) -> Option<i32> {
     text.trim().parse::<i32>().ok()
 }
 
-/// A clock tag as `minutes+increment`, e.g. `600` → `10+0`, `300+3` → `5+3`.
+/// A clock tag as `minutes+increment`, e.g. `600` to `10+0`, `300+3` to `5+3`.
 /// Lichess correspondence controls are stored as `initial/seconds-per-move`.
 pub fn time_control_label(raw: &str) -> Option<String> {
     let raw = raw.trim();

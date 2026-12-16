@@ -303,13 +303,13 @@ impl Classification {
         match self {
             Classification::Brilliant => "!!",
             Classification::Great => "!",
-            Classification::Best => "★",
-            Classification::Excellent => "✓",
+            Classification::Best => "*",
+            Classification::Excellent => "+",
             Classification::Good => "",
-            Classification::Book => "♟",
+            Classification::Book => "bk",
             Classification::Inaccuracy => "?!",
             Classification::Mistake => "?",
-            Classification::Miss => "×",
+            Classification::Miss => "x",
             Classification::Blunder => "??",
         }
     }

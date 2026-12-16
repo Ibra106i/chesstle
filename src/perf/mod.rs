@@ -253,7 +253,7 @@ pub fn draw_overlay(ctx: &egui::Context, tracker: &mut Tracker) {
                         .collect();
                     if !measured.is_empty() {
                         ui.label(
-                            egui::RichText::new(format!("in→present p95 ms · {}", measured.join(" · ")))
+                            egui::RichText::new(format!("input to present p95 ms · {}", measured.join(" · ")))
                                 .font(font.clone())
                                 .color(dim),
                         );

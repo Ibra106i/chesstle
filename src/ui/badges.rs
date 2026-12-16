@@ -100,7 +100,7 @@ fn book(painter: &Painter, c: Pos2, r: f32, ink: Color32, fill: Color32) {
 }
 
 /// Paint a classification badge centred on `centre` with the given diameter.
-/// `scale` animates the pop-in (0.6 → 1.0); the outline stays 2 px.
+/// `scale` animates the pop-in (0.6 to 1.0); the outline stays 2 px.
 pub fn paint_badge(
     painter: &Painter,
     centre: Pos2,

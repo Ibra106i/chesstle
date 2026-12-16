@@ -1196,7 +1196,7 @@ fn anchor_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, la
                 };
                 db.set_rating_point(point)
                     .and_then(|_| db.set_anchor(profile, anchor))
-                    .map(|_| format!("Map anchored at SF {elo} → Chess.com {chesscom}, FIDE {fide}"))
+                    .map(|_| format!("Map anchored at SF {elo} for Chess.com {chesscom} and FIDE {fide}"))
                     .map_err(|e| format!("Could not store the anchor: {e}"))
             });
             if let Some(state) = app.calibration.as_mut() {
