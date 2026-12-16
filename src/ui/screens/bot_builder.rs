@@ -750,12 +750,12 @@ fn details(
                         egui::Image::new(egui::ImageSource::Texture(
                             (texture.id(), vec2(size, size)).into(),
                         ))
-                        .corner_radius(18),
+                        .corner_radius(8),
                     );
                 }
                 None => {
                     let (rect, _) = ui.allocate_exact_size(vec2(size, size), egui::Sense::hover());
-                    let cr = egui::CornerRadius::same(18);
+                    let cr = egui::CornerRadius::same(8);
                     ui.painter().rect_filled(rect, cr, theme.bg.c().gamma_multiply(1.6));
                     ui.painter().rect_stroke(
                         rect,
@@ -1112,12 +1112,12 @@ fn preview(
                         egui::Image::new(egui::ImageSource::Texture(
                             (texture.id(), vec2(size, size)).into(),
                         ))
-                        .corner_radius(16),
+                        .corner_radius(8),
                     );
                 }
                 None => {
                     let (rect, _) = ui.allocate_exact_size(vec2(size, size), egui::Sense::hover());
-                    let cr = egui::CornerRadius::same(16);
+                    let cr = egui::CornerRadius::same(8);
                     ui.painter()
                         .rect_filled(rect, cr, theme.accent.with_alpha(28));
                     let mark: String = state

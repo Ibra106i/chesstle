@@ -709,7 +709,7 @@ fn paint_tabs(
         if resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
-        let cr = CornerRadius::same(7);
+        let cr = CornerRadius::same(6);
         if active {
             ui.painter()
                 .rect_filled(rect, cr, theme.accent.with_alpha(14));
@@ -817,7 +817,7 @@ fn view_toggle(ui: &mut Ui, theme: &Theme, grid: &mut bool) -> bool {
             if resp.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
-            let cr = CornerRadius::same(7);
+            let cr = CornerRadius::same(6);
             if active {
                 ui.painter()
                     .rect_filled(rect, cr, theme.accent.with_alpha(20));
@@ -840,7 +840,7 @@ fn view_toggle(ui: &mut Ui, theme: &Theme, grid: &mut bool) -> bool {
             if is_grid {
                 for (dx, dy) in [(-4.5f32, -4.5f32), (2.5, -4.5), (-4.5, 2.5), (2.5, 2.5)] {
                     let cell = Rect::from_min_size(pos2(c.x + dx, c.y + dy), vec2(5.0, 5.0));
-                    ui.painter().rect_filled(cell, CornerRadius::same(1), col);
+                    ui.painter().rect_filled(cell, CornerRadius::same(0), col);
                 }
             } else {
                 for i in 0..3 {
@@ -1371,7 +1371,7 @@ fn draw_grid(ui: &mut Ui, theme: &Theme, state: &mut CatalogUi, actions: &mut Ac
 }
 
 fn paint_row_card(painter: &egui::Painter, theme: &Theme, rect: Rect, hovered: bool) {
-    let radius = theme.radius.clamp(8.0, 22.0) as u8;
+    let radius = theme.radius.clamp(0.0, 8.0) as u8;
     let cr = CornerRadius::same(radius);
     painter.rect_filled(rect, cr, widgets::glass_fill(theme));
     if hovered {

@@ -52,7 +52,7 @@ pub fn card_sized<R>(
     add: impl FnOnce(&mut Ui) -> R,
 ) -> R {
     let _span = tracing::trace_span!("glass_card").entered();
-    let radius = theme.radius.max(8.0);
+    let radius = theme.radius.clamp(0.0, 8.0);
     let frame = egui::Frame::NONE
         .fill(glass_fill(theme))
         .stroke(Stroke::new(1.0, theme.glass_border.c()))
@@ -90,7 +90,7 @@ fn button_frame(
     kind: ButtonKind,
 ) -> CornerRadius {
     let p = ui.painter();
-    let cr = CornerRadius::same(theme.radius.max(8.0) as u8);
+    let cr = CornerRadius::same(6);
     let hovered = response.hovered();
     let pressed = response.is_pointer_button_down_on();
     match kind {
@@ -133,7 +133,7 @@ fn button_frame(
 fn focus_outline(ui: &Ui, theme: &Theme, rect: egui::Rect, radius: u8) {
     ui.painter().rect_stroke(
         rect.expand(2.0),
-        CornerRadius::same(radius.saturating_add(2)),
+        CornerRadius::same(radius.saturating_add(2).min(8)),
         Stroke::new(2.0, theme.accent_highlight.c()),
         egui::StrokeKind::Outside,
     );
@@ -225,10 +225,10 @@ pub fn chip(ui: &mut Ui, theme: &Theme, text: &str, colour: Color32) -> Response
     let size = galley.size() + vec2(12.0, 5.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
     ui.painter()
-        .rect_filled(rect, CornerRadius::same(6), colour.gamma_multiply(0.16));
+        .rect_filled(rect, CornerRadius::same(4), colour.gamma_multiply(0.16));
     ui.painter().rect_stroke(
         rect,
-        CornerRadius::same(6),
+        CornerRadius::same(4),
         Stroke::new(1.0, colour.gamma_multiply(0.45)),
         egui::StrokeKind::Inside,
     );
@@ -389,7 +389,8 @@ pub fn toggle(ui: &mut Ui, theme: &Theme, on: &mut bool, label: &str) -> Respons
     } else {
         theme.text.with_alpha(28)
     };
-    ui.painter().rect_filled(track, CornerRadius::same(11), fill);
+    // Toggle capsules are the one rounded-pill exception.
+    ui.painter().rect_filled(track, CornerRadius::same(11), fill); // lint-allow: toggle capsule
     let knob_x = if *on {
         track.right() - 11.0
     } else {
@@ -618,14 +619,14 @@ pub fn progress(ui: &mut Ui, theme: &Theme, fraction: f32, height: f32) {
     let f = fraction.clamp(0.0, 1.0);
     ui.painter().rect_filled(
         rect,
-        CornerRadius::same((height / 2.0) as u8),
+        CornerRadius::same(2),
         theme.text.with_alpha(18),
     );
     if f > 0.0 {
         let filled = egui::Rect::from_min_size(rect.min, vec2(rect.width() * f, height));
         ui.painter().rect_filled(
             filled,
-            CornerRadius::same((height / 2.0) as u8),
+            CornerRadius::same(2),
             theme.text_dim.c(),
         );
     }
@@ -698,11 +699,7 @@ pub fn slider(
         );
     }
 
-    let radius = if response.hovered() || response.dragged() {
-        7.0
-    } else {
-        6.0
-    };
+    let radius = 6.0;
     p.circle_filled(
         egui::pos2(handle_x, center_y),
         radius,

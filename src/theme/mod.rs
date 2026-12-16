@@ -255,7 +255,7 @@ impl Theme {
                 class((0xE5, 0x48, 0x4D)),
             ],
             glass_strength: 0.6,
-            radius: 12.0,
+            radius: 8.0,
             builtin: true,
         }
     }
@@ -293,8 +293,8 @@ impl Theme {
         if !(0.0..=1.0).contains(&self.glass_strength) {
             return Err("Glass intensity must be between 0 and 1".into());
         }
-        if !(0.0..=32.0).contains(&self.radius) {
-            return Err("Corner roundness must be between 0 and 32".into());
+        if !(0.0..=8.0).contains(&self.radius) {
+            return Err("Corner roundness must be between 0 and 8".into());
         }
         if self.bg.is_near_white() {
             return Err("Background colour must not be pure white".into());

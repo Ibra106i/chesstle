@@ -251,7 +251,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                         .color(theme.text_dim.c()),
                 );
                 if ui
-                    .add(egui::Slider::new(&mut edited.radius, 2.0..=28.0).text("pt"))
+                    .add(egui::Slider::new(&mut edited.radius, 0.0..=8.0).step_by(2.0).text("pt"))
                     .changed()
                 {
                     dirty = true;

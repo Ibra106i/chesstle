@@ -196,7 +196,7 @@ pub fn not_yet(ui: &mut egui::Ui, theme: &crate::theme::Theme, feature: &str, st
     widgets::card(ui, theme, 22.0, |ui| {
         ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(vec2(6.0, 34.0), egui::Sense::hover());
-            ui.painter().rect_filled(r, egui::CornerRadius::same(3), theme.accent.with_alpha(150));
+            ui.painter().rect_filled(r, egui::CornerRadius::same(2), theme.accent.with_alpha(150));
             ui.add_space(10.0);
             ui.vertical(|ui| {
                 ui.label(RichText::new(feature).font(fonts::heading(15.0)).color(theme.text.c()));

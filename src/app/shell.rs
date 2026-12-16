@@ -85,7 +85,7 @@ fn draw_game_setup(app: &mut App, ctx: &egui::Context) {
                     egui::Frame::NONE
                         .fill(theme.surface.c())
                         .stroke(Stroke::new(1.0, theme.glass_border.c()))
-                        .corner_radius(CornerRadius::same(12))
+                        .corner_radius(CornerRadius::same(8))
                         .inner_margin(egui::Margin::same(18)),
                 )
                 .show(ctx, |ui| {
@@ -113,7 +113,7 @@ fn draw_game_setup(app: &mut App, ctx: &egui::Context) {
             egui::Frame::NONE
                 .fill(theme.surface.c())
                 .stroke(Stroke::new(1.0, theme.glass_border.c()))
-                .corner_radius(CornerRadius::same(12))
+                .corner_radius(CornerRadius::same(8))
                 .inner_margin(egui::Margin::same(18)),
         )
         .show(ctx, |ui| {
@@ -306,10 +306,10 @@ fn draw_sidebar(app: &mut App, ui: &mut egui::Ui) {
             // Brand block.
             ui.horizontal(|ui| {
                 let (r, _) = ui.allocate_exact_size(vec2(34.0, 34.0), egui::Sense::hover());
-                ui.painter().rect_filled(r, CornerRadius::same(10), theme.accent.with_alpha(28));
+                ui.painter().rect_filled(r, CornerRadius::same(8), theme.accent.with_alpha(28));
                 ui.painter().rect_stroke(
                     r,
-                    CornerRadius::same(10),
+                    CornerRadius::same(8),
                     Stroke::new(1.0, theme.accent.with_alpha(120)),
                     egui::StrokeKind::Inside,
                 );
@@ -378,10 +378,10 @@ fn draw_sidebar(app: &mut App, ui: &mut egui::Ui) {
             if let Some(p) = app.active_profile().cloned() {
                 let fill = theme.glass_tint.with_alpha(90);
                 let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), egui::Sense::click());
-                ui.painter().rect_filled(rect, CornerRadius::same(10), fill);
+                ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
                 ui.painter().rect_stroke(
                     rect,
-                    CornerRadius::same(10),
+                    CornerRadius::same(8),
                     Stroke::new(1.0, theme.glass_border.c()),
                     egui::StrokeKind::Inside,
                 );
@@ -442,12 +442,12 @@ fn nav_item(app: &mut App, ui: &mut egui::Ui, route: Route, compact: bool) {    
         ui.allocate_exact_size(vec2(ui.available_width(), h), egui::Sense::click());
 
     if selected {
-        ui.painter().rect_filled(rect, CornerRadius::same(9), theme.accent.with_alpha(26));
+        ui.painter().rect_filled(rect, CornerRadius::same(6), theme.accent.with_alpha(26));
         // Left accent bar.
         let bar = egui::Rect::from_min_size(rect.min + vec2(0.0, 7.0), vec2(3.0, h - 14.0));
         ui.painter().rect_filled(bar, CornerRadius::same(2), theme.accent.c());
     } else if resp.hovered() {
-        ui.painter().rect_filled(rect, CornerRadius::same(9), theme.text.with_alpha(10));
+        ui.painter().rect_filled(rect, CornerRadius::same(6), theme.text.with_alpha(10));
     }
 
     let fg = if selected { theme.accent.c() } else { theme.text_dim.c() };
@@ -487,7 +487,7 @@ fn nav_item(app: &mut App, ui: &mut egui::Ui, route: Route, compact: bool) {    
     if resp.has_focus() {
         ui.painter().rect_stroke(
             rect,
-            CornerRadius::same(9),
+            CornerRadius::same(6),
             Stroke::new(2.0, theme.accent_highlight.c()),
             egui::StrokeKind::Inside,
         );
@@ -635,7 +635,7 @@ fn draw_profile_menu(app: &mut App, ctx: &egui::Context) {
             egui::Frame::NONE
                 .fill(theme.surface.c())
                 .stroke(Stroke::new(1.0, theme.glass_border.c()))
-                .corner_radius(CornerRadius::same(12))
+                .corner_radius(CornerRadius::same(8))
                 .inner_margin(egui::Margin::same(16)),
         )
         .show(ctx, |ui| {
