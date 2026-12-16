@@ -137,7 +137,7 @@ Audit date: 2026-12-14. Build: warning-free. Tests: 163 passed, 0 failed, 1 igno
 | 4C7 | Clocks measure real elapsed time | met | |
 | 4D1 | Ladder selection → profile → colour → time control → creation → custom bot → gameplay | met | |
 | 4E1 | Settings: engine, performance, board appearance, piece selection, sounds, account | met | |
-| 4E2 | Language preferences | partial | Persisted under `ui.language`, but only English exists, so the control cannot change anything. |
+| 4E2 | Language preferences | met | English (UK/US) persisted under `ui.language`, applied at startup and profile switch; visible spelling changes across screens (D59). |
 | 4E3 | Settings persist between restarts | met | |
 | 4F1 | Wood screen uses real Wood tokens, not an imitation | met | Verified by pixel sampling. |
 

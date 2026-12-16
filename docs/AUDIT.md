@@ -44,7 +44,7 @@ with workaround/low blast radius, P3 hygiene/backlog).
 
 | Feature | Baseline status / finding (severity) | Fix commits | After status and evidence |
 |---|---|---|---|
-| F1 Foundation shell, glass system, SQLite, profiles/profiles isolation (Step 1) | **PARTIAL**: bot-builder input drew its own `TextEdit` border; profile rename/theme editor/calibration used bare egui `TextEdit`/`selectable_label`; several painter literals bypassed theme tokens; `stub.rs` still advertised implemented routes; ~175 pre-existing clippy lints (P2/P3); language control stored `ui.language` but only English exists (P3). | `1fa1c6d`, `464f74d`, `8b4ffdd`, `09bf4cf` | **DONE** (P3 notes). Shared `widgets::text_field`, `text_field_sized_limited`, `text_area`, `text_button`; bot builder routed through it (`09bf4cf`); stubs only for Insights/Puzzles/Training; tests `themed_text_controls_allocate_their_full_box`, `limited_text_field_enforces_its_character_limit`, `stub_specs_only_describe_routes_still_waiting_on_a_step`. Profile isolation suite unchanged and green. |
+| F1 Foundation shell, glass system, SQLite, profiles/profiles isolation (Step 1) | **PARTIAL**: bot-builder input drew its own `TextEdit` border; profile rename/theme editor/calibration used bare egui `TextEdit`/`selectable_label`; several painter literals bypassed theme tokens; `stub.rs` still advertised implemented routes; ~175 pre-existing clippy lints (P2/P3); language control stored `ui.language` with one English option (now UK/US spelling, D59). | `1fa1c6d`, `464f74d`, `8b4ffdd`, `09bf4cf` | **DONE** (P3 fixes `727eca6`, `0b6e280`, `c7d44f5`). Shared `widgets::text_field`, `text_field_sized_limited`, `text_area`, `text_button`; bot builder routed through it (`09bf4cf`); stubs only for Insights/Puzzles/Training; tests `themed_text_controls_allocate_their_full_box`, `limited_text_field_enforces_its_character_limit`, `stub_specs_only_describe_routes_still_waiting_on_a_step`. Profile isolation suite unchanged and green. |
 | F2 Stockfish 19 UCI integration (Step 2C) | **DONE with defects**: engine info bursts were forwarded raw each frame; bound (`lowerbound`/`upperbound`) lines could become shown scores; no bot think delay / same-frame `go` (P1 for responsiveness/spec drift). | `4f336f9`, `ee742b7`, `cf5dd50` | **DONE**. One event router, per-role buffers capped at 128, coalescer at ~15 updates/s flushing before terminal events, bounded drain 512/frame, bound lines ignored; ThinkDelay setting (Off/Natural/Slow, default Natural, cap 1.5 s, 60 ms obvious recapture) and same-frame `go`. Tests `obvious_recaptures_and_forced_moves_are_recognised`, `a_due_zero_delay_go_is_scheduled_in_the_same_frame`, `engine_plays_a_legal_game_that_saves_and_reopens`. |
 | F3 Chess core and board (Step 2A/B) | **PARTIAL**: classification indicators were small glyph text over the board with no destination full-fill / from-fill; last-move gold could mask a class mark; no vector badge geometry; some board paint paths unwrapped assumptions only by convention (P1 visual spec). | `770e21f` | **DONE**. `src/ui/badges.rs`: full destination fill ≈55% alpha, from-square ≈30%, class colour overrides gold last move, vector icons in a disc at top-right with clamp(0.40×square, 22, 44 px), 2 px dark outline, 0.14×square inset clamped inside bounds, 120 ms 0.6→1.0 pop-in disabled with reduced motion. Tests `badge_diameter_scales_with_square_and_clamps`, `badge_colours_match_the_spec_palette`, `every_class_paints_vector_shapes_with_an_outlined_coloured_disc`. Board rules/FEN/SAN/PGN round-trip tests remain green. |
 | F4 Performance foundation (Step 1G) | **PARTIAL**: no p99 target measurement or F3 overlay; 30 ms/frame Home with 5 DB queries/frame, 12–15 ms Live/drag, 51–62 ms hold-Right in Review, catalog table scans; per-frame DB reads across screens; glass gradients rebuilt each repaint; piece SVGs rasterised lazily; no vsync/MSAA review (P1). | `7ac02d5`, `7aedd03`, `26db67e`, `ece8c36`, `ee742b7`, `cf5dd50`, `10a4357`, `45dcd91`, `4def1c7` | **PARTIAL → measured pass, one documented gap**. F3 overlay and `CT_PERF_*` harness; all 7 scenarios p99 ≤3.08 ms vs 16.7 ms target (UI-thread incl. layout/paint/tessellation; GPU present excluded, documented in `docs/PERF.md`); 0 DB queries/frame and 0 texture uploads/frame in fixture scenarios. Remaining P2/P3: a few user-initiated imports/exports and PGN parses still run synchronously on the UI thread (see backlog), and displayed FPS was not measured on a GPU/display. |
@@ -90,7 +90,7 @@ with workaround/low blast radius, P3 hygiene/backlog).
 | 3 | Calibration runs persist; mappings update; export/import | DONE | Calibration/rating map tests green; sync map I/O noted P3. |
 | 4 | Custom bots save/import/export; parameters influence play | DONE | Bot builder tests green; import validation; parameters reach `StrengthPlan`. |
 | 4 | All game controls; time controls/increments; clocks real | DONE | Controls suite; hardened crash paths; takeback/clock tests green. |
-| 4 | Settings persist; screens 2/3/8/10/11 connected; Wood uses real tokens | DONE | Settings cached + persisted; Wood token test; language preference only English (P3). |
+| 4 | Settings persist; screens 2/3/8/10/11 connected; Wood uses real tokens | DONE | Settings cached + persisted; Wood token test; language preference persists and applies UK/US English spelling (D59). |
 | 5 | Evaluation produced by Stockfish; feedback updates during play | DONE | Real engine in live; 700 ms budget + coalescing ≤~15 updates/s; eval smoothing. |
 | 5 | Classification consistent with review logic | DONE | Shared `Judgement`/`Rules`; fixtures + unit tests; live audit distribution reported below. |
 | 5 | Explanations for critical mistakes; strictness immediate | DONE | Commentary tests; strictness read live when drawing; no restart. |
@@ -130,9 +130,11 @@ with workaround/low blast radius, P3 hygiene/backlog).
   catalog labels and eval-bar colours (`4def1c7`, `8b4ffdd`, `cf5dd50`).
   The only literal colours left are the specification's classification badge
   palette and the perf-overlay debug palette (intentional).
-- ComboBox popup entries in the catalog still use egui's `selectable_label`
-  inside the native popup shell; they follow `Theme::apply` visuals and are a
-  cosmetic P3 (styled consistently enough not to warrant a bespoke popup).
+- ComboBox popup entries in the catalog and calibration bot picker use the
+  themed `widgets::selectable_row` control rather than egui's
+  `selectable_label`/`selectable_value` (`0b6e280`); the duplicate
+  `class_colour` helpers in live game/review now call `badges::colour`
+  (`727eca6`).
 
 ### Stub / route drift
 - `stub.rs` still listed specs and a `queue()` helper for Game Review, Bot
@@ -184,13 +186,18 @@ with workaround/low blast radius, P3 hygiene/backlog).
   `CT_LIVE_DB`/`CT_NEW_DB`/`CT_DUMP_DB` scratch database is absent, and run
   when present.
 
-### Language / product P3s
-- Settings › Language persists `ui.language` but only English is authored;
-  the control cannot change anything (honest partial in prior checklist).
+### Language / product P3s — all resolved
+- Settings › Language now offers **English (UK)** and **English (US)**,
+  persisted per profile under `ui.language` (`en-GB`/`en-US`; legacy `"en"`
+  maps to UK) and applied at startup and profile switch. The chosen locale
+  changes user-visible spelling across Home, Settings, Appearance, Accounts,
+  game setup, ladder footnote, shortcuts, live coach/analysis, queue, review,
+  catalog, bot builder and opening-style blurbs (`c7d44f5`, D59).
 - Duplicate `class_colour` helpers in `live_game.rs` and `game_review.rs`
-  mirror `badges::colour` (P3 cleanup).
-- `review_moves`/`latest_review` unscoped SQL noted above.
-- ComboBox popup entry styling noted above.
+  now call `badges::colour` (`727eca6`).
+- `review_moves`/`latest_review` profile scoping fixed in D54.
+- Catalog/calibration ComboBox popups now use themed
+  `widgets::selectable_row` rows (`0b6e280`).
 
 ## Phase 2 — classification evidence
 
@@ -560,18 +567,19 @@ baseline and are retained as regression guards.
   The suite is written to run engine tests where Stockfish exists and skip
   them with a reason where it does not.
 - **6e Docs/decisions.** `docs/AUDIT.md` (this file) and `docs/DECISIONS.md`
-  D1–D58 are committed; D33 is marked superseded by D54, D34 records the
-  measured 4-game distribution and its coverage limit, D56–D58 record hygiene.
+  D1–D59 are committed (D51 unused); D33 is marked superseded by D54, D34
+  records the measured 4-game distribution and its coverage limit, D56–D58
+  record hygiene, D59 records the locale preference.
 
 ## P3 backlog / remaining broken or unverified
 
 1. **Resolved in Phase 3 (item 3)**: file/PNG/JSON/PGN and DB work has been
    moved off the interface thread; the debug guard sweep is clean. Remaining
    guard exemptions are deliberate and listed in D39.
-2. **Not fixed (P3)**: language preference only English; duplicate
-   `class_colour`; `selectable_label` styling inside ComboBox popups. Clippy
-   `-D warnings` cleanup and profile-scoped review/rating reads are now DONE
-   (Phase 8 / D54).
+2. **Resolved**: the P3 leftovers are fixed — persisted English UK/US locale
+   (`c7d44f5`, D59), shared `badges::colour` (`727eca6`), themed ComboBox
+   option rows (`0b6e280`). Clippy `-D warnings` cleanup and profile-scoped
+   review/rating reads are also DONE (Phase 8 / D54).
 3. **Unverified / coverage limits**:
    - **592-game Brilliant/classification distribution NOT VERIFIED**: only 2
      stored review passes exist; the measured sample is 4 games / 325 moves,
@@ -612,6 +620,7 @@ baseline and are retained as regression guards.
 | `4954cae` | Item 6a: clippy clean across all targets with justified targeted allowances (D56). |
 | `e00538f` | Item 6b: ignored engine/live tests converted to prerequisite skips (D57). |
 | `642dabd` | Item 6c: HiDPI screenshot override and captures in `docs/media/hidpi/` (D58). |
+| `727eca6`, `0b6e280`, `c7d44f5` | P3 cleanup: shared `badges::colour`, themed ComboBox option rows, persisted English (UK/US) locale preference (D59). |
 
 ## Verification commands
 
