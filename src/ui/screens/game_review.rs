@@ -564,6 +564,9 @@ pub struct ReviewScreen {
     pub games_reload_after_job: bool,
     pub unreviewed: Option<i64>,
     pub open_job: Option<Job<Result<OpenOutcome, String>>>,
+    /// A ply requested by a deep link (from Insights). Applied once the stored
+    /// view lands, clamped to what the review covers.
+    pub jump_to_ply: Option<usize>,
     pub opening: bool,
     pub pending_job: Option<Job<Result<Box<ReviewRun>, String>>>,
     pub persist_job: Option<Job<Result<(), String>>>,
@@ -635,6 +638,7 @@ impl Default for ReviewScreen {
             games_reload_after_job: false,
             unreviewed: None,
             open_job: None,
+            jump_to_ply: None,
             opening: false,
             pending_job: None,
             persist_job: None,
@@ -800,6 +804,17 @@ impl ReviewScreen {
     /// Open one stored game off the UI thread: a full pass is read back,
     /// anything else is parsed and prepared as a review run.
     pub fn open_game(&mut self, app: &mut App, id: i64) {
+        self.open_inner(app, id, None);
+    }
+
+    /// Open a stored game at a specific ply, as an insights link does. The
+    /// target is clamped to the game's last ply when the review lands.
+    #[allow(dead_code)] // consumed by the Insights screen in WP3; unit tests exercise it now.
+    pub fn open_at(&mut self, app: &mut App, id: i64, ply: usize) {
+        self.open_inner(app, id, Some(ply));
+    }
+
+    fn open_inner(&mut self, app: &mut App, id: i64, target_ply: Option<usize>) {
         app.review_events.clear();
         self.selected = Some(id);
         self.view = None;
@@ -814,6 +829,7 @@ impl ReviewScreen {
         self.show_best_line = false;
         self.autoplay = false;
         self.autoplay_next = 0.0;
+        self.jump_to_ply = target_ply;
         let profile = app.active_profile;
         let job = app.db_job(move |db| {
             let pgn = match db.game_pgn(profile, id) {
@@ -846,7 +862,8 @@ impl ReviewScreen {
         self.opening = false;
         match result {
             Ok(OpenOutcome::Stored(view)) => {
-                self.ply = view.last_ply();
+                let last = view.last_ply();
+                self.settle_ply(last);
                 self.view = Some(*view);
             }
             Ok(OpenOutcome::Run(run)) => {
@@ -1255,10 +1272,25 @@ impl ReviewScreen {
         });
         self.persisting_for = Some(game_id);
         self.persist_job = Some(job);
-        self.ply = view.last_ply();
+        let last = view.last_ply();
+        self.settle_ply(last);
         self.view = Some(view);
         self.run = None;
         app.ctx.request_repaint();
+    }
+
+    /// Put the board on the deep-link ply when one was requested, otherwise on
+    /// the pass's last ply. A jump also clears the manual board and autoplay.
+    fn settle_ply(&mut self, last: usize) {
+        match self.jump_to_ply.take() {
+            Some(target) => {
+                self.ply = target.min(last);
+                self.autoplay = false;
+                self.autoplay_next = 0.0;
+                self.board.clear();
+            }
+            None => self.ply = last,
+        }
     }
 
     fn batch_advance(&mut self, app: &mut App, success: bool) {
@@ -4604,5 +4636,123 @@ mod tests {
         let result = judge_attempt(&view, &retry, &lost).expect("graded attempt");
         assert_eq!(result.class, Classification::Blunder);
         assert!(result.loss > 0.5);
+    }
+
+    fn app_with_reviewed_game() -> (App, i64) {
+        let mut app = crate::app::test_support::test_app();
+        let profile = app.active_profile;
+        let game = crate::data::NewGame {
+            white: "Player",
+            black: "Pawn Sprout",
+            white_elo: None,
+            black_elo: None,
+            result: "0-1",
+            time_control: Some("600"),
+            eco: None,
+            opening: None,
+            played_at: 1_700_000_000,
+            pgn: PGN,
+            time_class: Some("blitz"),
+            player_colour: Some("white"),
+        };
+        let id = app.db.save_game(profile, &game).expect("save game");
+        let stored_rows = rows();
+        let moves: Vec<crate::data::ReviewMoveInput> = stored_rows
+            .iter()
+            .map(|m| crate::data::ReviewMoveInput {
+                ply: m.ply,
+                san: &m.san,
+                classification: m.classification.as_deref().unwrap_or("good"),
+                cp_before: m.cp_before,
+                cp_after: m.cp_after,
+                win_loss: m.win_loss,
+                accuracy: m.accuracy,
+                best_move: m.best_move.as_deref(),
+                comment: m.comment.as_deref(),
+                themes: None,
+            })
+            .collect();
+        let input = crate::data::ReviewInput {
+            engine_name: "Stockfish",
+            engine_version: "19",
+            nnue: None,
+            settings_hash: "test-settings",
+            accuracy_white: Some(88.5),
+            accuracy_black: Some(71.0),
+            depth: Some(14),
+            thresholds: None,
+            accuracy_config: None,
+            moves,
+        };
+        app.db
+            .save_review(profile, id, &input)
+            .expect("save review");
+        (app, id)
+    }
+
+    #[test]
+    fn opening_at_a_ply_lands_there_and_navigates_to_review() {
+        let (mut app, id) = app_with_reviewed_game();
+        let mut screen = ReviewScreen {
+            autoplay: true,
+            ..Default::default()
+        };
+        screen.open_at(&mut app, id, 2);
+        assert_eq!(screen.selected, Some(id));
+        assert_eq!(screen.jump_to_ply, Some(2));
+        assert!(!screen.autoplay);
+        app.review = Some(screen);
+        app.navigate(Route::GameReview, &egui::Context::default());
+        assert_eq!(app.route, Route::GameReview);
+
+        let mut screen = app.review.take().expect("review screen");
+        screen.poll_io(&mut app);
+        assert_eq!(screen.selected, Some(id));
+        assert!(screen.view.is_some());
+        assert_eq!(screen.ply, 2);
+        assert_eq!(screen.jump_to_ply, None);
+        assert!(!screen.autoplay);
+    }
+
+    #[test]
+    fn opening_past_the_end_clamps_to_the_last_ply() {
+        let (mut app, id) = app_with_reviewed_game();
+        let mut screen = ReviewScreen::default();
+        screen.open_at(&mut app, id, 999);
+        screen.poll_io(&mut app);
+        let last = screen.view.as_ref().expect("view").last_ply();
+        assert_eq!(last, 4);
+        assert_eq!(screen.ply, last);
+        assert_eq!(screen.jump_to_ply, None);
+
+        // Without a target the screen still opens on the final position.
+        screen.open_game(&mut app, id);
+        screen.poll_io(&mut app);
+        assert_eq!(screen.ply, last);
+        assert_eq!(screen.jump_to_ply, None);
+    }
+
+    #[test]
+    fn a_pending_jump_applies_when_the_pass_finishes() {
+        let mut screen = ReviewScreen {
+            jump_to_ply: Some(2),
+            autoplay: true,
+            ..Default::default()
+        };
+        screen.settle_ply(4);
+        assert_eq!(screen.ply, 2);
+        assert!(!screen.autoplay);
+        assert_eq!(screen.jump_to_ply, None);
+
+        let mut screen = ReviewScreen {
+            jump_to_ply: Some(99),
+            ..Default::default()
+        };
+        screen.settle_ply(4);
+        assert_eq!(screen.ply, 4);
+
+        let mut screen = ReviewScreen::default();
+        screen.settle_ply(4);
+        assert_eq!(screen.ply, 4);
     }
 }
