@@ -1,6 +1,6 @@
 # Audited QA & performance report — steps 1–7 (F1–F27)
 
-Date: 2026-12-15. Scope: the pre-existing Chesstle workspace (Steps 1–7,
+Date: 2026-12-15 (updated 2026-12-16 for adversarial suite and hygiene). Scope: the pre-existing Chesstle workspace (Steps 1–7,
 F1–F27) audited as hostile QA/performance engineering, with proven fixes for
 P0/P1 defects, cheap P2s, and a documented P3 backlog. Step 8 (F28–F31), all
 Learn features (F32–F55), and RAM/CPU/thread/hash tuning were out of scope and
@@ -20,18 +20,21 @@ Step 1 and Step 2 A/B features, mapped by position.
 - Baseline was committed untouched as `82b6de9`, then every fix is a separate
   commit on `master`; no existing test was deleted, skipped or weakened.
 - Baseline and final: `cargo test --bin chess-trainer` (binary-only crate),
-  `cargo build --release`, `cargo clippy -- -D warnings` (pre-existing failure,
-  see P3 backlog).
+  `cargo build --release`, `cargo clippy --all-targets -- -D warnings` (now
+  clean; see Phase 8).
 - Performance: headless release harness driving the production `App::draw`
   at 1920×1080 with 600 frames/scenario; results and method caveats are in
   `docs/PERF.md`. F3/`CT_PERF_OVERLAY=1` renders the live overlay.
-- Classification: 18 fixture positions in
-  `tests/fixtures/classification/cases.json`, unit rules tests, and the ignored
-  real-Stockfish harness `review::pipeline::tests::live_review_dump` against
-  the recovered 592-game audit database plus Byrne–Fischer 1956 and the Morphy
-  Opera Game.
-- Decisions taken during the audit are recorded as D1–D34 in
-  `docs/DECISIONS.md`.
+- Classification: 34 fixture positions in
+  `tests/fixtures/classification/cases.json` (18 original + 16 added), unit
+  rules tests, and the real-Stockfish harness
+  `review::pipeline::tests::live_review_dump` (runs when Stockfish is installed,
+  skips otherwise) against the recovered 592-game audit database plus
+  Byrne–Fischer 1956 and the Morphy Opera Game.
+- Adversarial suite: 15 scripted failure tests in `tests/adversarial/mod.rs`
+  mounted into the binary crate (Phase 7).
+- Decisions taken during the audit are recorded as D1–D58 in
+  `docs/DECISIONS.md` (D33 superseded by D54; D51 unused).
 
 ## Feature audit F1–F27
 
@@ -143,10 +146,12 @@ with workaround/low blast radius, P3 hygiene/backlog).
 - Every personal read model is scoped by `profile_id`; per-frame screens now
   read through the generation-validated cache (`DB_MUTATIONS` from SQLite
   trace across connections).
-- `latest_review(game_id)`, `review_moves(review_id)`, `bot_game_for(game_id)`
-  and `reviewed_at(game_id, ..)` select by id without `profile_id` in SQL;
-  their UI callers first verify ownership with `game_pgn(profile_id, id)`.
-  Left as a defense-in-depth P3 (passing `profile_id` would be cleaner).
+- Fixed in `c3b640b` (D54, adversarial test 14): `latest_review`,
+  `review_moves`, `review_id_for`, `reviewed_at`, `latest_ratings` and
+  `record_ratings` take the owning `profile_id` and scope their SQL by joining
+  `games`/`linked_accounts`; cache keys include the profile and
+  `record_ratings` refuses an account owned by another profile. This overturns
+  D33's earlier P3 deferral.
 - Schema v6 adds indexes for the hot recent-game/review queries.
 
 ### UI-thread work / performance
@@ -156,27 +161,28 @@ with workaround/low blast radius, P3 hygiene/backlog).
   SVGs prewarmed with debounced resize buckets, glass gradient meshes cached,
   eval bar smoothed, live browse cached, repaint-on-demand policy verified,
   vsync/hardware acceleration/MSAA configured. See `docs/PERF.md`.
-- **Remaining P2/P3 sync UI-thread work (not fixed this session, documented
-  honestly)**: explicit user-triggered file/PNG/JSON import-export and PGN
-  parse/write paths still execute synchronously in their click handlers:
-  `live_game` export/reopen (`fs::write`, `parse_pgn`), `game_review`
-  `ReviewRun::from_pgn` on review start and free-board PGN import,
-  `bot_builder` JSON export/import and avatar image decode/encode,
-  `settings::import_pieces`, `calibration` map export/import, and clipboard
-  PGN paste parse in `shortcuts`. Sizes are bounded stored PGNs/JSON
-  (typically a few KB; the audit DB's largest PGN is ~4 KB), parsing is
-  sub-millisecond in release, and file dialogs are native modal user actions;
-  no measured frame scenario exceeds 3.1 ms p99. Moving these to worker
-  channels is a P2 backlog item, not a P0/P1.
+- **UI-thread work fixed in Phase 3 (item 3, `45cc7f9`)**: the file/PNG/JSON
+  import-export, PGN parse/write, avatar image and navigation persistence
+  paths that were synchronous in Phase 1 were moved to worker channels behind
+  loading states and proved by the debug UI-thread guard (see Phase 3). No
+  per-frame DB queries or texture uploads remain in the measured scenarios.
 
-### Build and lint
-- `cargo test --bin chess-trainer` final: 388 tests, 384 passed, 0 failed,
-  4 ignored (the ignored tests are real-engine/live-network harnesses).
-- `cargo clippy -- -D warnings` fails on a large set of pre-existing lints
-  (baseline state; roughly 175 diagnostics, chiefly style/complexity in
-  untouched modules). Not worsened by this session; clearing the whole crate
-  is P3 backlog and was outside the time-box.
-- Release build has one pre-existing `dead_code` warning (`pending_len`).
+### Build and lint (final, item 6a/6b)
+- `cargo test --bin chess-trainer` final: **410 passed, 0 failed, 0 ignored**
+  (~97 s with Stockfish installed: the real-engine classification dump and
+  ordering check run by default and skip with a named message when the binary
+  or env-named scratch database is absent).
+- `cargo clippy --all-targets -- -D warnings` final: **clean, 0 warnings**
+  (down from 223 baseline diagnostics). No blanket `#![allow]` remains; each
+  surviving `#[allow]` is a targeted `too_many_arguments` or `dead_code` with a
+  one-line justification at its site (D56). `Cargo.toml` keeps
+  `[lints.cargo] unused_dependencies = "allow"` for the existing binary.
+- `cargo build --release` final: **0 warnings** (`pending_len` was made
+  test-only earlier).
+- No `#[ignore]` tests remain (D57): the five former ignored live/engine
+  harnesses now skip themselves with a printed reason when Stockfish or their
+  `CT_LIVE_DB`/`CT_NEW_DB`/`CT_DUMP_DB` scratch database is absent, and run
+  when present.
 
 ### Language / product P3s
 - Settings › Language persists `ui.language` but only English is authored;
@@ -487,20 +493,99 @@ the 86 painted frames and the lower p99 are the responsiveness evidence.
 spinner, and visible-row PGN replays are fetched in one batched DB job per
 frame (D46–D47).
 
+## Phase 7 — adversarial suite (item 5)
+
+Fifteen scripted failure tests in `tests/adversarial/mod.rs`, mounted via
+`#[cfg(test)] #[path = "../tests/adversarial/mod.rs"] mod adversarial;` in
+`src/main.rs` (D48). Command: `cargo test --bin chess-trainer adversarial --
+--test-threads=1` → **15 passed, 0 failed**.
+
+Six failed on the baseline tree and each drove a separate fix commit; one
+exposed a measurement problem rather than a product bug; eight passed on the
+baseline and are retained as regression guards.
+
+| # | Test | Baseline result | Cause if failed | Fix |
+|---:|---|---|---|---|
+| 1 | `premove_survives_the_opponents_reply_and_runs_on_the_players_turn` | FAIL | `BoardState::note_move` cleared the queued premove while applying the opponent's bestmove, so it never ran on the player's turn. | `5bc1413` (D49): `note_opponent_move` records the highlight without touching the premove. |
+| 2 | `premove_lifecycle_discards_with_feedback_and_takeback_clears_it` | FAIL | An illegal queued premove was discarded silently (no toast); takeback guards also needed verification. | `5bc1413` (D49): `resolve_premove` reports "Premove discarded …" via toast; takeback still clears. |
+| 3 | `stale_engine_events_after_reset_are_ignored_and_repeated_resets_stay_clean` | pass | — (regression guard for reset epoch/request id handling). | — |
+| 4 | `a_killed_engine_is_detected_recovered_and_serves_the_next_search` | pass | — (regression guard for crash detection/restart). | — |
+| 5 | `new_game_followed_immediately_by_analyze_waits_for_readyok` | FAIL | `ucinewgame` + `isready` were sent and `position`/`go` immediately followed, so a slow engine could search before acknowledging the reset. | `ae9afd9` (D50): `worker::apply_new_game` blocks on `readyok` (10 s deadline → `Crashed`). |
+| 6 | `bestmove_none_is_not_an_unusable_move` | pass | — (regression guard; `bestmove (none)` settles without corrupting state). | — |
+| 7 | `illegal_engine_moves_do_not_corrupt_the_game_and_the_cap_is_reported` | pass | — (regression guard for illegal bestmove handling and failure cap). | — |
+| 8 | `mate_scores_convert_to_exact_one_and_zero_and_stalemate_is_settled_by_rules` | FAIL | `Score::Mate(n)` mapped to `10_000 - n*10`, so a proven mate gave ~0.0003/0.9997 instead of exactly 1/0; `Mate(0)` rendered `M0` instead of `#`. | `c56c3dd` (D52): saturate mate to ±10,000; `expectation` exact 1.0/0.0 at sentinels; `score_text(Mate(0)) == "#"`; commentary "is checkmated". |
+| 9 | `lichess_stream_cut_midway_keeps_stored_games_and_marks_the_run_failed` | pass | — (regression guard for partial stream failure). | — |
+| 10 | `cancelled_sync_keeps_stored_games_and_does_not_advance_the_cursor` | pass | — (regression guard). | — |
+| 11 | `rate_limit_backoff_is_bounded_and_cancellable` | pass | — (regression guard). | — |
+| 12 | `chesscom_truncated_month_is_not_marked_done_and_keeps_the_good_game` | FAIL | `ArrayReader::next_element` counted a parse error as `malformed`, stopped the inner loop, and returned `Ok`, marking the run done and advancing the cursor past unread games. | `c8c35d2` (D53): return `ImportError::Parse("the month was truncated: …")`; run marked failed, cursor not advanced, stored games kept. |
+| 13 | `a_corrupt_queued_game_fails_and_the_batch_still_reviews_the_next_one` | pass | — (regression guard). | — |
+| 14 | `profiles_cannot_read_each_others_reviews_ratings_or_queue` | FAIL | Review/rating read helpers selected by id without a profile predicate, so a caller knowing another profile's game/review/account id could read its rows. | `c3b640b` (D54): profile-scoped reads/record, SQL joins, profile in cache keys, ownership refusal. |
+| 15 | `ten_thousand_streamed_games_import_with_flat_memory` | FAIL (measurement) | Same-process RSS delta after earlier engine tests measured 26–44 MB due to glibc heap retention, not body buffering; in a clean process growth was ~2.6 MB for a 40 MB body. | `f57545e` (D55): test re-executes itself in a fresh child process (`CHESSTLE_ADV_10K_MEASURE=1`) with the same <24 MB budget; product streaming unchanged. |
+
+## Phase 8 — hygiene (item 6)
+
+- **6a Clippy/allowances.** `cargo clippy --all-targets -- -D warnings` clean;
+  `cargo clippy --fix` removed mechanical lints (collapsible `if`, let-unit,
+  manual `is_multiple_of`, etc.), then hand fixes covered boxed errors
+  (`CoreError::Shakmaty(Box<PlayError>)`), `Default`-then-assign test setups,
+  `to_json` by value, `goto_end`/`goto_start` renames, `from_rgba`/`from_rgb`,
+  type aliases for complex types, boxed large enum variants, and `?`/`let-else`
+  simplifications. Remaining allowances are listed in D56 with one-line reasons
+  at each site; no `#![allow]` exists. Commit `4954cae`.
+- **6b Ignored tests.** All five former `#[ignore]` tests now run or skip by
+  prerequisite (D57, commit `e00538f`):
+  - `review::pipeline::tests::live_review_dump` — needs Stockfish (skips if
+    absent); `CT_DUMP_DB` optionally adds stored games.
+  - `review::queue::tests::live_queue_pauses_releases_cpu_resumes_and_finishes`
+    — Linux only; needs Stockfish + `CT_LIVE_DB` scratch DB from `live_import`.
+  - `import::sync::tests::live_import_chesscom_and_lichess` — needs network +
+    `CT_LIVE_DB` scratch DB.
+  - `review::tests::new_classifier_over_stored_reviews` — needs `CT_NEW_DB`
+    pointing at the audit DB.
+  - `engine::calibration::tests::a_stronger_bot_outperforms_a_weaker_one_over_repeated_games`
+    — Unix only; needs Stockfish (skips if absent).
+- **6c HiDPI.** `CT_SHOT_PPP=1.25|1.5|2.0` pins the screenshot pass scale
+  (`set_zoom_factor(ppp/native)`) and enlarges the physical window by the same
+  factor so the logical layout stays 1440×920 (D58, commit `642dabd`). Review
+  and Live Game captures at all three scales are in `docs/media/hidpi/`
+  (`review-1.25x.png`, `review-1.5x.png`, `review-2.0x.png`,
+  `live-game-1.25x.png`, `live-game-1.5x.png`, `live-game-2.0x.png`; actual
+  pixel sizes 1800×1150, 2160×1380, 2880×1840). Captured under Xephyr
+  (3200×2200) because the bare X screen clamped the larger windows. Inspection
+  found no clipped text, mis-sized or clipped badges, and crisp pieces: piece
+  textures are rasterised into 8-px physical-pixel buckets per scale and
+  badges are vector shapes, so no further fix was required.
+- **6d CI platforms.** No `.github/` workflows or git remote exist in this
+  workspace, so Windows/Linux/macOS CI build/test status is **NOT VERIFIED**.
+  The suite is written to run engine tests where Stockfish exists and skip
+  them with a reason where it does not.
+- **6e Docs/decisions.** `docs/AUDIT.md` (this file) and `docs/DECISIONS.md`
+  D1–D58 are committed; D33 is marked superseded by D54, D34 records the
+  measured 4-game distribution and its coverage limit, D56–D58 record hygiene.
+
 ## P3 backlog / remaining broken or unverified
 
 1. **Resolved in Phase 3 (item 3)**: file/PNG/JSON/PGN and DB work has been
    moved off the interface thread; the debug guard sweep is clean. Remaining
    guard exemptions are deliberate and listed in D39.
 2. **Not fixed (P3)**: language preference only English; duplicate
-   `class_colour`; profile-scope parameter for review helper queries;
-   `selectable_label` styling inside ComboBox popups; crate-wide clippy
-   `-D warnings` cleanup. (`pending_len` dead-code warning was removed in
-   item 3 by making it test-only.)
-3. **Unverified**: display-presented FPS/latency on a real GPU with vsync
-   (headless harness cannot measure present/compositor); multi-monitor HiDPI
-   visual inspection; native dialog behaviour on Windows/macOS; tablebase
-   lookups require a user-supplied Syzygy path (engine-only support).
+   `class_colour`; `selectable_label` styling inside ComboBox popups. Clippy
+   `-D warnings` cleanup and profile-scoped review/rating reads are now DONE
+   (Phase 8 / D54).
+3. **Unverified / coverage limits**:
+   - **592-game Brilliant/classification distribution NOT VERIFIED**: only 2
+     stored review passes exist; the measured sample is 4 games / 325 moves,
+     and one Brilliant (game 592 ply 26 Rh2); a full live run at 700 ms/move
+     would take ~16–20 h. No 10-random-Brilliant sample exists from current
+     data.
+   - **CI on Windows/Linux/macOS NOT VERIFIED**: no workflow or remote in this
+     workspace; Linux build/tests run locally only.
+   - Display-presented FPS/latency on a real GPU with vsync NOT VERIFIED
+     (headless harness excludes present; native swap spans measure CPU swap
+     wait, not physical light-up; D43). HiDPI was inspected from harness
+     screenshots at 1.25/1.5/2.0, not on a physical multi-monitor desk setup.
+   - Native dialog behaviour on Windows/macOS not exercised; tablebase lookups
+     require a user-supplied Syzygy path (engine-only support).
 4. **Honest partial**: Step 1's "all 12 screens reference-aligned" remains
    incomplete only for post-Step-8 Learn/Insights/Puzzles/Training routes,
    which are out of this audit's F1–F27 scope by instruction.
@@ -519,6 +604,14 @@ frame (D46–D47).
 | `7aedd03`, `26db67e`, `ece8c36`, `ee742b7`, `cf5dd50`, `10a4357`, `45dcd91`, `4def1c7` | Fix D: generation-validated read caches and schema v6 indexes, off-thread explorer index, precomputed review series/FENs, virtualized lists, catalog row culling, engine event router/coalescer/bounded drain, piece slide, eval smoothing, think delay, browse cache, glass mesh cache, piece prewarm + resize debounce, Glow/LTO options. |
 | `1fa1c6d`, `464f74d`, `8b4ffdd`, `09bf4cf` | Phase 1 hardening: panic paths, shared themed text/button controls, dead stub specs, remaining hard-coded colours, bot-builder fields. |
 | `589386a` + this docs commit | `docs/PERF.md`, `docs/AUDIT.md`, decisions D1–D34. |
+| `536afae`, `f171504` | Item 1: peak-deficit sacrifice rule, alpha-beta quiescence fix, 34 fixtures, evidence in AUDIT/DECISIONS (D36–D37). |
+| `45cc7f9` | Item 3: remaining UI-thread I/O moved to workers behind the debug UI-thread guard (D38–D41). |
+| `f85b8ae` | Item 4: input→presented latency probe, 10k catalog fixture, lazy catalog rows/batched PGN replays (D42–D47). |
+| `5bc1413`, `ae9afd9`, `c56c3dd`, `c8c35d2`, `c3b640b` | Item 5 fixes: premove survival/discard feedback, UCI new-game readyok ordering, exact mate 100%/0% + `#`, truncated chess.com month failure, profile-scoped review/rating reads (D49–D54). |
+| `f57545e` | Item 5: 15 adversarial tests mounted in the binary crate, child-process 10k memory measurement (D48, D55). |
+| `4954cae` | Item 6a: clippy clean across all targets with justified targeted allowances (D56). |
+| `e00538f` | Item 6b: ignored engine/live tests converted to prerequisite skips (D57). |
+| `642dabd` | Item 6c: HiDPI screenshot override and captures in `docs/media/hidpi/` (D58). |
 
 ## Verification commands
 
@@ -527,8 +620,10 @@ cargo test --bin chess-trainer --quiet
 cargo build --release
 XDG_DATA_HOME=/tmp/ct-perf/data CT_PERF_OUT=/tmp/ct-perf/after.txt \
   target/release/chess-trainer
-# real-engine classification audit (needs the recovered audit DB):
+# real-engine classification audit (runs when Stockfish is installed; the DB
+# is optional and adds stored games):
 CT_DUMP_DB=/path/to/chess-trainer.sqlite \
   cargo test --release --bin chess-trainer \
-  review::pipeline::tests::live_review_dump -- --ignored --nocapture
+  review::pipeline::tests::live_review_dump -- --nocapture
+cargo clippy --all-targets -- -D warnings
 ```
