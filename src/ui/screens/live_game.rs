@@ -1532,7 +1532,7 @@ fn report_tooltip(ui: &mut egui::Ui, theme: &crate::theme::Theme, report: &MoveR
             colour_name(mover)
         ))
         .font(fonts::heading(11.0))
-        .color(class_colour(report.class)),
+        .color(crate::ui::badges::colour(report.class)),
     );
     ui.label(
         RichText::new(format!(
@@ -1639,7 +1639,7 @@ fn coach_tab(
                         ui,
                         theme,
                         report.class.label(),
-                        class_colour(report.class),
+                        crate::ui::badges::colour(report.class),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
@@ -1726,7 +1726,7 @@ fn lines_tab(app: &App, ui: &mut egui::Ui, theme: &crate::theme::Theme, analysin
                 ui,
                 theme,
                 &format!("only move · {:.0}% ahead of the next", gap * 100.0),
-                class_colour(Classification::Great),
+                crate::ui::badges::colour(Classification::Great),
             );
         }
     }
@@ -1761,10 +1761,6 @@ fn lines_tab(app: &App, ui: &mut egui::Ui, theme: &crate::theme::Theme, analysin
         });
 }
 
-fn class_colour(class: Classification) -> egui::Color32 {
-    let [r, g, b] = class.rgb();
-    egui::Color32::from_rgb(r, g, b)
-}
 
 /// White-relative score text, with mate shown as M rather than centipawns.
 fn score_text(score: Score, to_move: Color) -> String {

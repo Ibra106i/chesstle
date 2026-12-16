@@ -2468,7 +2468,7 @@ fn retry_panel(ui: &mut egui::Ui, theme: &crate::theme::Theme, retry: &RetryStat
         return;
     };
     ui.horizontal(|ui| {
-        widgets::chip(ui, theme, result.class.label(), class_colour(result.class));
+        widgets::chip(ui, theme, result.class.label(), crate::ui::badges::colour(result.class));
         widgets::chip(
             ui,
             theme,
@@ -2513,10 +2513,6 @@ fn score_text(score: Score, to_move: shakmaty::Color) -> String {
     }
 }
 
-fn class_colour(class: Classification) -> Color32 {
-    let [r, g, b] = class.rgb();
-    Color32::from_rgb(r, g, b)
-}
 
 // ---------------------------------------------------------------------------
 // Evaluation graph
@@ -2631,7 +2627,7 @@ fn graph_card(
                 .moves
                 .get(ply)
                 .and_then(|m| m.class)
-                .map(class_colour)
+                .map(crate::ui::badges::colour)
                 .unwrap_or(accent);
             let centre = pos2(x_at(i), y_at(series[i]));
             painter.circle_filled(centre, 4.0, colour);
@@ -2779,7 +2775,7 @@ fn report_card(
                                 ui,
                                 theme,
                                 &format!("{} {count}", class.label()),
-                                class_colour(*class),
+                                crate::ui::badges::colour(*class),
                             );
                             if (response.clicked() || badge.clicked())
                                 && let Some(mv) = view
@@ -2838,7 +2834,7 @@ fn moment_card(
                 }
                 if let Some(class) = mv.class {
                     let badge = crate::ui::badges::badge(ui, class, 16.0);
-                    let chip = widgets::chip(ui, theme, class.label(), class_colour(class));
+                    let chip = widgets::chip(ui, theme, class.label(), crate::ui::badges::colour(class));
                     if badge.clicked() || chip.clicked() {
                         *focus = Some(mv.ply);
                         *goto = Some(mv.ply + 1);
@@ -2880,7 +2876,7 @@ fn move_entry(
     mv: &ViewMove,
     current: bool,
 ) -> bool {
-    let colour = mv.class.map(class_colour).unwrap_or(theme.text.c());
+    let colour = mv.class.map(crate::ui::badges::colour).unwrap_or(theme.text.c());
     let mut clicked =
         widgets::text_button(ui, theme, &mv.san, fonts::mono(11.0), colour, current).clicked();
     if let Some(class) = mv.class {
@@ -3596,7 +3592,7 @@ fn detail_card(
                         .font(fonts::mono(12.0))
                         .color(theme.text.c()),
                 );
-                let chip_colour = mv.class.map(class_colour).unwrap_or(theme.text_dim.c());
+                let chip_colour = mv.class.map(crate::ui::badges::colour).unwrap_or(theme.text_dim.c());
                 widgets::chip(ui, theme, mv.class_label(), chip_colour);
             });
         });
