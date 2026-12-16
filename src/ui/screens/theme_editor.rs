@@ -173,13 +173,22 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                             );
                             ui.horizontal(|ui| {
                                 if ui.color_edit_button_srgba(&mut c).changed() {
-                                    *token = from_color32(c);
+                                    let mut next = from_color32(c);
+                                    if label == "Background" {
+                                        next = next.clamped_background();
+                                    }
+                                    *token = next;
                                     dirty = true;
                                 }
                                 let mut hex = token.to_hex();
                                 if let Some(v) = hex_field(ui, &theme, &hex) {
                                     if let Some(parsed) = Rgba::from_hex(&v) {
-                                        *token = parsed;
+                                        let next = if label == "Background" {
+                                            parsed.clamped_background()
+                                        } else {
+                                            parsed
+                                        };
+                                        *token = next;
                                         dirty = true;
                                     }
                                     hex = v;

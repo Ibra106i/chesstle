@@ -51,6 +51,21 @@ impl Rgba {
         let [r, g, b, _] = self.0;
         Color32::from_rgba_unmultiplied(r, g, b, a)
     }
+
+    /// True for pure white and any near-white triple (all channels >= 240).
+    pub fn is_near_white(self) -> bool {
+        self.0[0] >= 240 && self.0[1] >= 240 && self.0[2] >= 240
+    }
+
+    /// Clamp a near-white background token to a dark neutral, preserving alpha.
+    /// Used by the Custom theme editor so a background can never turn white.
+    pub fn clamped_background(self) -> Self {
+        if self.is_near_white() {
+            Self([232, 232, 232, self.0[3]])
+        } else {
+            self
+        }
+    }
 }
 
 /// Board colour scheme, layered over whichever theme is active.
@@ -280,6 +295,9 @@ impl Theme {
         }
         if !(0.0..=32.0).contains(&self.radius) {
             return Err("Corner roundness must be between 0 and 32".into());
+        }
+        if self.bg.is_near_white() {
+            return Err("Background colour must not be pure white".into());
         }
         Ok(())
     }

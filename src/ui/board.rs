@@ -669,11 +669,13 @@ fn draw_piece(
     let target = square * 0.94;
     if let Some(texture) = pieces.texture(ctx, colour, role, target * ppp) {
         let image = Rect::from_center_size(cell.center(), vec2(target, target));
+        // Near-white warm tint: textures are multiplied by this mask, so the
+        // pieces keep their artwork colours without a pure white screen value.
         painter.image(
             texture.id(),
             image,
             Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-            Color32::WHITE,
+            Color32::from_rgb(248, 244, 235),
         );
     }
 }

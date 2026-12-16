@@ -1641,6 +1641,10 @@ impl eframe::App for App {
         self.draw(ui);
     }
 
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        self.theme().bg.c().to_normalized_gamma_f32()
+    }
+
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         crate::perf::latency::capture_input(raw_input);
     }
