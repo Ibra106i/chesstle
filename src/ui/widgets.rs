@@ -610,22 +610,6 @@ pub fn text_button(
 }
 
 /// Stat card: large mono figure with a dim caption and optional delta.
-pub fn stat_card(ui: &mut Ui, theme: &Theme, label: &str, value: &str, delta: Option<&str>) {
-    card(ui, theme, 16.0, |ui| {
-        section_label(ui, theme, label);
-        ui.add_space(4.0);
-        ui.label(
-            RichText::new(value)
-                .font(fonts::mono(24.0))
-                .color(theme.text.c()),
-        );
-        if let Some(d) = delta {
-            ui.add_space(2.0);
-            ui.label(RichText::new(d).font(fonts::mono(11.0)).color(theme.text_dim.c()));
-        }
-    });
-}
-
 /// Thin progress meter used by course and curriculum widgets.
 pub fn progress(ui: &mut Ui, theme: &Theme, fraction: f32, height: f32) {
     let w = ui.available_width();

@@ -187,13 +187,45 @@ fn stats(app: &mut App, ui: &mut egui::Ui) {
     let theme = app.theme().clone();
     let games = app.db.profile_game_count(app.active_profile).unwrap_or(0);
     let unreviewed = app.db.unreviewed_count(app.active_profile).unwrap_or(0);
+    let reviewed = (games - unreviewed).max(0);
 
-    ui.columns(3, |cols| {
-        widgets::stat_card(&mut cols[0], &theme, "Games", &games.to_string(), None);
-        widgets::stat_card(&mut cols[1], &theme, "Reviewed", &(games - unreviewed).max(0).to_string(), None);
-        widgets::stat_card(&mut cols[2], &theme, "Avg accuracy", "—", None);
+    widgets::card(ui, &theme, 18.0, |ui| {
+        let width = ui.available_width();
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui_with_layout(
+                vec2(width * 0.38, 0.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    widgets::section_label(ui, &theme, "Games");
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(games.to_string())
+                            .font(fonts::mono(28.0))
+                            .color(theme.text.c()),
+                    );
+                },
+            );
+            ui.add_space(20.0);
+            ui.vertical(|ui| {
+                compact_stat(ui, &theme, "Reviewed", &reviewed.to_string());
+                ui.add_space(10.0);
+                compact_stat(ui, &theme, "Avg accuracy", "not available");
+            });
+        });
     });
     let _ = app;
+}
+
+fn compact_stat(ui: &mut egui::Ui, theme: &crate::theme::Theme, label: &str, value: &str) {
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(label)
+                .font(fonts::heading(11.0))
+                .color(theme.text_dim.c()),
+        );
+        ui.add_space(10.0);
+        ui.label(RichText::new(value).font(fonts::mono(14.0)).color(theme.text.c()));
+    });
 }
 
 fn training(app: &mut App, ui: &mut egui::Ui) {

@@ -818,31 +818,35 @@ fn result_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, la
         });
         ui.add_space(8.0);
 
-        ui.columns(4, |cols| {
-            metric(&mut cols[0], theme, "Score", &score_line(&report.result));
-            metric(
-                &mut cols[1],
-                theme,
-                "Elo gap",
-                &format!("{:+.0}", report.elo_gap()),
+        let width = ui.available_width();
+        ui.horizontal_top(|ui| {
+            let measured = report
+                .measured_elo
+                .map(|e| e.to_string())
+                .unwrap_or_else(|| "not available".into());
+            let interval = report
+                .margin
+                .map(|m| format!("±{m:.0}"))
+                .unwrap_or_else(|| "not available".into());
+            ui.allocate_ui_with_layout(
+                vec2(width * 0.30, 0.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| metric(ui, theme, "Score", &score_line(&report.result)),
             );
-            metric(
-                &mut cols[2],
-                theme,
-                "Measured",
-                &report
-                    .measured_elo
-                    .map(|e| e.to_string())
-                    .unwrap_or_else(|| "—".into()),
+            ui.allocate_ui_with_layout(
+                vec2(width * 0.22, 0.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| metric(ui, theme, "Elo gap", &format!("{:+.0}", report.elo_gap())),
             );
-            metric(
-                &mut cols[3],
-                theme,
-                "Interval",
-                &report
-                    .margin
-                    .map(|m| format!("±{m:.0}"))
-                    .unwrap_or_else(|| "—".into()),
+            ui.allocate_ui_with_layout(
+                vec2(width * 0.22, 0.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| metric(ui, theme, "Measured", &measured),
+            );
+            ui.allocate_ui_with_layout(
+                vec2(width * 0.22, 0.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| metric(ui, theme, "Interval", &interval),
             );
         });
         ui.add_space(10.0);

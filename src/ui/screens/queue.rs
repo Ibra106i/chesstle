@@ -17,7 +17,7 @@
 //! still never analysed twice ([`crate::data::library::Db::reviewed_at`] decides
 //! that before any search starts).
 
-use egui::{FontId, RichText};
+use egui::{FontId, RichText, vec2};
 
 use crate::app::shell::page_header;
 use crate::app::{App, Route};
@@ -232,24 +232,40 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     });
 
     // Real counts, including the two that matter most: work left and work that
-    // went wrong.
-    ui.columns(4, |cols| {
-        widgets::stat_card(&mut cols[0], &theme, "In queue", &counts.total().to_string(), None);
-        widgets::stat_card(
-            &mut cols[1],
-            &theme,
-            "Remaining",
-            &remaining.to_string(),
-            None,
-        );
-        widgets::stat_card(&mut cols[2], &theme, "Reviewed", &counts.done.to_string(), None);
-        widgets::stat_card(
-            &mut cols[3],
-            &theme,
-            "Failed",
-            &counts.failed.to_string(),
-            failures.first().map(|_| "see report below"),
-        );
+    // went wrong. One asymmetric strip keeps the primary figure dominant
+    // instead of a row of four equal cards.
+    widgets::card(ui, &theme, 18.0, |ui| {
+        let width = ui.available_width();
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui_with_layout(
+                vec2(width * 0.32, 0.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    widgets::section_label(ui, &theme, "Remaining");
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(remaining.to_string())
+                            .font(fonts::mono(28.0))
+                            .color(theme.text.c()),
+                    );
+                },
+            );
+            ui.add_space(22.0);
+            ui.vertical(|ui| {
+                compact_stat(ui, &theme, "In queue", &counts.total().to_string());
+                ui.add_space(7.0);
+                compact_stat(ui, &theme, "Reviewed", &counts.done.to_string());
+                ui.add_space(7.0);
+                compact_stat(ui, &theme, "Failed", &counts.failed.to_string());
+                if failures.first().is_some() {
+                    ui.label(
+                        RichText::new("see report below")
+                            .font(FontId::proportional(10.5))
+                            .color(theme.text_dim.c()),
+                    );
+                }
+            });
+        });
     });
     if !counts.is_empty() {
         ui.add_space(10.0);
@@ -432,6 +448,18 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     }
 
     ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+}
+
+fn compact_stat(ui: &mut egui::Ui, theme: &crate::theme::Theme, label: &str, value: &str) {
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(label)
+                .font(fonts::heading(11.0))
+                .color(theme.text_dim.c()),
+        );
+        ui.add_space(10.0);
+        ui.label(RichText::new(value).font(fonts::mono(14.0)).color(theme.text.c()));
+    });
 }
 
 fn phase_colour(theme: &crate::theme::Theme, phase: Phase) -> egui::Color32 {

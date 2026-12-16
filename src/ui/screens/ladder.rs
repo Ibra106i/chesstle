@@ -142,47 +142,66 @@ fn summary(
         Some((min, max)) => format!("{min}–{max}"),
         None => "—".into(),
     };
-    ui.columns(4, |cols| {
-        stat(
-            &mut cols[0],
-            theme,
-            "Opponents",
-            &ladder.len().to_string(),
-            &format!("{weakest}–{strongest} Stockfish"),
-        );
-        stat(
-            &mut cols[1],
-            theme,
-            "Measured",
-            &format!("{measured}"),
-            "from a real gauntlet",
-        );
-        stat(
-            &mut cols[2],
-            theme,
-            "Calibrated points",
-            &format!("{calibrated}"),
-            "rest of the map is provisional",
-        );
-        stat(&mut cols[3], theme, "Engine range", &engine, "read from the handshake");
+    widgets::card(ui, theme, 14.0, |ui| {
+        let width = ui.available_width();
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui_with_layout(
+                vec2(width * 0.32, 0.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    widgets::section_label(ui, theme, "Opponents");
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(ladder.len().to_string())
+                            .font(fonts::mono(24.0))
+                            .color(theme.text.c()),
+                    );
+                    ui.label(
+                        RichText::new(format!("{weakest}–{strongest} Stockfish"))
+                            .font(FontId::proportional(10.5))
+                            .color(theme.text_dim.c()),
+                    );
+                },
+            );
+            ui.add_space(20.0);
+            ui.vertical(|ui| {
+                compact_metric(ui, theme, "Measured", &measured.to_string(), "from a real gauntlet");
+                ui.add_space(8.0);
+                compact_metric(
+                    ui,
+                    theme,
+                    "Calibrated points",
+                    &calibrated.to_string(),
+                    "rest of the map is provisional",
+                );
+                ui.add_space(8.0);
+                compact_metric(ui, theme, "Engine range", &engine, "read from the handshake");
+            });
+        });
     });
 }
 
-fn stat(ui: &mut egui::Ui, theme: &crate::theme::Theme, label: &str, value: &str, sub: &str) {
-    widgets::card_sized(ui, theme, 14.0, Some(92.0), |ui| {
-        widgets::section_label(ui, theme, label);
-        ui.add_space(4.0);
+fn compact_metric(
+    ui: &mut egui::Ui,
+    theme: &crate::theme::Theme,
+    label: &str,
+    value: &str,
+    sub: &str,
+) {
+    ui.horizontal(|ui| {
         ui.label(
-            RichText::new(value)
-                .font(fonts::mono(21.0))
-                .color(theme.text.c()),
-        );
-        ui.label(
-            RichText::new(sub)
+            RichText::new(label)
                 .font(FontId::proportional(10.5))
                 .color(theme.text_dim.c()),
         );
+        ui.add_space(10.0);
+        ui.label(RichText::new(value).font(fonts::mono(13.0)).color(theme.text.c()));
     });
+    ui.label(
+        RichText::new(sub)
+            .font(FontId::proportional(10.0))
+            .color(theme.text_dim.c()),
+    );
 }
 
 fn band_header(ui: &mut egui::Ui, theme: &crate::theme::Theme, band: Band, count: usize) {
@@ -247,10 +266,23 @@ fn bot_card(
         ui.add_space(6.0);
 
         let (chesscom, fide) = (bot.chesscom, bot.fide);
-        ui.columns(3, |cols| {
-            rating(&mut cols[0], theme, "Stockfish", &bot.stockfish_label());
-            rating(&mut cols[1], theme, "Chess.com", &chesscom.to_string());
-            rating(&mut cols[2], theme, "FIDE", &fide.to_string());
+        let width = ui.available_width();
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui_with_layout(
+                vec2(width * 0.38, 0.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| rating(ui, theme, "Stockfish", &bot.stockfish_label()),
+            );
+            ui.allocate_ui_with_layout(
+                vec2(width * 0.28, 0.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| rating(ui, theme, "Chess.com", &chesscom.to_string()),
+            );
+            ui.allocate_ui_with_layout(
+                vec2(width * 0.28, 0.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| rating(ui, theme, "FIDE", &fide.to_string()),
+            );
         });
 
         ui.add_space(6.0);
