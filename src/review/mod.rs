@@ -291,7 +291,7 @@ impl Classification {
             Classification::Good => [0xA8, 0xB5, 0xA2],
             Classification::Book => [0xB0, 0x89, 0x68],
             Classification::Inaccuracy => [0xF5, 0xC5, 0x42],
-            Classification::Mistake => [0xF2, 0x8C, 0x28],
+            Classification::Mistake => [0xD1, 0x8F, 0x4C],
             Classification::Miss => [0xE5, 0x69, 0x4F],
             Classification::Blunder => [0xE5, 0x48, 0x4D],
         }
