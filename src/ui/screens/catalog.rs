@@ -232,11 +232,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                 ui,
                 &theme,
                 &format!("{} games", state.rows.len()),
-                if state.rows.is_empty() {
-                    theme.text_dim.c()
-                } else {
-                    theme.accent.c()
-                },
+                theme.text_dim.c(),
             );
             if chesscom > 0 {
                 widgets::chip(ui, &theme, &format!("Chess.com {chesscom}"), theme.text_dim.c());
@@ -313,7 +309,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                 ui.label(
                     RichText::new(msg)
                         .font(fonts::heading(12.0))
-                        .color(theme.good.c()),
+                        .color(theme.text_dim.c()),
                 );
             });
             ui.add_space(4.0);
@@ -1033,7 +1029,7 @@ fn draw_list(ui: &mut Ui, theme: &Theme, state: &mut CatalogUi, actions: &mut Ac
                                 widgets::chip(ui, theme, &label, colour);
                             }
                         if let Some(acc) = row.player_accuracy() {
-                            widgets::chip(ui, theme, &format!("{acc:.1}% accuracy"), theme.accent.c());
+                            widgets::chip(ui, theme, &format!("{acc:.1}% accuracy"), theme.text_dim.c());
                         }
                     });
                 });
@@ -1049,9 +1045,9 @@ fn draw_list(ui: &mut Ui, theme: &Theme, state: &mut CatalogUi, actions: &mut Ac
                         vec2(opening_w, 19.0),
                         egui::Layout::left_to_right(egui::Align::Center),
                         |ui| {
-                            book_icon(ui, theme.accent.c());
+                            book_icon(ui, theme.text_dim.c());
                             ui.add_space(1.0);
-                            trunc_label(ui, &row.opening, fonts::heading(12.0), theme.accent.c());
+                            trunc_label(ui, &row.opening, fonts::heading(12.0), theme.text.c());
                         },
                     );
                     ui.label(
@@ -1314,7 +1310,7 @@ fn draw_grid(ui: &mut Ui, theme: &Theme, state: &mut CatalogUi, actions: &mut Ac
                                         ui,
                                         theme,
                                         &format!("{acc:.1}%"),
-                                        theme.accent.c(),
+                                        theme.text_dim.c(),
                                     );
                                 }
                                 if let Some(st) = row.queue_state.as_deref()
@@ -1332,9 +1328,9 @@ fn draw_grid(ui: &mut Ui, theme: &Theme, state: &mut CatalogUi, actions: &mut Ac
             player_line(&mut child, theme, row, PieceColour::White);
             player_line(&mut child, theme, row, PieceColour::Black);
             child.horizontal(|ui| {
-                book_icon(ui, theme.accent.c());
+                book_icon(ui, theme.text_dim.c());
                 ui.add_space(1.0);
-                trunc_label(ui, &row.opening, fonts::heading(12.0), theme.accent.c());
+                trunc_label(ui, &row.opening, fonts::heading(12.0), theme.text.c());
             });
             child.horizontal(|ui| {
                 let moves = match plies {
@@ -1465,12 +1461,10 @@ fn player_line(ui: &mut Ui, theme: &Theme, row: &CatalogRow, colour: PieceColour
             }
         }
         if let Some(d) = diff {
-            let colour = if d > 0 {
-                theme.good.c()
-            } else if d < 0 {
-                theme.bad.c()
-            } else {
+            let colour = if d == 0 {
                 theme.text_dim.c()
+            } else {
+                theme.text.c()
             };
             ui.label(
                 RichText::new(format!("{d:+}"))
@@ -1543,10 +1537,10 @@ fn termination_text(row: &CatalogRow, checkmate: bool, stalemate: bool) -> Optio
 fn queue_chip(theme: &Theme, state: &str) -> (String, Color32) {
     match state {
         "pending" => ("queued".into(), theme.text_dim.c()),
-        "running" => ("reviewing".into(), theme.accent.c()),
-        "done" => ("reviewed".into(), theme.good.c()),
+        "running" => ("reviewing".into(), theme.text_dim.c()),
+        "done" => ("reviewed".into(), theme.text_dim.c()),
         "failed" => ("review failed".into(), theme.bad.c()),
-        "skipped" => ("skipped".into(), theme.accent_highlight.c()),
+        "skipped" => ("skipped".into(), theme.text_dim.c()),
         other => (other.to_string(), theme.text_dim.c()),
     }
 }

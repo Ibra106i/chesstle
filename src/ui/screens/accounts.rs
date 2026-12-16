@@ -330,17 +330,14 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         "Link Chess.com and Lichess usernames, import your games and keep them in sync.",
         |ui| {
             let (label, colour) = match (&running, accounts.len()) {
-                (Some(name), _) => (format!("importing {name}"), theme.accent.c()),
+                (Some(name), _) => (format!("importing {name}"), theme.text_dim.c()),
                 (None, 0) => ("nothing linked".to_string(), theme.text_dim.c()),
-                (None, n) => (
-                    format!("{n} linked"),
-                    theme.good.c(),
-                ),
+                (None, n) => (format!("{n} linked"), theme.text_dim.c()),
             };
             widgets::chip(ui, &theme, &label, colour);
             if let Some(busy) = state.busy.clone() {
                 ui.add_space(6.0);
-                widgets::chip(ui, &theme, &busy, theme.accent.c());
+                widgets::chip(ui, &theme, &busy, theme.text_dim.c());
             }
         },
     );
@@ -611,7 +608,7 @@ fn account_row(
 ) {
     ui.add_space(8.0);
     ui.horizontal(|ui| {
-        widgets::chip(ui, theme, account.platform.label(), theme.accent.c());
+        widgets::chip(ui, theme, account.platform.label(), theme.text_dim.c());
         ui.label(
             RichText::new(&account.username)
                 .font(fonts::heading(13.0))
@@ -729,9 +726,9 @@ fn sync_history(app: &App, ui: &mut egui::Ui, theme: &crate::theme::Theme) {
                             .color(theme.text.c()),
                     );
                     let colour = if run.is_running() {
-                        theme.accent.c()
+                        theme.text_dim.c()
                     } else if run.status == "done" {
-                        theme.good.c()
+                        theme.text_dim.c()
                     } else {
                         theme.bad.c()
                     };
@@ -1020,7 +1017,7 @@ fn token_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, sta
             widgets::section_label(ui, theme, "Tokens");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let (label, colour) = if stored {
-                    ("Lichess token saved", theme.good.c())
+                    ("Lichess token saved", theme.text_dim.c())
                 } else {
                     ("no token", theme.text_dim.c())
                 };

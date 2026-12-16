@@ -1825,7 +1825,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, queue: bool) {
         ui.add_space(6.0);
         if let Some(batch) = &screen.batch {
             let pill = batch.label(screen.run.as_ref().map(ReviewRun::progress));
-            widgets::chip(ui, &theme, &pill, theme.accent.c());
+            widgets::chip(ui, &theme, &pill, theme.text_dim.c());
             if widgets::button(ui, &theme, "Stop", widgets::ButtonKind::Ghost).clicked() {
                 batch_cancel = true;
             }
@@ -2049,7 +2049,7 @@ fn game_list(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, scre
                                     ui,
                                     theme,
                                     &format!("W {white:.1} · B {black:.1}"),
-                                    theme.accent.c(),
+                                    theme.text_dim.c(),
                                 );
                                 if let Some(stored) = stored.as_ref() {
                                     // When the stored pass was made, so two passes
@@ -2330,7 +2330,7 @@ fn board_card(
                     ui,
                     theme,
                     &format!("eval {}", score_text(score, turn)),
-                    theme.accent.c(),
+                    theme.text_dim.c(),
                 );
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -2450,7 +2450,7 @@ fn board_card(
             ui.label(
                 RichText::new(format!("Best line: {text}"))
                     .font(fonts::mono(10.0))
-                    .color(theme.accent.c()),
+                    .color(theme.text.c()),
             );
         }
         if let Some(retry) = screen.retry.as_ref() {
@@ -2499,7 +2499,7 @@ fn retry_panel(ui: &mut egui::Ui, theme: &crate::theme::Theme, retry: &RetryStat
             theme.text_dim.c(),
         );
         if let Some(best) = &result.better_san {
-            widgets::chip(ui, theme, &format!("engine: {best}"), theme.accent.c());
+            widgets::chip(ui, theme, &format!("engine: {best}"), theme.text_dim.c());
         }
     });
     ui.add_space(4.0);
@@ -2628,7 +2628,7 @@ fn graph_card(
             );
         }
 
-        let accent = theme.accent.c();
+        let accent = theme.text_dim.c();
         let mid = y_at(0.5);
         for (i, value) in series.iter().enumerate() {
             let x = x_at(i);
@@ -2782,7 +2782,7 @@ fn report_card(
         ui.horizontal(|ui| {
             accuracy_ring(ui, theme, "White", view.accuracy_white, theme.text.c());
             ui.add_space(4.0);
-            accuracy_ring(ui, theme, "Black", view.accuracy_black, theme.accent.c());
+            accuracy_ring(ui, theme, "Black", view.accuracy_black, theme.text_dim.c());
             ui.add_space(8.0);
             ui.vertical(|ui| {
                 for white in [true, false] {
@@ -3055,7 +3055,7 @@ fn lines_card(ui: &mut egui::Ui, theme: &crate::theme::Theme, screen: &ReviewScr
         ui.add_space(4.0);
         if let Some(score) = settled {
             ui.horizontal(|ui| {
-                widgets::chip(ui, theme, &score_text(score, turn), theme.accent.c());
+                widgets::chip(ui, theme, &score_text(score, turn), theme.text_dim.c());
                 ui.label(
                     RichText::new("The game ended on the board, so there is no line to play.")
                         .font(FontId::proportional(11.5))
@@ -3070,7 +3070,7 @@ fn lines_card(ui: &mut egui::Ui, theme: &crate::theme::Theme, screen: &ReviewScr
                     ui.label(
                         RichText::new(pv_san(&fen, &[uci], 8))
                             .font(fonts::mono(11.0))
-                            .color(theme.accent.c()),
+                            .color(theme.text.c()),
                     );
                 }
                 None => {
@@ -3096,7 +3096,7 @@ fn lines_card(ui: &mut egui::Ui, theme: &crate::theme::Theme, screen: &ReviewScr
                     ui,
                     theme,
                     &score_text(line.score, turn),
-                    if rank == 0 { theme.accent.c() } else { theme.text_dim.c() },
+                    if rank == 0 { theme.text.c() } else { theme.text_dim.c() },
                 );
             });
             ui.label(
@@ -3200,7 +3200,7 @@ fn explorer_card(ui: &mut egui::Ui, theme: &crate::theme::Theme, screen: &Review
                         ui,
                         theme,
                         &score_text(line.score, turn),
-                        theme.accent.c(),
+                        theme.text_dim.c(),
                     );
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -3211,7 +3211,7 @@ fn explorer_card(ui: &mut egui::Ui, theme: &crate::theme::Theme, screen: &Review
                             ui,
                             theme,
                             &format!("{} {}", opening.eco, opening.name),
-                            theme.accent.c(),
+                            theme.text_dim.c(),
                         );
                     }
                 });
@@ -3338,7 +3338,7 @@ fn settings_card(
                 ui.label(
                     RichText::new("Loading the saved analysis settings…")
                         .font(FontId::proportional(10.5))
-                        .color(theme.accent.c()),
+                        .color(theme.text_dim.c()),
                 );
             }
         });
@@ -3373,7 +3373,7 @@ fn settings_card(
                     close = true;
                 }
                 if screen.config_saved && screen.config_error.is_none() {
-                    widgets::chip(ui, theme, "saved for this profile", theme.accent.c());
+                    widgets::chip(ui, theme, "saved for this profile", theme.text_dim.c());
                 }
             });
         });
@@ -3729,7 +3729,7 @@ fn detail_card(
                     view.truncated
                 ))
                 .font(FontId::proportional(10.5))
-                .color(theme.warn.c()),
+                .color(theme.text_dim.c()),
             );
         }
     });
@@ -3812,7 +3812,7 @@ fn free_board(
                             ui,
                             theme,
                             &format!("eval {}", score_text(eval.score, turn)),
-                            theme.accent.c(),
+                            theme.text_dim.c(),
                         );
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -3931,7 +3931,7 @@ fn free_board(
                     ui.label(
                         RichText::new(format!("Best line: {text}"))
                             .font(fonts::mono(10.0))
-                            .color(theme.accent.c()),
+                            .color(theme.text.c()),
                     );
                 }
             });
@@ -4106,7 +4106,7 @@ fn free_lines_tab(
             ui.horizontal(|ui| {
                 widgets::section_label(ui, theme, "Continue from here");
                 if free.tree.has_siblings() {
-                    widgets::chip(ui, theme, "branch point", theme.accent.c());
+                    widgets::chip(ui, theme, "branch point", theme.text_dim.c());
                 }
             });
             ui.add_space(2.0);
@@ -4185,7 +4185,7 @@ fn free_engine_tab(
                 ui,
                 theme,
                 &score_text(line.score, turn),
-                if rank == 0 { theme.accent.c() } else { theme.text_dim.c() },
+                if rank == 0 { theme.text.c() } else { theme.text_dim.c() },
             );
             ui.label(
                 RichText::new(pv_san(&fen, &line.pv, 10))
@@ -4265,7 +4265,7 @@ fn free_tables_tab(
                     ui.label(
                         RichText::new(format!("Best: {san} ({uci})"))
                             .font(fonts::mono(11.0))
-                            .color(theme.accent.c()),
+                            .color(theme.text.c()),
                     );
                 }
                 if let Some(metric) = &report.metric {
@@ -4365,7 +4365,7 @@ fn free_io_tab(ui: &mut egui::Ui, theme: &crate::theme::Theme, free: &mut FreeBo
             ui.label(
                 RichText::new("Parsing in the background…")
                     .font(FontId::proportional(11.0))
-                    .color(theme.accent.c()),
+                    .color(theme.text_dim.c()),
             );
         }
     });

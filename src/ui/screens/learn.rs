@@ -89,7 +89,7 @@ fn today(app: &mut App, ui: &mut egui::Ui) {
             ui,
             &theme,
             if games == 0 { "plan blocked: no reviewed games" } else { "plan ready" },
-            if games == 0 { theme.warn.c() } else { theme.good.c() },
+            theme.text_dim.c(),
         );
     });
 }
@@ -200,7 +200,7 @@ pub fn not_yet(ui: &mut egui::Ui, theme: &crate::theme::Theme, feature: &str, st
             ui.add_space(10.0);
             ui.vertical(|ui| {
                 ui.label(RichText::new(feature).font(fonts::heading(15.0)).color(theme.text.c()));
-                ui.label(RichText::new(step).font(FontId::proportional(11.0)).color(theme.accent.c()));
+                ui.label(RichText::new(step).font(FontId::proportional(11.0)).color(theme.text_dim.c()));
             });
         });
         ui.add_space(8.0);

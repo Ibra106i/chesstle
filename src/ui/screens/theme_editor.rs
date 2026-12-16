@@ -66,7 +66,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         "Appearance",
         locale.pick("Every colour, glass and geometry token in one place. Changes apply live.", "Every color, glass and geometry token in one place. Changes apply live."),
         |ui| {
-            widgets::chip(ui, &theme, if theme.builtin { "preset" } else { "custom" }, theme.accent.c());
+            widgets::chip(ui, &theme, if theme.builtin { "preset" } else { "custom" }, theme.text_dim.c());
         },
     );
 
@@ -137,7 +137,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
             ui.label(
                 RichText::new(label)
                     .font(FontId::proportional(11.5))
-                    .color(theme.accent.c()),
+                    .color(theme.text_dim.c()),
             );
         }
     });

@@ -191,7 +191,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
 
     page_header(ui, &theme, "Review Queue", &subtitle, |ui| {
         if let Some(label) = app.queue_ui.busy {
-            widgets::chip(ui, &theme, label, theme.accent.c());
+            widgets::chip(ui, &theme, label, theme.text_dim.c());
             ui.add_space(6.0);
         }
         widgets::chip(ui, &theme, phase.label(), phase_colour(&theme, phase));
@@ -436,9 +436,9 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
 
 fn phase_colour(theme: &crate::theme::Theme, phase: Phase) -> egui::Color32 {
     match phase {
-        Phase::Running => theme.accent.c(),
-        Phase::Paused => theme.accent_highlight.c(),
-        Phase::Finished => theme.good.c(),
+        Phase::Running => theme.text.c(),
+        Phase::Paused => theme.text_dim.c(),
+        Phase::Finished => theme.text_dim.c(),
         Phase::Idle => theme.text_dim.c(),
     }
 }
@@ -446,10 +446,10 @@ fn phase_colour(theme: &crate::theme::Theme, phase: Phase) -> egui::Color32 {
 fn state_colour(theme: &crate::theme::Theme, state: QueueState) -> egui::Color32 {
     match state {
         QueueState::Pending => theme.text_dim.c(),
-        QueueState::Running => theme.accent.c(),
-        QueueState::Done => theme.good.c(),
+        QueueState::Running => theme.text.c(),
+        QueueState::Done => theme.text.with_alpha(170),
         QueueState::Failed => theme.bad.c(),
-        QueueState::Skipped => theme.accent_highlight.c(),
+        QueueState::Skipped => theme.text_dim.c(),
     }
 }
 
@@ -526,7 +526,7 @@ fn current_card(app: &App, ui: &mut egui::Ui, theme: &crate::theme::Theme) {
                 ui.label(
                     RichText::new("Batch complete.")
                         .font(fonts::heading(14.0))
-                        .color(theme.good.c()),
+                        .color(theme.text.c()),
                 );
                 ui.add_space(4.0);
                 let skipped = if app.queue.cached_skips > 0 {
@@ -576,7 +576,7 @@ fn completion_card(app: &App, ui: &mut egui::Ui, theme: &crate::theme::Theme) {
                         theme,
                         &format!("{} cached", app.queue.cached_skips),
                         11.0,
-                        Some(theme.accent_highlight.c()),
+                        Some(theme.text_dim.c()),
                     );
                 }
             });
@@ -623,7 +623,7 @@ fn completion_card(app: &App, ui: &mut egui::Ui, theme: &crate::theme::Theme) {
             ui.label(
                 RichText::new("Existing review at these settings was reused.")
                     .font(FontId::proportional(11.0))
-                    .color(theme.accent_highlight.c()),
+                    .color(theme.text_dim.c()),
             );
         }
     });
@@ -765,7 +765,7 @@ fn controls_card(
             ui.label(
                 RichText::new("Loading saved filters…")
                     .font(FontId::proportional(11.0))
-                    .color(theme.accent.c()),
+                    .color(theme.text_dim.c()),
             );
         }
         ui.label(

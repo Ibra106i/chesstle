@@ -589,7 +589,7 @@ fn draw_footer(app: &mut App, ui: &mut egui::Ui) {
 
                 let (engine_text, engine_colour) = match &app.engine_status {
                     crate::app::EngineStatus::Found { label, .. } => {
-                        (label.clone(), theme.good.c())
+                        (label.clone(), theme.text_dim.c())
                     }
                     crate::app::EngineStatus::NotFound(_) => {
                         ("engine missing".to_string(), theme.bad.c())
@@ -599,7 +599,7 @@ fn draw_footer(app: &mut App, ui: &mut egui::Ui) {
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let mode = if app.perf.low_end_mode { "Low-end ON" } else { "Normal mode" };
-                    let colour = if app.perf.low_end_mode { theme.warn.c() } else { dim };
+                    let colour = dim;
                     ui.label(RichText::new(mode).font(small.clone()).color(colour));
                     ui.label(RichText::new("·").font(small.clone()).color(dim));
                     ui.label(
@@ -764,7 +764,7 @@ fn draw_toasts(app: &mut App, ctx: &egui::Context) {
         .anchor(Align2::RIGHT_TOP, vec2(-20.0, 70.0))
         .show(ctx, |ui| {
             for (msg, _, error) in toasts.iter().rev().take(4) {
-                let colour = if *error { theme.bad.c() } else { theme.good.c() };
+                let colour = if *error { theme.bad.c() } else { theme.text.c() };
                 egui::Frame::NONE
                     .fill(theme.surface.c())
                     .stroke(Stroke::new(1.0, colour.gamma_multiply(0.6)))

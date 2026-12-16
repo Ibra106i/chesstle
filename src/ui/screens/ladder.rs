@@ -55,7 +55,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         }
         match range {
             Some((min, max)) => {
-                widgets::chip(ui, &theme, &format!("UCI_Elo {min}–{max}"), theme.accent.c())
+                widgets::chip(ui, &theme, &format!("UCI_Elo {min}–{max}"), theme.text_dim.c())
             }
             None => widgets::chip(ui, &theme, "engine starting", theme.text_dim.c()),
         };
@@ -261,12 +261,12 @@ fn bot_card(
                     bot.measured_elo.unwrap_or(bot.reference_elo),
                     bot.measured_games
                 ),
-                theme.accent.c(),
+                theme.text.c(),
             )
         } else if bot.calibrated {
             (
                 format!("map calibrated · reference setting {}", bot.reference_elo),
-                theme.accent.c(),
+                theme.text.c(),
             )
         } else {
             (
@@ -363,7 +363,7 @@ fn foot_note(theme: &crate::theme::Theme, ui: &mut egui::Ui, measured: usize, ca
                      provisional numbers with observed ones.",
                 )
                 .font(FontId::proportional(11.5))
-                .color(theme.accent.c()),
+                .color(theme.text_dim.c()),
             );
         }
     });

@@ -621,7 +621,7 @@ pub fn stat_card(ui: &mut Ui, theme: &Theme, label: &str, value: &str, delta: Op
         );
         if let Some(d) = delta {
             ui.add_space(2.0);
-            ui.label(RichText::new(d).font(fonts::mono(11.0)).color(theme.good.c()));
+            ui.label(RichText::new(d).font(fonts::mono(11.0)).color(theme.text_dim.c()));
         }
     });
 }
@@ -641,7 +641,7 @@ pub fn progress(ui: &mut Ui, theme: &Theme, fraction: f32, height: f32) {
         ui.painter().rect_filled(
             filled,
             CornerRadius::same((height / 2.0) as u8),
-            theme.accent.with_alpha(220),
+            theme.text_dim.c(),
         );
     }
 }

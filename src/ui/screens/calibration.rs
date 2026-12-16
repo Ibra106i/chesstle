@@ -196,7 +196,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         |ui| {
             let busy = app.calibration.as_ref().and_then(|s| s.busy());
             if let Some(label) = busy {
-                widgets::chip(ui, &theme, label, theme.accent.c());
+                widgets::chip(ui, &theme, label, theme.text_dim.c());
             }
             let map_busy = app
                 .calibration
@@ -595,7 +595,7 @@ fn gauntlet_card(
                         ui.label(
                             RichText::new("finishing the previous result")
                                 .font(fonts::mono(10.0))
-                                .color(theme.accent.c()),
+                                .color(theme.text_dim.c()),
                         );
                     }
                     if !can_run {
@@ -699,7 +699,7 @@ fn pairing_line(
             ui.label(
                 RichText::new(mechanism)
                     .font(fonts::mono(9.5))
-                    .color(theme.accent.c()),
+                    .color(theme.text_dim.c()),
             );
         });
     });
@@ -812,7 +812,7 @@ fn result_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, la
                     ui,
                     theme,
                     &format!("{:.0}% confidence", report.config.confidence * 100.0),
-                    theme.accent.c(),
+                    theme.text_dim.c(),
                 );
             });
         });
@@ -1045,7 +1045,7 @@ fn anchor_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, la
                         ui.label(
                             RichText::new(format!("SF {}", p.elo))
                                 .font(fonts::mono(15.0))
-                                .color(theme.accent.c()),
+                                .color(theme.text.c()),
                         );
                     });
                 });
@@ -1100,7 +1100,7 @@ fn anchor_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, la
                 ui.label(
                     RichText::new("saving anchor…")
                         .font(fonts::mono(9.0))
-                        .color(theme.accent.c()),
+                        .color(theme.text_dim.c()),
                 );
             }
             if !ready {
@@ -1325,7 +1325,7 @@ fn history_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, l
             ui.label(
                 RichText::new("Loading calibration history…")
                     .font(FontId::proportional(11.0))
-                    .color(theme.accent.c()),
+                    .color(theme.text_dim.c()),
             );
             return;
         }
@@ -1370,7 +1370,7 @@ fn history_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, l
                         RichText::new(measured)
                             .font(fonts::mono(10.5))
                             .color(if run.measured_elo.is_some() {
-                                theme.accent.c()
+                                theme.text.c()
                             } else {
                                 theme.text_dim.c()
                             }),

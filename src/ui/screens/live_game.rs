@@ -956,7 +956,7 @@ fn board_card(
             );
             if state.coach.show_eval
                 && let Some(text) = eval_chip(state) {
-                    widgets::chip(ui, theme, &text, theme.accent.c());
+                    widgets::chip(ui, theme, &text, theme.text_dim.c());
                 }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let move_number = state.game.ply() / 2 + 1;
@@ -964,7 +964,7 @@ fn board_card(
                     ui,
                     theme,
                     &format!("move {move_number} · {}", state.result()),
-                    theme.accent.c(),
+                    theme.text_dim.c(),
                 );
                 if widgets::button(ui, theme, "Reset", ButtonKind::Ghost).clicked() {
                     reset_pending = true;
@@ -986,7 +986,7 @@ fn board_card(
                         state.game.ply()
                     ))
                     .font(egui::FontId::proportional(11.0))
-                    .color(theme.warn.c()),
+                    .color(theme.text_dim.c()),
                 );
             });
         }
@@ -1043,7 +1043,7 @@ fn board_card(
             let colour = if state.error.is_some() {
                 theme.bad.c()
             } else if state.session.is_some() || state.game.is_check() {
-                theme.warn.c()
+                theme.text.c()
             } else {
                 theme.text.c()
             };
@@ -1237,7 +1237,7 @@ fn player_row(
             ui.label(
                 RichText::new(if to_move { "To move" } else { "Waiting" })
                     .font(egui::FontId::proportional(10.5))
-                    .color(if to_move { theme.accent.c() } else { theme.text_dim.c() }),
+                    .color(if to_move { theme.text.c() } else { theme.text_dim.c() }),
             );
         });
         if let Some(time) = time {
@@ -1245,7 +1245,7 @@ fn player_row(
                 let colour = if flagged {
                     theme.bad.c()
                 } else if to_move {
-                    theme.accent.c()
+                    theme.text.c()
                 } else {
                     theme.text_dim.c()
                 };
@@ -1318,14 +1318,14 @@ fn game_card(
                 }
             })
             .font(fonts::mono(10.5))
-            .color(if saving { theme.accent.c() } else { theme.text_dim.c() }),
+            .color(theme.text_dim.c()),
         );
         if let Some(session) = session {
             ui.add_space(4.0);
             ui.label(
                 RichText::new(format!("Result · {}", session.label()))
                     .font(fonts::mono(11.0))
-                    .color(theme.warn.c()),
+                    .color(theme.text_dim.c()),
             );
         }
         ui.add_space(8.0);
@@ -1586,7 +1586,7 @@ fn coach_tab(
     }
     ui.add_space(2.0);
     ui.horizontal(|ui| {
-        widgets::chip(ui, theme, strict.label(), theme.accent.c());
+        widgets::chip(ui, theme, strict.label(), theme.text_dim.c());
         ui.label(
             RichText::new(strict.description())
                 .font(egui::FontId::proportional(10.5))
@@ -1717,7 +1717,7 @@ fn lines_tab(app: &App, ui: &mut egui::Ui, theme: &crate::theme::Theme, analysin
                 eval.lines.len()
             ),
             11.0,
-            Some(theme.accent.c()),
+            Some(theme.text_dim.c()),
         );
     }
     if let (Some(best), Some(second)) = (eval.best(), eval.second()) {

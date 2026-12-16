@@ -320,7 +320,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         "Design an opponent. Every saved value reaches the engine, and the avatar is cropped before it is stored.",
         |ui| {
             if let Some(label) = app.builder.as_ref().and_then(|s| s.busy_label()) {
-                widgets::chip(ui, &theme, label, theme.accent.c());
+                widgets::chip(ui, &theme, label, theme.text_dim.c());
             }
             if widgets::button(ui, &theme, "New bot", ButtonKind::Ghost).clicked() {
                 app.builder = Some(BuilderState::new());
@@ -963,11 +963,7 @@ fn personality(
                 state.draft.personality.book.blurb()
             })
             .font(fonts::prose(11.5))
-            .color(if empty_style_book {
-                theme.warn.c()
-            } else {
-                theme.text_dim.c()
-            }),
+            .color(theme.text_dim.c()),
         );
 
         ui.add_space(14.0);
@@ -1082,7 +1078,7 @@ fn personality(
             ui.label(
                 RichText::new(message)
                     .font(fonts::mono(11.0))
-                    .color(if *error { theme.bad.c() } else { theme.good.c() }),
+                    .color(if *error { theme.bad.c() } else { theme.text.c() }),
             );
         }
     });
@@ -1167,7 +1163,7 @@ fn preview(
 
         ui.add_space(10.0);
         ui.horizontal_wrapped(|ui| {
-            widgets::chip(ui, theme, state.draft.personality.opening_style.label(), theme.accent.c());
+            widgets::chip(ui, theme, state.draft.personality.opening_style.label(), theme.text_dim.c());
             widgets::chip(ui, theme, state.draft.personality.book.label(), theme.text_dim.c());
             widgets::chip(ui, theme, state.draft.personality.signature.label(), theme.text_dim.c());
         });

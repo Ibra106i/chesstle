@@ -161,14 +161,14 @@ fn sparkline(ui: &egui::Ui, theme: &crate::theme::Theme, rect: egui::Rect, pts: 
         fill.push(egui::pos2(last.x, rect.bottom()));
         fill.push(egui::pos2(rect.left(), rect.bottom()));
         ui.painter()
-            .add(egui::Shape::convex_polygon(fill, theme.accent.with_alpha(22), Stroke::NONE));
+            .add(egui::Shape::convex_polygon(fill, theme.text.with_alpha(12), Stroke::NONE));
     }
     for pair in line.windows(2) {
         ui.painter()
-            .line_segment([pair[0], pair[1]], Stroke::new(1.6, theme.accent.c()));
+            .line_segment([pair[0], pair[1]], Stroke::new(1.6, theme.text_dim.c()));
     }
     if let Some(last) = line.last() {
-        ui.painter().circle_filled(*last, 3.0, theme.accent_highlight.c());
+        ui.painter().circle_filled(*last, 3.0, theme.text.c());
     }
 }
 
@@ -179,7 +179,7 @@ fn daily_puzzle(app: &mut App, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             widgets::section_label(ui, &theme, "Daily puzzle");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                widgets::chip(ui, &theme, if count == 0 { "no bank" } else { "ready" }, theme.accent.c());
+                widgets::chip(ui, &theme, if count == 0 { "no bank" } else { "ready" }, theme.text_dim.c());
             });
         });
         ui.add_space(10.0);

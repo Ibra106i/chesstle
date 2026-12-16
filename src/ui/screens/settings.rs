@@ -181,7 +181,7 @@ fn engine(app: &mut App, ui: &mut egui::Ui) {
                             ui,
                             &theme,
                             &format!("UCI ready · {} options advertised", app.engine.options().len()),
-                            theme.good.c(),
+                            theme.text_dim.c(),
                         );
                         ui.add_space(4.0);
                         ui.label(
@@ -196,7 +196,7 @@ fn engine(app: &mut App, ui: &mut egui::Ui) {
                         );
                     }
                     None => {
-                        widgets::chip(ui, &theme, "connecting…", theme.warn.c());
+                        widgets::chip(ui, &theme, "connecting…", theme.text_dim.c());
                     }
                 }
             }
@@ -494,7 +494,7 @@ fn appearance(app: &mut App, ui: &mut egui::Ui) {
                 ui.label(
                     RichText::new(label)
                         .font(FontId::proportional(11.0))
-                        .color(theme.accent.c()),
+                        .color(theme.text_dim.c()),
                 );
             }
         });
@@ -546,7 +546,7 @@ fn appearance(app: &mut App, ui: &mut egui::Ui) {
                     "No system audio player was found on PATH, so sounds are silent on this machine.",
                 )
                 .font(FontId::proportional(11.0))
-                .color(theme.warn.c()),
+                .color(theme.text_dim.c()),
             );
         }
     });
