@@ -14,6 +14,16 @@ use std::time::{Duration, Instant};
 
 use crate::app::Route;
 
+/// `CT_SHOT_PPP=1.5` renders the screenshot pass at a fixed HiDPI scale
+/// factor (1.25, 1.5, 2.0 ...). The window is enlarged by the same factor in
+/// `main` so the logical layout keeps its size and the PNG has real HiDPI
+/// pixels. Ignored unless a shot run is on.
+pub fn pixels_per_point() -> Option<f32> {
+    let value = std::env::var("CT_SHOT_PPP").ok()?;
+    let ppp: f32 = value.trim().parse().ok()?;
+    (1.0..=4.0).contains(&ppp).then_some(ppp)
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Phase {
     Routes,

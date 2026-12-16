@@ -48,6 +48,11 @@ fn main() -> eframe::Result<()> {
                     && w >= 1080.0 && h >= 700.0 {
                         size = [w, h];
                     }
+    // `CT_SHOT_PPP` enlarges the physical window by the same factor egui uses,
+    // keeping the logical layout at its normal 1440x920 size.
+    if let Some(ppp) = app::shot::pixels_per_point() {
+        size = [size[0] * ppp, size[1] * ppp];
+    }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size(size)

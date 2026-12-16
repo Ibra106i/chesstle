@@ -1554,6 +1554,14 @@ impl App {
         let ctx = ui.ctx().clone();
         self.tick_toasts();
         self.themes.apply(&ctx);
+        if self.shot.is_some()
+            && let Some(ppp) = shot::pixels_per_point()
+        {
+            // The harness pins the scale factor so screenshots at 1.25/1.5/2
+            // exercise the same HiDPI paths as a real scaled display.
+            let native = ctx.native_pixels_per_point().unwrap_or(1.0);
+            ctx.set_zoom_factor(ppp / native);
+        }
         self.poll_engine();
         self.poll_sync();
         self.pump_queue();
