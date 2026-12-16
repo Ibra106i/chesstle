@@ -185,11 +185,14 @@ fn chesscom_sync(
             let element = match stream.next_element() {
                 Ok(Some(element)) => element,
                 Ok(None) => break,
-                Err(_) => {
-                    // A truncated month is the platform's problem and is
-                    // reported, not guessed at: keep what was already stored.
-                    outcome.malformed += 1;
-                    break;
+                Err(error) => {
+                    // A truncated month must fail the run, not be reported as
+                    // success: the cursor may only advance once the whole
+                    // window was read. Games already stored stay, and the next
+                    // attempt re-reads the month and dedupes them.
+                    return Err(ImportError::Parse(format!(
+                        "the month was truncated: {error}"
+                    )));
                 }
             };
             outcome.seen += 1;
