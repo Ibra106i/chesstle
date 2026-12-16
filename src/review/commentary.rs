@@ -1,7 +1,7 @@
 //! Rule-based coach commentary.
 //!
 //! Every sentence here is derived from the position and the engine's own
-//! analysis — never from a language model and never from invented data. The
+//! analysis, never from a language model and never from invented data. The
 //! detectors look at the board before and after a move with shakmaty, while
 //! the win-probability arithmetic and the category come from `review::mod`.
 //!

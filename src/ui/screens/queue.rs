@@ -1,4 +1,4 @@
-//! Interface 18 — Review Queue Manager (F24/F25).
+//! Interface 18: Review Queue Manager (F24/F25).
 //!
 //! The queue itself is durable state in `review_queue`; this screen is the
 //! control room for it. Everything shown here is read from the database or from
@@ -8,7 +8,7 @@
 //!
 //! The batch is ticked by [`crate::app::App::pump_queue`], not here, so it keeps
 //! analysing while the player browses. This screen therefore reads state and
-//! sends commands (start, pause, resume, stop, add, remove) — it never advances
+//! sends commands (start, pause, resume, stop, add, remove), and it never advances
 //! the queue itself, which is what keeps the two from disagreeing.
 //!
 //! Low-CPU mode is honest about being a different pass: it runs one engine
@@ -627,11 +627,11 @@ fn completion_card(app: &App, ui: &mut egui::Ui, theme: &crate::theme::Theme) {
         let white = last
             .accuracy_white
             .map(|v| format!("{v:.1}%"))
-            .unwrap_or_else(|| "—".into());
+            .unwrap_or_else(|| "-".into());
         let black = last
             .accuracy_black
             .map(|v| format!("{v:.1}%"))
-            .unwrap_or_else(|| "—".into());
+            .unwrap_or_else(|| "-".into());
         ui.label(
             RichText::new(format!("White {white} · Black {black}"))
                 .font(fonts::mono(12.0))
@@ -860,7 +860,7 @@ fn queue_list(
         if items.is_empty() {
             ui.label(
                 RichText::new(
-                    "The queue is empty. Import games, then queue the unreviewed ones — or open a game in Game Review.",
+                    "The queue is empty. Import games, then queue the unreviewed ones, or open a game in Game Review.",
                 )
                 .font(FontId::proportional(11.5))
                 .color(theme.text_dim.c()),

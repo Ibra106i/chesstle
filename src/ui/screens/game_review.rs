@@ -3,7 +3,7 @@
 //! The review is a batch job with a face. A pass walks every position in the
 //! stored game, asks Stockfish once per position, grades each move from the two
 //! evaluations around it, and persists the result. Once a full pass exists the
-//! screen reads it back and never asks the engine to grade that game again —
+//! screen reads it back and never asks the engine to grade that game again;
 //! reopening a reviewed game is a database read.
 //!
 //! Nothing here decides what a classification means. The categories, the
@@ -2732,7 +2732,7 @@ fn accuracy_ring(
             painter.text(
                 centre,
                 Align2::CENTER_CENTER,
-                "—",
+                "-",
                 fonts::heading(16.0),
                 theme.text_dim.c(),
             );
@@ -3121,7 +3121,7 @@ fn pct_of(value: f64) -> f32 {
 
 /// What this profile's own games played from the position on the board.
 ///
-/// Every number is a real result from a stored game — the sample size is shown
+/// Every number is a real result from a stored game; the sample size is shown
 /// so a one-game sample cannot be mistaken for opening theory.
 fn explorer_card(ui: &mut egui::Ui, theme: &crate::theme::Theme, screen: &ReviewScreen) {
     let Some(view) = screen.view.as_ref() else {

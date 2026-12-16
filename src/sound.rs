@@ -3,7 +3,7 @@
 //! Desktop audio is deliberately played through the system's own player
 //! (`pw-play`, `paplay`, `aplay` or `ffplay`) rather than through an in-process
 //! audio crate. Every sound is synthesised here as a small mono WAV, cached in
-//! the temporary directory, and handed to the player as a file — so the toggle
+//! the temporary directory, and handed to the player as a file, so the toggle
 //! in Settings produces real audio, and a machine without an audio server
 //! reports that plainly instead of pretending to play.
 //!

@@ -193,7 +193,7 @@ impl SyncRun {
 /// The columns a review-queue filter is matched against.
 ///
 /// Read once per candidate so [`ImportFilters`] decides with the same code that
-/// decided which games an import stored — there is no second filter
+/// decided which games an import stored; there is no second filter
 /// implementation to drift out of step.
 #[derive(Clone, Debug)]
 pub struct FilterRow {
@@ -265,7 +265,7 @@ impl Db {
     /// Each profile holds at most one Chess.com and one Lichess account. The
     /// same name linked twice returns the existing row, so a repeated click is
     /// harmless; a different name on a platform that already has one is
-    /// refused rather than stored — the unique index on
+    /// refused rather than stored: the unique index on
     /// `(profile_id, platform)` makes that refusal a database rule too, not
     /// only a message from here. Removing the linked account is how a player
     /// switches usernames, and keeps the games already imported.
@@ -631,7 +631,7 @@ impl Db {
     /// Queue every stored game that matches `filters`.
     ///
     /// With `unreviewed_only`, games that already have a completed review are
-    /// left out — the same predicate the unreviewed badge counts. Filters are
+    /// left out: the same predicate the unreviewed badge counts. Filters are
     /// applied with [`ImportFilters`] itself, so the queue and the importer
     /// cannot disagree about what "rapid games as White" means.
     pub fn enqueue_matching(

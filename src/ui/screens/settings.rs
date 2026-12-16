@@ -1,4 +1,4 @@
-//! Screen 10 — Settings.
+//! Screen 10: Settings.
 //!
 //! Sections follow the reference. Engine budgets, performance and appearance
 //! are wired to the persisted configuration; sections whose subsystems land in
@@ -337,7 +337,7 @@ fn performance(app: &mut App, ui: &mut egui::Ui) {
             ui.add_space(6.0);
             ui.label(
                 RichText::new(
-                    "These are whole-system figures from the OS, sampled once a second — not the app's private working set.",
+                    "These are whole-system figures from the OS, sampled once a second, not the app's private working set.",
                 )
                 .font(FontId::proportional(11.0))
                 .color(theme.text_dim.c()),

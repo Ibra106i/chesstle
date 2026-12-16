@@ -2,9 +2,9 @@
 //!
 //! The driver owns the order of operations: ask the platform what it has, read
 //! it oldest-to-newest, store each game as it arrives, and record what
-//! happened. It never holds a month or an account in memory — Chess.com's
+//! happened. It never holds a month or an account in memory (Chess.com's
 //! monthly array is walked element by element and Lichess's export is read line
-//! by line — so a large account costs one game's worth of memory.
+//! by line), so a large account costs one game's worth of memory.
 //!
 //! Three promises shape the code:
 //!

@@ -941,8 +941,8 @@ impl App {
     /// Drive the background review queue.
     ///
     /// Ticked here rather than from its screen so a batch keeps working while
-    /// the player browses. Two screens own the coach engine — the live game and
-    /// the game review — and the queue yields to both instead of competing for
+    /// the player browses. Two screens own the coach engine (the live game and
+    /// the game review), and the queue yields to both instead of competing for
     /// the same process, because two searches on one engine would corrupt each
     /// other's results.
     fn pump_queue(&mut self) {
@@ -1521,7 +1521,7 @@ impl App {
     ///
     /// The worker reports progress continuously and one final outcome. The
     /// screen draws from `app.sync_job`, so this only has to notice the end and
-    /// say what happened — the games are already in the database by then.
+    /// say what happened; the games are already in the database by then.
     fn poll_sync(&mut self) {
         let Some(job) = self.sync_job.as_mut() else {
             return;

@@ -4,7 +4,7 @@
 //! chess. `chess_core` decides what is legal; this module decides how long a
 //! player has to think, what happens when the flag falls, and how an agreed
 //! result is recorded. Resignation, agreed draws and time forfeits are session
-//! events by design — the rules of chess have no concept of them.
+//! events by design; the rules of chess have no concept of them.
 
 use std::time::Instant;
 
@@ -211,7 +211,7 @@ impl Clock {
     /// decimal so a reader can see the flag approaching.
     pub fn display(&self, colour: Color) -> String {
         if self.is_untimed() {
-            return "—".to_string();
+            return "-".to_string();
         }
         let ms = self.remaining(colour).max(0);
         let total = ms / 1000;
@@ -560,7 +560,7 @@ mod tests {
         clock.start(Color::White);
         clock.complete_move(Color::White);
         assert!(clock.flagged(Color::White).is_none());
-        assert_eq!(clock.display(Color::White), "—");
+        assert_eq!(clock.display(Color::White), "-");
         assert_eq!(clock.remaining(Color::White), 0);
     }
 

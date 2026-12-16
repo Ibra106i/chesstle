@@ -1,9 +1,9 @@
-//! Screen 2 — Bot Ladder.
+//! Screen 2: Bot Ladder.
 //!
 //! Every card is a real opponent: one `reference_elo` key configures the
 //! engine, and the Chess.com and FIDE columns come from the rating map. The
 //! mechanism line names how the bot will actually play, which is derived from
-//! the range the engine advertised — so a card can never claim a strength the
+//! the range the engine advertised, so a card can never claim a strength the
 //! engine cannot produce.
 //!
 //! No supplied design exists for this screen; the visual language follows the
@@ -140,7 +140,7 @@ fn summary(
     let strongest = ladder.iter().map(|b| b.reference_elo).max().unwrap_or(0);
     let engine = match range {
         Some((min, max)) => format!("{min}–{max}"),
-        None => "—".into(),
+        None => "-".into(),
     };
     widgets::card(ui, theme, 14.0, |ui| {
         let width = ui.available_width();

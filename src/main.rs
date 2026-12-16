@@ -1,4 +1,4 @@
-//! Chess Trainer — native desktop application entry point.
+//! Chesstle: native desktop application entry point.
 
 mod app;
 mod assets;

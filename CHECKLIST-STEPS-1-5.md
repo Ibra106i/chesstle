@@ -1,11 +1,11 @@
-# Requirement checklist — Steps 1–5 of 12
+# Requirement checklist: Steps 1–5 of 12
 
 Everything the bundle asked for from the global instructions through the end of
 Step 5, audited against the code on disk rather than against intention.
 
-Legend: **met** — implemented and tested; **partial** — implemented with a named
-limitation; **shell** — route and honest empty state exist, subsystem arrives in a
-later step; **not done** — absent.
+Legend: **met**: implemented and tested; **partial**: implemented with a named
+limitation; **shell**: route and honest empty state exist, subsystem arrives in a
+later step; **not done**: absent.
 
 Audit date: 2026-12-14. Build: warning-free. Tests: 163 passed, 0 failed, 1 ignored.
 
@@ -38,7 +38,7 @@ Audit date: 2026-12-14. Build: warning-free. Tests: 163 passed, 0 failed, 1 igno
 
 ---
 
-## Step 1 — foundation, shell, database
+## Step 1: foundation, shell, database
 
 | # | Requirement | Status | Evidence / limitation |
 |---|---|---|---|
@@ -67,7 +67,7 @@ Audit date: 2026-12-14. Build: warning-free. Tests: 163 passed, 0 failed, 1 igno
 
 ---
 
-## Step 2 — chess core, board, Stockfish
+## Step 2: chess core, board, Stockfish
 
 | # | Requirement | Status | Evidence / limitation |
 |---|---|---|---|
@@ -94,7 +94,7 @@ Audit date: 2026-12-14. Build: warning-free. Tests: 163 passed, 0 failed, 1 igno
 
 ---
 
-## Step 3 — ladder, strength, calibration
+## Step 3: ladder, strength, calibration
 
 | # | Requirement | Status | Evidence / limitation |
 |---|---|---|---|
@@ -116,7 +116,7 @@ Audit date: 2026-12-14. Build: warning-free. Tests: 163 passed, 0 failed, 1 igno
 
 ---
 
-## Step 4 — bot builder, controls, polish
+## Step 4: bot builder, controls, polish
 
 | # | Requirement | Status | Evidence / limitation |
 |---|---|---|---|
@@ -143,7 +143,7 @@ Audit date: 2026-12-14. Build: warning-free. Tests: 163 passed, 0 failed, 1 igno
 
 ---
 
-## Step 5 — live coach and classification
+## Step 5: live coach and classification
 
 | # | Requirement | Status | Evidence / limitation |
 |---|---|---|---|
@@ -191,7 +191,7 @@ five supplied screens and four additional interfaces.
 
 ---
 
-## Step 7 — linked accounts, importers, sync and review queue
+## Step 7: linked accounts, importers, sync and review queue
 
 Added after the Steps 1–5 count above. Verified against the real Chess.com and
 Lichess APIs and the bundled Stockfish 19 on a scratch database
@@ -222,12 +222,12 @@ Screenshots: `artifacts/step7-accounts.png`, `artifacts/step7-queue.png`.
 
 ---
 
-## Step 8 — Game Catalog and one account per platform
+## Step 8: Game Catalog and one account per platform
 
 Added after the Step 7 section. Verified on the scratch library
 (`/tmp/ct-live`, 33 games: 21 Chess.com / 12 Lichess), the empty database
 (`/tmp/ct-empty`), and a copy of the real library (`/tmp/ct-realcopy`, 591
-Chess.com games) — the app's own database was not modified by the checks.
+Chess.com games); the app's own database was not modified by the checks.
 
 | # | Requirement | Status | Evidence / limitation |
 |---|---|---|---|

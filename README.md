@@ -39,10 +39,10 @@ cargo test --bin chess-trainer
 
 ## Documentation
 
-- [`docs/AUDIT.md`](docs/AUDIT.md) — QA and performance audit, fixes, and
+- [`docs/AUDIT.md`](docs/AUDIT.md): QA and performance audit, fixes, and
   measured evidence for steps 1–7 (F1–F27).
-- [`docs/PERF.md`](docs/PERF.md) — frame-time harness, BEFORE/AFTER tables and
+- [`docs/PERF.md`](docs/PERF.md): frame-time harness, BEFORE/AFTER tables and
   measurement method.
-- [`docs/DECISIONS.md`](docs/DECISIONS.md) — numbered design and audit
+- [`docs/DECISIONS.md`](docs/DECISIONS.md): numbered design and audit
   decisions with their reasons.
-- `review_config.toml` — classification thresholds and sacrifice constants.
+- `review_config.toml`: classification thresholds and sacrifice constants.

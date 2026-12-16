@@ -1,4 +1,4 @@
-//! Screen 3 and Screen 11 — Live Game, in the active theme.
+//! Screen 3 and Screen 11: Live Game, in the active theme.
 //!
 //! One implementation serves both routes: Royal Black and Wood differ only in
 //! theme tokens, never in gameplay code. The opponent's every move is a real
@@ -851,7 +851,7 @@ fn resolve_premove(app: &mut App) {
         app.sound.play(sound);
     }
     if discarded {
-        app.toast("Premove discarded — it is not legal in the new position", false);
+        app.toast("Premove discarded: it is not legal in the new position", false);
     }
 }
 
@@ -891,7 +891,7 @@ fn offer_draw(app: &mut App) {
     } else {
         app.toast(
             format!(
-                "{name} declines the draw — its last search evaluated the position at {:+.2}",
+                "{name} declines the draw: its last search evaluated the position at {:+.2}",
                 cp as f32 / 100.0
             ),
             false,

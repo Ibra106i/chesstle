@@ -1,4 +1,4 @@
-# Audited QA & performance report — steps 1–7 (F1–F27)
+# Audited QA & performance report: steps 1–7 (F1–F27)
 
 Date: 2026-12-15 (updated 2026-12-16 for adversarial suite and hygiene). Scope: the pre-existing Chesstle workspace (Steps 1–7,
 F1–F27) audited as hostile QA/performance engineering, with proven fixes for
@@ -61,14 +61,14 @@ with workaround/low blast radius, P3 hygiene/backlog).
 | F15 Game Review (Step 6E) | **PARTIAL/BROKEN**: per-ply position replay + explorer scan each frame (50–60 ms p99 on held Right); move list rebuilt all rows; panic path in `draw` (`take().unwrap`); free board default used `expect`; bare move-list controls; no keyboard key moments/autoplay/retry/analysis keys (P1). | `1fa1c6d`, `770e21f`, `e88db82`, `26db67e`, `cf5dd50` | **DONE**. Precomputed `series`/`game_at(ply)`, virtualized move list, explorer index mined once off-thread, vector badges shared with move list/eval graph dots/key moments; keyboard single table adds Shift+Left/Right key moments, Space autoplay, H hint, B best line, R retry, A analysis board, Up/Down variation, Delete variation; panic paths hardened; tests `stored_pass_rebuilds_every_number_without_an_engine`, `key_moments_point_at_the_problems_only`, `shift_arrows_step_between_key_moments_and_r_retries_the_nearest_problem`, `a_retry_of_the_engine_move_grades_best_and_a_blunder_grades_blunder`. |
 | F16 Opening recognition and explorer (Step 6F) | **PARTIAL**: explorer sampled/mined profile PGNs synchronously on each frame (dominant 51 ms cost); opening labels present (P1 perf). | `26db67e` | **DONE in scope**: local opening identification and explorer available offline; sample mined once on a background thread into `ExplorerIndex` with hash lookups. Tests in `learn::options` and opening explorer flow green. |
 | F17 Free analysis board (Step 6G) | **DONE with gaps**: PGN import/FEN handling existed; PGN round-trip variations tested via `pgn_tree`; free-board default/import could panic; variations/keys needed shortcut coverage; FEN/PGN paste via clipboard shortcuts missing (P1). | `1fa1c6d`, `e88db82`, `26db67e` | **DONE**. Hardened `FreeBoard::default`; single shortcut table adds Ctrl+C FEN, Ctrl+Shift+C PGN, Ctrl+V paste FEN/PGN, Up/Down variation, Delete remove, A open board, F flip; PGN variation round-trip tests `pgn_tree` `parse_annotated`/`to_pgn` green and `paste_event_loads_a_fen_and_a_pgn_into_the_analysis_board`. Tablebase remains optional local path. |
-| F18 Chess.com importer (Step 7B) | **DONE** (live verified in prior checklist); no regression in this session. | — | **DONE**. Offline suite covers unknown user, empty archive, abandoned/variant, missing fields, 429, 5xx, network failure; live run recorded in `CHECKLIST-STEPS-1-5.md`. |
-| F19 Lichess importer (Step 7C) | **DONE** (live verified); streamed NDJSON/PGN into parser+DB; token local (P3 note: confirm not logged by tracing; no credential logging found). | — | **DONE**. Live streaming evidence in prior checklist; filter/sync tests green. |
+| F18 Chess.com importer (Step 7B) | **DONE** (live verified in prior checklist); no regression in this session. | - | **DONE**. Offline suite covers unknown user, empty archive, abandoned/variant, missing fields, 429, 5xx, network failure; live run recorded in `CHECKLIST-STEPS-1-5.md`. |
+| F19 Lichess importer (Step 7C) | **DONE** (live verified); streamed NDJSON/PGN into parser+DB; token local (P3 note: confirm not logged by tracing; no credential logging found). | - | **DONE**. Live streaming evidence in prior checklist; filter/sync tests green. |
 | F20 Linked accounts (Step 7A) | **DONE**; linked-account/sync-run reads hit SQLite per frame (P2). | `10a4357` | **DONE**: cached `linked_accounts`, `sync_runs`, `latest_ratings`; one account per platform per profile migration v5 preserved data. |
-| F21 Incremental sync (Step 7D) | **DONE**; unique `(profile_id,url)` index + cursor; unchanged. | — | **DONE**. Repeat sync produces duplicates=0 (live evidence); cache revalidation covers imported writes via SQLite trace. |
-| F22 Import and review filters (Step 7E) | **DONE**; shared `ImportFilters::matches` used by both importers and queue; unchanged. | — | **DONE**. Tests and live 33/33 queued evidence in prior checklist. |
-| F23 Offline storage (Step 7F/7K) | **DONE**: local SQLite WAL, atomic writes, stale run reset; unchanged. | — | **DONE**. Import/review/analysis screens read local DB; no network calls on review path. |
+| F21 Incremental sync (Step 7D) | **DONE**; unique `(profile_id,url)` index + cursor; unchanged. | - | **DONE**. Repeat sync produces duplicates=0 (live evidence); cache revalidation covers imported writes via SQLite trace. |
+| F22 Import and review filters (Step 7E) | **DONE**; shared `ImportFilters::matches` used by both importers and queue; unchanged. | - | **DONE**. Tests and live 33/33 queued evidence in prior checklist. |
+| F23 Offline storage (Step 7F/7K) | **DONE**: local SQLite WAL, atomic writes, stale run reset; unchanged. | - | **DONE**. Import/review/analysis screens read local DB; no network calls on review path. |
 | F24 Background review queue (Step 7G) | **DONE**, but queue/queue-item read models hit SQLite per frame (P2). | `10a4357` | **DONE**: cached `queue`, `queue_item`, `queue_counts`, `queue_failures`; queue survives restart, failed-game reporting, pause/resume/cancel tested. |
-| F25 Low-CPU review mode (Step 7H) | **DONE** (live CPU evidence: 0 ticks after pause within ~400 ms); tuning out of scope. | — | **DONE**. One thread/depth cap/pause/resume/current-game priority per prior live queue test; unchanged. |
+| F25 Low-CPU review mode (Step 7H) | **DONE** (live CPU evidence: 0 ticks after pause within ~400 ms); tuning out of scope. | - | **DONE**. One thread/depth cap/pause/resume/current-game priority per prior live queue test; unchanged. |
 | F26 Review caching (Step 7I) | **DONE**; cache identity uses game id+engine version+NNUE+settings hash+depth/budget; unchanged. | `4f336f9` | **DONE**. Test `the_identity_changes_with_the_budget_and_not_with_the_thresholds`, `a_pass_persists_and_reopens_without_recalculation`; cache key rejects same game with changed settings and avoids re-analysis. |
 | F27 Consistent grading (Step 7J) | **DONE**; all grading local Stockfish; live coach and review share `Judgement`. | `60b4b8c` | **DONE**. Test `every_move_is_graded_from_the_two_evaluations_around_it`, real-engine harness stored `Stockfish 19`; no platform evaluations used. |
 
@@ -186,7 +186,7 @@ with workaround/low blast radius, P3 hygiene/backlog).
   `CT_LIVE_DB`/`CT_NEW_DB`/`CT_DUMP_DB` scratch database is absent, and run
   when present.
 
-### Language / product P3s — all resolved
+### Language / product P3s: all resolved
 - Settings › Language now offers **English (UK)** and **English (US)**,
   persisted per profile under `ui.language` (`en-GB`/`en-US`; legacy `"en"`
   maps to UK) and applied at startup and profile switch. The chosen locale
@@ -199,7 +199,7 @@ with workaround/low blast radius, P3 hygiene/backlog).
 - Catalog/calibration ComboBox popups now use themed
   `widgets::selectable_row` rows (`0b6e280`).
 
-## Phase 2 — classification evidence
+## Phase 2: classification evidence
 
 ### Rule defects proved on baseline and fixed
 
@@ -257,9 +257,9 @@ Famous-game checks from that run (`/tmp/ct-perf/phase2-new.log`):
 
 | Position | BEFORE (baseline rules) | AFTER (live dump) | Numbers |
 |---|---|---|---|
-| Byrne–Fischer 1956, 17...Be6 (ply 33) | Great | **Great**, sacrifice=false | cp_before 314, win_before 0.761, win_after 0.754, loss 0.0068, 2nd-line gap 0.359. Trace deficits along the real 700 ms PV: 0,3,0,9,0,3,0,0,0,0,0,0,0,0,0,0 — ≥3 at plies 2/4/6 but never 3 consecutive, and no forced mate, so `is_true_sacrifice` is false. Even if it were true, Brilliant is blocked because win_before 0.761 > 0.75 ceiling. Great is kept by the 0.359 ≥ 0.15 second-line gap and 0.0068 ≤ 0.02 loss. |
+| Byrne–Fischer 1956, 17...Be6 (ply 33) | Great | **Great**, sacrifice=false | cp_before 314, win_before 0.761, win_after 0.754, loss 0.0068, 2nd-line gap 0.359. Trace deficits along the real 700 ms PV: 0,3,0,9,0,3,0,0,0,0,0,0,0,0,0,0; there are ≥3 at plies 2/4/6 but never 3 consecutive, and no forced mate, so `is_true_sacrifice` is false. Even if it were true, Brilliant is blocked because win_before 0.761 > 0.75 ceiling. Great is kept by the 0.359 ≥ 0.15 second-line gap and 0.0068 ≤ 0.02 loss. |
 | Byrne–Fischer 1956, 5...d5 (ply 9) | Best | **Best**, sacrifice=false | cp_before −12, loss 0.0000, gap2 0.006 (guarded against the intermediate capture-extension regression). |
-| Morphy Opera Game 1858, 16.Qb8+ (ply 30) | Brilliant under baseline static check | **Best**, sacrifice=true | cp_before 9980, win_before 0.999, win_after 0.999, loss 0.0000, gap2 0.146. Trace: `b3b8` deficit 0, `d7b8` deficit 9, `d1d8` deficit 9, mate=true — true sacrifice via the mate-for-mover branch. Best because gap2 0.146 < 0.15 Great threshold (an independent earlier run measured gap 0.173 to Great); Brilliant is blocked by win_before 0.999 > 0.75. |
+| Morphy Opera Game 1858, 16.Qb8+ (ply 30) | Brilliant under baseline static check | **Best**, sacrifice=true | cp_before 9980, win_before 0.999, win_after 0.999, loss 0.0000, gap2 0.146. Trace: `b3b8` deficit 0, `d7b8` deficit 9, `d1d8` deficit 9, mate=true: a true sacrifice via the mate-for-mover branch. Best because gap2 0.146 < 0.15 Great threshold (an independent earlier run measured gap 0.173 to Great); Brilliant is blocked by win_before 0.999 > 0.75. |
 
 The Byrne fixture's stored PV is captures-first (`g4e6 c5b6 e6c4 f1g1 c3e2 ...`)
 and yields a true sacrifice (expected Brilliant), while the engine's 700 ms PV
@@ -309,7 +309,7 @@ reviews exist and the 4-game sample produces exactly **one** Brilliant, so no
   (White to move), cp_before −11, cp_after −31, win_before 0.490, win_after
   0.471, loss 0.018, gap2 0.085. Material-deficit trace along the PV:
   `0,0,-1,-1,-1,-1,-1,4,1,4,4,4,1,1,1,1` (balance values; deficit = max(0,
-  -balance) for the mover) — plies 10, 11 and 12 are three consecutive
+  -balance) for the mover). Plies 10, 11 and 12 are three consecutive
   deficit-4 plies, so it is a true sacrifice. No other Brilliant occurred in
   the 325 reviewed moves.
 
@@ -342,8 +342,8 @@ listed below; all 4 became non-Brilliant under NEW:
 The NEW-over-stored helper used only the stored best move as a one-ply
 `played_pv`, with quiescence extension; the full live review of games 1 and
 592 gives the same non-Brilliant outcome for all four (game 1 ply 49 Best;
-game 592 ply 17 Best, ply 31 Best, ply 51 Great — engine/PV variance at
-700 ms). No stored review contains a move that is NEW-Brilliant while
+game 592 ply 17 Best, ply 31 Best, ply 51 Great), explained by engine/PV
+variance at 700 ms. No stored review contains a move that is NEW-Brilliant while
 OLD-Brilliant did not fire.
 
 BEFORE OLD-Brilliant raw rows (`/tmp/ct-perf/old-classifier.log`):
@@ -352,7 +352,7 @@ BEFORE OLD-Brilliant raw rows (`/tmp/ct-perf/old-classifier.log`):
 `game=592 ply=31 Qxd4 ... cp_before=17 cp_after=-21 best=d8d4 loss=0.0000`;
 `game=592 ply=51 Nxe3 ... cp_before=460 cp_after=-483 best=c2e3 loss=0.0000`.
 
-## Phase 5 — BEFORE/AFTER performance
+## Phase 5: BEFORE/AFTER performance
 
 Full method, caveats, scenario table and counters are in `docs/PERF.md`.
 Summary (release, 1920×1080, 600 frames, UI-thread frame cost incl. layout,
@@ -372,7 +372,7 @@ paint and tessellation; GPU upload/present excluded):
 `docs/PERF.md`. BEFORE Home issued 5.00 DB queries/frame; AFTER is 0.00
 queries/frame and 0.000 texture uploads/frame in every scenario.
 
-## Phase 3 — UI-thread I/O removed (brief item 3)
+## Phase 3: UI-thread I/O removed (brief item 3)
 
 The follow-up brief required every remaining file, PGN, JSON, avatar, image
 and database operation on the interface thread to move to worker threads,
@@ -415,7 +415,7 @@ with visible loading states, and proved by a debug guard.
   - D32 is superseded by D38–D41; the README now documents
     `cargo run --release` and the debug guard workflow.
 
-## Phase 6 — input to presented latency and 10,000-game catalog (brief item 4)
+## Phase 6: input to presented latency and 10,000-game catalog (brief item 4)
 
 **Latency probe.** `src/perf/latency.rs` timestamps each interaction from the
 input batch reaching the app (`App::raw_input_hook` natively; `capture_input`
@@ -500,7 +500,7 @@ the 86 painted frames and the lower p99 are the responsiveness evidence.
 spinner, and visible-row PGN replays are fetched in one batched DB job per
 frame (D46–D47).
 
-## Phase 7 — adversarial suite (item 5)
+## Phase 7: adversarial suite (item 5)
 
 Fifteen scripted failure tests in `tests/adversarial/mod.rs`, mounted via
 `#[cfg(test)] #[path = "../tests/adversarial/mod.rs"] mod adversarial;` in
@@ -515,21 +515,21 @@ baseline and are retained as regression guards.
 |---:|---|---|---|---|
 | 1 | `premove_survives_the_opponents_reply_and_runs_on_the_players_turn` | FAIL | `BoardState::note_move` cleared the queued premove while applying the opponent's bestmove, so it never ran on the player's turn. | `5bc1413` (D49): `note_opponent_move` records the highlight without touching the premove. |
 | 2 | `premove_lifecycle_discards_with_feedback_and_takeback_clears_it` | FAIL | An illegal queued premove was discarded silently (no toast); takeback guards also needed verification. | `5bc1413` (D49): `resolve_premove` reports "Premove discarded …" via toast; takeback still clears. |
-| 3 | `stale_engine_events_after_reset_are_ignored_and_repeated_resets_stay_clean` | pass | — (regression guard for reset epoch/request id handling). | — |
-| 4 | `a_killed_engine_is_detected_recovered_and_serves_the_next_search` | pass | — (regression guard for crash detection/restart). | — |
+| 3 | `stale_engine_events_after_reset_are_ignored_and_repeated_resets_stay_clean` | pass | - (regression guard for reset epoch/request id handling). | - |
+| 4 | `a_killed_engine_is_detected_recovered_and_serves_the_next_search` | pass | - (regression guard for crash detection/restart). | - |
 | 5 | `new_game_followed_immediately_by_analyze_waits_for_readyok` | FAIL | `ucinewgame` + `isready` were sent and `position`/`go` immediately followed, so a slow engine could search before acknowledging the reset. | `ae9afd9` (D50): `worker::apply_new_game` blocks on `readyok` (10 s deadline to `Crashed`). |
-| 6 | `bestmove_none_is_not_an_unusable_move` | pass | — (regression guard; `bestmove (none)` settles without corrupting state). | — |
-| 7 | `illegal_engine_moves_do_not_corrupt_the_game_and_the_cap_is_reported` | pass | — (regression guard for illegal bestmove handling and failure cap). | — |
+| 6 | `bestmove_none_is_not_an_unusable_move` | pass | - (regression guard; `bestmove (none)` settles without corrupting state). | - |
+| 7 | `illegal_engine_moves_do_not_corrupt_the_game_and_the_cap_is_reported` | pass | - (regression guard for illegal bestmove handling and failure cap). | - |
 | 8 | `mate_scores_convert_to_exact_one_and_zero_and_stalemate_is_settled_by_rules` | FAIL | `Score::Mate(n)` mapped to `10_000 - n*10`, so a proven mate gave ~0.0003/0.9997 instead of exactly 1/0; `Mate(0)` rendered `M0` instead of `#`. | `c56c3dd` (D52): saturate mate to ±10,000; `expectation` exact 1.0/0.0 at sentinels; `score_text(Mate(0)) == "#"`; commentary "is checkmated". |
-| 9 | `lichess_stream_cut_midway_keeps_stored_games_and_marks_the_run_failed` | pass | — (regression guard for partial stream failure). | — |
-| 10 | `cancelled_sync_keeps_stored_games_and_does_not_advance_the_cursor` | pass | — (regression guard). | — |
-| 11 | `rate_limit_backoff_is_bounded_and_cancellable` | pass | — (regression guard). | — |
+| 9 | `lichess_stream_cut_midway_keeps_stored_games_and_marks_the_run_failed` | pass | - (regression guard for partial stream failure). | - |
+| 10 | `cancelled_sync_keeps_stored_games_and_does_not_advance_the_cursor` | pass | - (regression guard). | - |
+| 11 | `rate_limit_backoff_is_bounded_and_cancellable` | pass | - (regression guard). | - |
 | 12 | `chesscom_truncated_month_is_not_marked_done_and_keeps_the_good_game` | FAIL | `ArrayReader::next_element` counted a parse error as `malformed`, stopped the inner loop, and returned `Ok`, marking the run done and advancing the cursor past unread games. | `c8c35d2` (D53): return `ImportError::Parse("the month was truncated: …")`; run marked failed, cursor not advanced, stored games kept. |
-| 13 | `a_corrupt_queued_game_fails_and_the_batch_still_reviews_the_next_one` | pass | — (regression guard). | — |
+| 13 | `a_corrupt_queued_game_fails_and_the_batch_still_reviews_the_next_one` | pass | - (regression guard). | - |
 | 14 | `profiles_cannot_read_each_others_reviews_ratings_or_queue` | FAIL | Review/rating read helpers selected by id without a profile predicate, so a caller knowing another profile's game/review/account id could read its rows. | `c3b640b` (D54): profile-scoped reads/record, SQL joins, profile in cache keys, ownership refusal. |
 | 15 | `ten_thousand_streamed_games_import_with_flat_memory` | FAIL (measurement) | Same-process RSS delta after earlier engine tests measured 26–44 MB due to glibc heap retention, not body buffering; in a clean process growth was ~2.6 MB for a 40 MB body. | `f57545e` (D55): test re-executes itself in a fresh child process (`CHESSTLE_ADV_10K_MEASURE=1`) with the same <24 MB budget; product streaming unchanged. |
 
-## Phase 8 — hygiene (item 6)
+## Phase 8: hygiene (item 6)
 
 - **6a Clippy/allowances.** `cargo clippy --all-targets -- -D warnings` clean;
   `cargo clippy --fix` removed mechanical lints (collapsible `if`, let-unit,
@@ -541,16 +541,16 @@ baseline and are retained as regression guards.
   at each site; no `#![allow]` exists. Commit `4954cae`.
 - **6b Ignored tests.** All five former `#[ignore]` tests now run or skip by
   prerequisite (D57, commit `e00538f`):
-  - `review::pipeline::tests::live_review_dump` — needs Stockfish (skips if
+  - `review::pipeline::tests::live_review_dump`: needs Stockfish (skips if
     absent); `CT_DUMP_DB` optionally adds stored games.
   - `review::queue::tests::live_queue_pauses_releases_cpu_resumes_and_finishes`
-    — Linux only; needs Stockfish + `CT_LIVE_DB` scratch DB from `live_import`.
-  - `import::sync::tests::live_import_chesscom_and_lichess` — needs network +
+    (Linux only); needs Stockfish + `CT_LIVE_DB` scratch DB from `live_import`.
+  - `import::sync::tests::live_import_chesscom_and_lichess`: needs network +
     `CT_LIVE_DB` scratch DB.
-  - `review::tests::new_classifier_over_stored_reviews` — needs `CT_NEW_DB`
+  - `review::tests::new_classifier_over_stored_reviews`: needs `CT_NEW_DB`
     pointing at the audit DB.
   - `engine::calibration::tests::a_stronger_bot_outperforms_a_weaker_one_over_repeated_games`
-    — Unix only; needs Stockfish (skips if absent).
+    (Unix only); needs Stockfish (skips if absent).
 - **6c HiDPI.** `CT_SHOT_PPP=1.25|1.5|2.0` pins the screenshot pass scale
   (`set_zoom_factor(ppp/native)`) and enlarges the physical window by the same
   factor so the logical layout stays 1440×920 (D58, commit `642dabd`). Review
@@ -576,7 +576,7 @@ baseline and are retained as regression guards.
 1. **Resolved in Phase 3 (item 3)**: file/PNG/JSON/PGN and DB work has been
    moved off the interface thread; the debug guard sweep is clean. Remaining
    guard exemptions are deliberate and listed in D39.
-2. **Resolved**: the P3 leftovers are fixed — persisted English UK/US locale
+2. **Resolved**: the P3 leftovers are fixed: persisted English UK/US locale
    (`c7d44f5`, D59), shared `badges::colour` (`727eca6`), themed ComboBox
    option rows (`0b6e280`). Clippy `-D warnings` cleanup and profile-scoped
    review/rating reads are also DONE (Phase 8 / D54).

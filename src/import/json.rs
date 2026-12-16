@@ -6,8 +6,8 @@
 //! array by name, then hands back one element at a time. Each element is
 //! parsed on its own and inserted immediately.
 //!
-//! Only what is needed is implemented — locating an array by key and slicing
-//! its top-level elements — and the scanner is string-aware, so a brace inside
+//! Only what is needed is implemented (locating an array by key and slicing
+//! its top-level elements), and the scanner is string-aware, so a brace inside
 //! a PGN cannot end an element early.
 
 use std::io::Read;
@@ -321,7 +321,7 @@ mod tests {
     #[test]
     fn a_truncated_reply_is_reported_rather_than_silently_short() {
         // The one complete element is handed back, and the missing closing
-        // bracket is then an error — never a silently short list.
+        // bracket is then an error, never a silently short list.
         let mut reader = ArrayReader::open(r#"{"games":[{"url":"a"}"#.as_bytes(), "games").unwrap();
         assert_eq!(
             reader.next_element().unwrap().as_deref(),

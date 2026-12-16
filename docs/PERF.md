@@ -1,4 +1,4 @@
-# Performance report — `release`, 1920×1080
+# Performance report: `release`, 1920×1080
 
 All numbers below were produced by the scripted harness in `src/perf/harness.rs`
 running the production `App::draw` path in the release binary, on the same

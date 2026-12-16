@@ -2,8 +2,8 @@
 //!
 //! These live inside the binary crate (mounted from `src/main.rs` under
 //! `cfg(test)`) because the app has no library target. Each test drives the
-//! real production paths — the live game engine-event handler, the review
-//! pipeline, the queue runner, the sync driver and the engine worker — with
+//! real production paths (the live game engine-event handler, the review
+//! pipeline, the queue runner, the sync driver and the engine worker), with
 //! hostile inputs: crashes, truncated streams, stale ids, illegal premoves,
 //! mate scores, rate limits, profile mix-ups and a ten-thousand-game stream.
 

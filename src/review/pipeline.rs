@@ -510,7 +510,7 @@ impl ReviewRun {
     ///
     /// A game that ends in mate or stalemate leaves a final position with no
     /// legal move. Stockfish answers that with `info depth 0 score mate 0` and
-    /// `bestmove (none)` — no principal variation at all — so asking it would
+    /// `bestmove (none)` (no principal variation at all), so asking it would
     /// leave the pass waiting on a line that never comes. The position is
     /// decided by the rules instead: a mated side to move has no expectation
     /// left, and a stalemate is a draw.

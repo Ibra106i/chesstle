@@ -5,7 +5,7 @@
 //! keeps the deepest line it did follow, and a game that never enters it is
 //! reported as unidentified rather than guessed.
 //!
-//! The explorer reports what the player's own stored games did in a position —
+//! The explorer reports what the player's own stored games did in a position:
 //! real frequencies and real results, scoped to the active profile. It never
 //! presents an invented masters database.
 

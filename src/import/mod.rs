@@ -2,7 +2,7 @@
 //!
 //! Everything here is written so the same code runs three ways: inside the
 //! app's worker thread against the real network, in tests against a canned
-//! transport, and — because the importers stream — over an account far larger
+//! transport, and, because the importers stream, over an account far larger
 //! than memory should be asked to hold.
 //!
 //! Two rules shape the module:
@@ -283,7 +283,7 @@ impl PlayerResult {
             PlayerResult::Win => "Win",
             PlayerResult::Draw => "Draw",
             PlayerResult::Loss => "Loss",
-            PlayerResult::Unknown => "—",
+            PlayerResult::Unknown => "-",
         }
     }
 }

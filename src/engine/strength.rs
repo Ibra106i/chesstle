@@ -3,12 +3,12 @@
 //!
 //! Three bands, selected from the range the engine actually advertises:
 //!
-//! - **Beginner** — the reference is below the engine's minimum `UCI_Elo`.
+//! - **Beginner**: the reference is below the engine's minimum `UCI_Elo`.
 //!   A weakening layer runs a short MultiPV search and chooses among the
 //!   evaluated candidates, weighted by how much evaluation it gives away.
-//! - **Calibrated** — inside the range. The engine's own strength limiter
+//! - **Calibrated**: inside the range. The engine's own strength limiter
 //!   plays, so the bot's rating comes from the engine's published curve.
-//! - **Max** — above the range. Full strength, a larger transposition table
+//! - **Max**: above the range. Full strength, a larger transposition table
 //!   and more think time; the ladder labels it `Max` instead of inventing a
 //!   rating the engine cannot produce.
 //!
@@ -39,8 +39,8 @@ impl StrengthBand {
     ///
     /// `range` is what `EngineInfo::elo_range` discovered. When the engine
     /// advertises no `UCI_Elo` at all, the caller supplies its own weaken
-    /// floor and the band is `Beginner` below it and `Max` at or above it —
-    /// the engine cannot self-limit, so the layer has to do the work.
+    /// floor and the band is `Beginner` below it and `Max` at or above it.
+    /// The engine cannot self-limit, so the layer has to do the work.
     pub fn for_reference(reference: u32, range: Option<(i64, i64)>, weaken_floor: u32) -> Self {
         match range {
             Some((min, max)) => {

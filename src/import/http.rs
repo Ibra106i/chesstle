@@ -1,8 +1,8 @@
 //! The one place that talks to the network.
 //!
 //! The importers do not know about `ureq`; they ask a [`Transport`] for a
-//! response. That is what lets the whole import path — including rate-limit
-//! handling and streaming — run in tests with no network at all, and it is why
+//! response. That is what lets the whole import path, including rate-limit
+//! handling and streaming, run in tests with no network at all, and it is why
 //! a failed request is a typed error rather than a string from a library.
 
 use std::io::{BufRead, BufReader};

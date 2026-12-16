@@ -1,4 +1,4 @@
-//! Screen 12 — Theme Editor.
+//! Screen 12: Theme Editor.
 //!
 //! Edits the active theme's tokens in place and applies them to the running
 //! application immediately. Export writes the same JSON the importer validates,
@@ -115,7 +115,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                 widgets::text_field_sized(ui, &theme, &mut buf, "Theme name", false, 220.0);
                 if widgets::button(ui, &theme, "Save name", ButtonKind::Primary).clicked() {
                     if app.themes.active < 2 {
-                        app.toast("Shipped presets cannot be renamed — duplicate first", true);
+                        app.toast("Shipped presets cannot be renamed. Duplicate first", true);
                     } else {
                         let t = &mut app.themes.themes[app.themes.active];
                         t.name = buf.trim().to_string();

@@ -1,8 +1,8 @@
-//! Screen 5 — Accounts & Import.
+//! Screen 5: Accounts & Import.
 //!
 //! Four sections, in the reference's order: linked accounts, the importer's
 //! filters, the sync history, and the Lichess token. Everything on the screen
-//! is real state — an account row exists because a row exists in
+//! is real state: an account row exists because a row exists in
 //! `linked_accounts`, a history row because a sync actually ran, and a count
 //! because games were actually stored.
 //!
@@ -514,7 +514,7 @@ fn accounts_column(
         if let Some(existing) = linked_here {
             ui.label(
                 RichText::new(format!(
-                    "{} is linked as {}. One account per platform is allowed — remove it above to switch usernames. Your imported games are kept if you do.",
+                    "{} is linked as {}. One account per platform is allowed. Remove it above to switch usernames. Your imported games are kept if you do.",
                     existing.platform.label(),
                     existing.username
                 ))

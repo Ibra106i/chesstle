@@ -1,7 +1,7 @@
-//! Game Catalog — every Chess.com and Lichess game imported into this profile.
+//! Game Catalog: every Chess.com and Lichess game imported into this profile.
 //!
 //! The list is the player's own library: final position, both players, the
-//! result, the opening, the termination and — once a review exists — the
+//! result, the opening, the termination and, once a review exists, the
 //! accuracy. Nothing here is invented: every field is read from the stored
 //! game by [`crate::data::catalog`], the final board is replayed from the
 //! stored PGN once and cached, and a review is opened from storage rather than
@@ -1508,7 +1508,7 @@ fn paint_result_badge(painter: &egui::Painter, theme: &Theme, rect: Rect, row: &
         egui::StrokeKind::Inside,
     );
     let text = result_text(&row.result);
-    let shown = if text == "*" { "—" } else { text };
+    let shown = if text == "*" { "-" } else { text };
     painter.text(
         rect.center(),
         Align2::CENTER_CENTER,

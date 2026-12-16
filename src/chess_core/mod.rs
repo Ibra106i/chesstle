@@ -2,8 +2,8 @@
 //!
 //! All rules come from `shakmaty`: legal move generation, SAN, FEN, castling,
 //! en passant, promotion, insufficient material and Zobrist hashing. This
-//! module adds the things a game session needs on top of a bare position —
-//! an ordered history, threefold repetition, the fifty-move claim, PGN — and
+//! module adds the things a game session needs on top of a bare position:
+//! an ordered history, threefold repetition, the fifty-move claim, PGN, and
 //! the small conversions the board and the engine speak (square indices, UCI
 //! coordinates).
 //!

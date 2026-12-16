@@ -7,7 +7,7 @@
 //! same engine and settings is marked done instead of graded a second time.
 //!
 //! The runner does no I/O with the engine. Each [`QueueRunner::tick`] returns a
-//! [`QueueAction`] saying what the screen should do next — issue this search, or
+//! [`QueueAction`] saying what the screen should do next: issue this search, or
 //! stop the engine because the player paused. That keeps every decision here
 //! testable without a Stockfish process.
 //!

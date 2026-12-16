@@ -1,8 +1,8 @@
 //! The Game Catalog: every imported platform game for one profile, read in the
 //! shape the catalog screen lists it by.
 //!
-//! The query joins what the rest of the app already stores — the account the
-//! game came through, the latest completed review, the queue row — so the
+//! The query joins what the rest of the app already stores (the account the
+//! game came through, the latest completed review, the queue row), so the
 //! catalog never keeps a second copy of anything. What the platforms only put
 //! in the PGN header (termination, rating change, opening name) is read from
 //! the stored PGN here, once, when the rows are loaded.
@@ -97,7 +97,7 @@ impl CatalogRow {
             }
             (Some(tc), None) => tc,
             (None, Some(class)) => class.label().to_string(),
-            (None, None) => "—".into(),
+            (None, None) => "-".into(),
         }
     }
 
@@ -440,7 +440,7 @@ pub fn replay_final(pgn: &str) -> Option<Replay> {
     use shakmaty::Position;
     let games = crate::chess_core::parse_pgn(pgn).ok()?;
     let first = games.first()?;
-    // A document with no tags and no moves is not a game — the reader accepts
+    // A document with no tags and no moves is not a game: the reader accepts
     // arbitrary text as an empty movetext, so refuse it rather than drawing a
     // start position as if it were the final one.
     if first.sans.is_empty() && first.tags.is_empty() {

@@ -33,7 +33,7 @@ pub enum Mode {    /// The player is to move: legal moves only.
     ///
     /// A premove is a *pair of squares*, not a validated move. It is checked
     /// against the board when its turn comes, and discarded if it is not legal
-    /// then — which is the only honest way to handle a queued move.
+    /// then, which is the only honest way to handle a queued move.
     Premove { player: Color },
     /// Read-only: the game is over.
     Locked,

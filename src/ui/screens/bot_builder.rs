@@ -1,4 +1,4 @@
-//! Screen 8 — Custom Bot Builder.
+//! Screen 8: Custom Bot Builder.
 //!
 //! A bot is saved as a real row in this profile's `bots` table: the strength,
 //! the three rating columns, the style, the book and the leak all reach the

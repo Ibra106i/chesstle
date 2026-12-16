@@ -1,4 +1,4 @@
-//! Additional interface — Calibration Tool.
+//! Additional interface: Calibration Tool.
 //!
 //! Three things live here, all of them backed by real measurements:
 //!
@@ -1068,7 +1068,7 @@ fn anchor_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, la
                 let (games, bots) = (played_games, played_bots);
                 ui.label(
                     RichText::new(format!(
-                        "{games} finished games against {bots} {} — {MIN_GAMES_FOR_MEASUREMENT} are \
+                        "{games} finished games against {bots} {}: {MIN_GAMES_FOR_MEASUREMENT} are \
                          needed, and a sweep in either direction does not count.",
                         if bots == 1 { "bot" } else { "bots" }
                     ))

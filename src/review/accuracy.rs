@@ -16,7 +16,7 @@
 //!
 //! The game blend mixes the arithmetic and harmonic means of the move
 //! accuracies. The specification fixes the shape of that blend but not its
-//! weights, so they are constants here — harmonic-weighted, because a single
+//! weights, so they are constants here (harmonic-weighted, because a single
 //! blunder must dent the game score and an arithmetic mean would hide it.
 
 /// The constants behind both accuracy formulas.

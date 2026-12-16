@@ -1,8 +1,8 @@
 //! Chess.com's public API.
 //!
 //! Three endpoints matter: the archive list, one month of games, and the
-//! player's current ratings. A month is streamed element by element — see
-//! [`crate::import::json`] — so an archive never has to fit in memory.
+//! player's current ratings. A month is streamed element by element (see
+//! [`crate::import::json`]), so an archive never has to fit in memory.
 //!
 //! The API asks for serial requests and a descriptive agent, which is why the
 //! sync loop for this platform waits for each month before asking for the next.
@@ -271,7 +271,7 @@ fn player_rating(value: &Value, side: &str) -> Option<i64> {
 ///
 /// Chess.com names a draw by its cause (`agreed`, `repetition`, `stalemate`,
 /// `insufficient`, `50move`) as often as by the word "draw", and every other
-/// token — checkmated, resigned, timeout, abandoned — is a loss for that side.
+/// token (checkmated, resigned, timeout, abandoned) is a loss for that side.
 fn side_outcome(value: &Value, side: &str) -> Option<&'static str> {
     let text = side_result(value, side)?;
     Some(match text.as_str() {

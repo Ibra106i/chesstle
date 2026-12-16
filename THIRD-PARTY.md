@@ -10,13 +10,13 @@ from someone else, with the licence it arrives under.
 
 - Files: `assets/fonts/Inter-Regular.ttf`, `Inter-Medium.ttf`, `Inter-SemiBold.ttf`
 - Copyright: 2016-2024 Rasmus Andersson <https://rsms.me/inter/>
-- Licence: SIL Open Font License 1.1 — full text in `assets/fonts/licenses/OFL-1.1.txt`
+- Licence: SIL Open Font License 1.1: full text in `assets/fonts/licenses/OFL-1.1.txt`
 
 ### JetBrains Mono
 
 - Files: `assets/fonts/JetBrainsMono-Regular.ttf`, `JetBrainsMono-Medium.ttf`
 - Copyright: 2019-2023 The JetBrains Mono Project Authors <https://www.jetbrains.com/lp/mono/>
-- Licence: SIL Open Font License 1.1 — full text in `assets/fonts/licenses/OFL-1.1.txt`
+- Licence: SIL Open Font License 1.1: full text in `assets/fonts/licenses/OFL-1.1.txt`
 
 The OFL permits bundling these fonts with the application and embedding them in
 the binary, provided the fonts are not sold on their own and the copyright and
@@ -29,7 +29,7 @@ directory, so they ship with every source release and installer.
 - Author: Colin M.L. Burnett
 - Source: the `pychess` Debian package, which ships the Cburnett set used by
   XBoard, GNOME Chess and Lichess
-- Licence: GPL-3.0-or-later — compatible with this application's GPL-3.0
+- Licence: GPL-3.0-or-later: compatible with this application's GPL-3.0
 - The SVGs are embedded in the binary with `include_str!` and rasterised at
   runtime by resvg; no artwork is fetched at run time.
 

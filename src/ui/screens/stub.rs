@@ -129,7 +129,7 @@ impl Spec {
                 detail: "Courses are ZIP archives with a manifest, annotated PGN, quizzes and assets. The format is defined with the course engine in Step 9.",
                 panels: &[
                     ("Lessons", "Read, watch, find the move, play it out, quiz."),
-                    ("Export", "No absolute asset paths — archives open on any platform."),
+                    ("Export", "No absolute asset paths: archives open on any platform."),
                 ],
                 action: None,
             },

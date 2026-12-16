@@ -1,4 +1,4 @@
-//! Screen 1 — Home dashboard.
+//! Screen 1: Home dashboard.
 //!
 //! The reference layout is a hero band, a right rail (daily puzzle, review,
 //! training) and a recent-games list. Every figure here comes from the

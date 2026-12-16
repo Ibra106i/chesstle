@@ -256,7 +256,7 @@ impl Db {
     }
 
     /// Removes a profile and everything scoped to it. Callers must confirm with
-    /// the user first — this is destructive.
+    /// the user first; this is destructive.
     pub fn delete_profile(&self, id: i64) -> Result<()> {
         anyhow::ensure!(self.profile_count()? > 1, "At least one profile must remain");
         self.conn.execute("DELETE FROM profiles WHERE id = ?1", params![id])?;
@@ -1230,8 +1230,8 @@ ALTER TABLE review_moves ADD COLUMN accuracy REAL;
 
 /// Days since 1970-01-01 for a civil date (Howard Hinnant's algorithm).
 ///
-/// Both platforms give dates in text — `2024.03.02` in a PGN header, or a year
-/// and month in a Chess.com archive path — and both importers need the same
+/// Both platforms give dates in text (the `2024.03.02` form in a PGN header,
+/// or a year and month in a Chess.com archive path), and both importers need the same
 /// conversion, so it lives here rather than being written twice.
 pub fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let y = year - i64::from(month <= 2);
