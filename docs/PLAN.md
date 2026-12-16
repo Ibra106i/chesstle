@@ -1,0 +1,305 @@
+# Chesstle implementation plan: remaining phases
+
+Status: active. Baseline commit `e6cd06b`, 420 tests passing, 0 ignored,
+`cargo clippy --all-targets -- -D warnings` clean, `python3 scripts/design_lint.py`
+clean. Earlier phases (Steps 1 to 7 and the Game Catalog addendum) are complete
+and recorded in `docs/AUDIT.md` and `docs/DECISIONS.md` (D1 to D80).
+
+This document is the single plan for the work that remains. It covers
+Step 8/12 (F28 to F31) in executable detail and keeps a reserved section for
+Phase 3 (Steps 9 to 12, F32 to F55), whose specification text is not present in
+`PROMPT-BUNDLE.txt` and must be supplied before those features are built.
+
+## 1. Scope and hard constraints
+
+### 1.1 Spec coverage
+
+| Phase | Features | Status |
+| --- | --- | --- |
+| Steps 1 to 7 | F1 to F27 | Complete and audited |
+| Game Catalog addendum | catalog, one account per platform | Complete |
+| Design pass | patterns 1 to 20, lint gate, Terms, Privacy | Complete |
+| Step 8/12 | F28 to F31, Screen 6 | This plan |
+| Steps 9 to 12 | F32 to F55 (puzzles, training, courses, pathway, mistake puzzles) | Blocked on missing spec text |
+
+`PROMPT-BUNDLE.txt` ends at the Step 8 acceptance criteria and explicitly notes
+that Steps 9 to 12 were not supplied. The route shells for Puzzles, Training,
+Learning Home, Pathway Map, Course Creator and Lesson Player stay honest shells
+until that text arrives. No feature details for F32 to F55 are inferred.
+
+### 1.2 Rules that every work package must keep
+
+1. Every displayed figure is derived from persisted rows (`games`, `reviews`,
+   `review_moves`, `account_ratings`, `profiles`) or from replaying stored PGN.
+   No fabricated values, no random demo numbers in normal runs, no invented
+   masters data.
+2. Empty and insufficient-data states explain what is needed. A missing series
+   is omitted with a reason, never padded or estimated.
+3. Rating series from different platforms are never merged into one unlabeled
+   line. The selected source is named on the chart and in the table.
+4. Each change is committed separately, keeps existing tests passing without
+   weakening them, and appends its decision to `docs/DECISIONS.md` (next free
+   IDs start after D80).
+5. Design gate: `python3 scripts/design_lint.py` must exit 0. No em dashes or
+   sentence en dashes in code, docs or copy; no pictographs or emoji; no pure
+   white; no gradients, glow, shadows or hover/visibility animation; radius
+   scale 0/2/4/6/8 only; no neon tokens; plain descriptive copy. Charts use
+   neutral `text` / `text_dim` / `glass_border` tokens, with `good` / `warn` /
+   `bad` only for semantic results. Accent stays on primary actions, focus and
+   selection.
+6. Chart values must also be available as text: every chart card renders an
+   accessible summary and a expandable or adjacent data table built from the
+   same serialisable points. Interactive controls are normal egui focusable
+   widgets, not pointer-only painted hot zones. Arrow/Enter/Space/Tab
+   navigation works on filters, weakness rows and `Open in review` actions.
+7. Blocking database and PGN work runs through `Db` queries and existing
+   `App::db_job` worker pattern, never on the interface thread inside draw.
+   Follow `ui_thread_guard!` rules.
+8. No ignored tests (`D57`). No blanket `#[allow]` (`D56`). Targeted
+   allowances need a one-line reason at the site.
+9. Local app data is not deleted or reset by these work packages.
+
+## 2. Data model decisions
+
+### 2.1 Review themes persistence (schema V7)
+
+`review_moves` currently stores classification, centipawns, win loss, accuracy,
+best move and the joined comment, but the structured `commentary::Theme`
+observations computed at review time are dropped. The weakness report needs
+real theme counts, and re-parsing comment prose would be brittle.
+
+Decision: bump `SCHEMA_VERSION` to 7 and add `themes TEXT` to `review_moves`
+through a `V7` migration. The column stores comma-separated stable theme keys
+in priority order, derived from `commentary::Note.observations`. Add
+`Theme::key()` and `Theme::from_key()` beside `Theme::label()`. Thread
+`themes: Option<&str>` through `ReviewMoveInput`, persist and read it in
+`save_review` / `review_moves`, and expose `StoredReviewMove.themes: Vec<Theme>`.
+Rows saved before V7 read as an empty list; the weakness report marks them as
+"no theme data stored" instead of guessing from comments.
+
+Writers to update: `src/review/pipeline.rs` (`ReviewRun::persist`),
+`src/review/coach.rs` test helper, `src/ui/screens/live_game.rs` live coach
+persistence, `src/data/demo.rs`, `src/data/mod.rs` tests, and the
+`StoredReviewMove` test literal in `src/ui/screens/game_review.rs`. All
+constructors are covered by tests that save and reload themes.
+
+### 2.2 Local game metadata
+
+`Db::save_game` inserts `platform = 'local'` rows but leaves the V4 columns
+`time_class` and `player_colour` NULL. Insights must show White/Black
+performance and performance by time control for in-app games too.
+
+Decision: extend `NewGame` with `time_class: Option<&str>` and
+`player_colour: Option<&str>` and write both columns in `save_game`. The live
+game save path fills them from `LiveGameState` and its `TimeControl`; imported
+rows already populate them. Existing constructors in tests and `demo.rs` are
+updated with explicit values or `None`. Games whose metadata is genuinely
+unknown stay unknown and are grouped under "Unknown" with an explanation.
+
+### 2.3 Phase split for accuracy and endgame types
+
+Phase accuracy must use actual reviewed moves and stored positions. The
+analytics layer replays the stored PGN once per reviewed game with
+`chess_core` / `shakmaty` and assigns each ply:
+
+- Opening: plies inside the shipped ECO theory depth returned by
+  `learn::options::theory_depth(&ucis)`, with a minimum of the first 8 plies
+  when no shipped line is followed, capped at the game's length.
+- Endgame: after the first ply where neither side has a queen and the combined
+  non-pawn, non-king material is at or below 12 points (Q=9, R=5, B/N=3).
+- Middlegame: every ply between the opening boundary and the endgame boundary.
+
+Only moves the active profile actually played (ply parity from `player_colour`,
+with a clear fallback for rows without a stored colour) contribute to player
+phase accuracy. Ending phase accuracy is the mean of stored per-move accuracy
+values; when a move has no accuracy value it is excluded and the sample count
+is shown. The same replay classifies each game's endgame material signature as
+Pawn, Rook, Minor piece, Queen or Mixed. The split is stated in the Insights
+UI and in `docs/DECISIONS.md`.
+
+### 2.4 Opening repertoire metrics
+
+For each player-colour repertoire view, group the filtered games by recognised
+opening name (`learn::options::identify` over the stored PGN move order, with
+the stored `games.opening` column as fallback label):
+
+- games played, score (wins plus half draws divided by games), average player
+  accuracy from stored reviews;
+- first move that leaves theory: first player move at or after
+  `theory_depth` that is not covered by a shipped line, with SAN and ply;
+- first move where evaluation begins to fall: first player move whose stored
+  classification is Inaccuracy, Mistake, Miss or Blunder, or when that row has
+  no classification, the first player move with stored `win_loss >= 0.05`; SAN
+  and ply are kept. When no reviewed moves exist the field says "not reviewed".
+
+The local opening tree means the shipped ECO table plus the profile's stored
+games, matching `src/learn/options.rs`. No external opening database is added.
+
+### 2.5 Weakness report sources
+
+Each weakness bucket carries source references that resolve to a stored game
+and ply, never to synthetic examples:
+
+| Bucket | Source |
+| --- | --- |
+| Most common mistakes | `review_moves.classification` on player problem moves, count plus total `win_loss` |
+| Tactical themes missed | V7 `review_moves.themes` themes on player problem moves |
+| Endgame types | phase replay material signature plus player results and problem moves in those games |
+| Time-trouble performance | PGN `Termination` timeout labels from stored games, plus stored `TimeTrouble` themes when present; otherwise an explicit empty state naming the missing clock data |
+| Accuracy by phase | section 2.3 computation |
+| Recurring positional weaknesses | positional themes (WeakKing, DoubledPawns, IsolatedPawn, PassedPawn, BadBishop, OpenFile, DevelopmentLead) from V7 themes on player problem moves |
+
+Every row exposes at least one source `(game_id, ply)` and the UI turns it
+into an `Open in review` action.
+
+### 2.6 Practice My Mistakes interface (F31)
+
+The Insights screen builds a `MistakePracticeRequest` from actual stored player
+problem moves in the current filter: ordered by win loss descending, capped at
+a documented constant (for example 30), each item carrying game id, ply, SAN,
+classification and primary theme. A pending request lives on `App`
+(`mistake_request: Option<MistakePracticeRequest>`), and the Insights entry
+point sets it and navigates to `Route::Puzzles`. The Puzzles shell renders the
+prepared session summary (count, source games, themes) and states that the
+solving session arrives with Step 11 F54. Step 11 replaces the shell body
+without changing the Insights button or the request type. When no reviewed
+problem moves exist the button explains what is needed and stays disabled.
+
+## 3. Public interfaces and file ownership
+
+Work packages are split so concurrent agents never edit the same file. Each
+agent leaves changes uncommitted for review; commits are made one package at a
+time after tests and lint pass.
+
+### 3.1 WP0 Foundation (subagent A)
+
+Owns: `src/data/mod.rs`, `src/review/commentary.rs`, `src/review/pipeline.rs`,
+`src/review/coach.rs`, `src/data/demo.rs`, `src/ui/screens/live_game.rs`,
+`src/ui/screens/game_review.rs` (only the `StoredReviewMove` test literal).
+
+Deliverables: section 2.1 and 2.2, schema V7, tests covering migration from
+V6, theme round-trip and replacement on re-save, local game metadata fields,
+and all existing tests still green.
+
+### 3.2 WP1 Analytics engine (subagent B)
+
+Owns: new `src/data/analytics.rs` and its module tests. The `pub mod analytics;`
+registration in `src/data/mod.rs` is added before launch and is not edited by B.
+
+Deliverables: read-only queries and aggregation for F28 to F31 over the active
+profile:
+
+- filter types (`PlatformFilter::{Combined, ChessCom, Lichess, InApp}`,
+  inclusive `DateRange` over `COALESCE(played_at, imported_at)`, active profile);
+- overall totals, win/draw/loss breakdown, White/Black split, time-control
+  split, opening split;
+- rating history series per platform and category from `account_ratings` plus
+  labeled in-app series when rated local rows exist; combined view keeps
+  ratings unmerged;
+- per-reviewed-game accuracy trend and phase accuracy;
+- weakness report with source refs for every bucket;
+- White and Black repertoire views with theory exit and evaluation-fall moves;
+- mistake source list and `MistakePracticeRequest`.
+
+All aggregate types are public, `Clone + Debug + PartialEq` where practical,
+serialisable to plain text tables, and documented. Tests use in-memory DB
+fixtures covering platform filtering, date boundaries, empty states, profile
+isolation, phase split, source references and no cross-platform rating mixing.
+
+### 3.3 WP2 Review deep link (subagent C)
+
+Owns: `src/ui/screens/game_review.rs` excluding the WP0 literal, which lands
+before this package starts.
+
+Deliverables: `ReviewScreen::open_at(app, game_id, ply)` plus a
+`jump_to_ply: Option<usize>` field applied when the stored view or run view
+becomes available, clamped to `last_ply`, clearing autoplay and board state.
+Tests prove clicking a weakness source navigates to `Route::GameReview` with
+the selected game and ply, including clamp beyond the last ply. Keyboard and
+focus handling remains standard egui button activation.
+
+### 3.4 WP3 Insights screen and charts (subagent D)
+
+Owns: new `src/ui/screens/insights.rs` (charts may live inside this file or in
+new files under `src/ui/screens/insights/`), `src/ui/mod.rs` only if a new
+shared chart module is added, `src/ui/screens/mod.rs`, `src/app/mod.rs`
+(`insights: InsightsUi`, `mistake_request`, test support, profile switch
+invalidation), `src/app/shell.rs` (route dispatch), `src/ui/screens/stub.rs`
+(remove Insights from the shell and update its test expectations).
+
+Depends on WP1 and WP2 APIs. Deliverables: full Screen 6 layout matching the
+reference structure, platform toggle, date range presets plus custom range,
+profile label and active-profile scoping, stat cards and charts for rating
+history, accuracy trend, win/loss, White/Black, time control, openings, phase
+accuracy, weakness report with source links, White/Black repertoire views, and
+the prominent Practice My Mistakes entry. Charts are custom egui painter
+drawings with flat theme tokens, no gradients or animations, keyboard reachable
+controls, text summaries and data tables, loading and error states, empty
+states naming the missing data. Add focused tests for state, filtering,
+navigation and mistake request handoff. Remove stale Insights stub copy and
+keep the stub spec test passing for remaining routes.
+
+### 3.5 WP4 Verification and documentation (subagent E and main agent)
+
+Owns: `docs/DECISIONS.md` additions, `docs/AUDIT.md` Step 8 section,
+`docs/PLAN.md` status updates, `tests/adversarial/` additions if needed.
+Verification: `cargo test --bin chess-trainer` (0 ignored),
+`cargo clippy --all-targets -- -D warnings`, `python3 scripts/design_lint.py`,
+release build, targeted headless screenshots if feasible, and an end-to-end
+fixture check against a scratch database. Decisions D81+ are recorded as each
+package lands; the final verification commit records exact counts and any
+honest limits.
+
+## 4. Execution order
+
+1. Write this plan and register the analytics module hook.
+2. Launch WP0 foundation, review and commit after tests.
+3. Launch WP1 analytics and WP2 deep link in parallel, review and commit.
+4. Launch WP3 Insights UI against the merged APIs, review and commit.
+5. Run WP4 verification, design lint, clippy, full test suite and docs.
+6. Report Step 8 status to the owner and request the missing Steps 9 to 12 spec
+   text before starting Phase 3.
+
+## 5. Acceptance map for Step 8
+
+| Requirement | Covered by | Evidence |
+| --- | --- | --- |
+| F28 stat cards: rating history, accuracy trend, win/loss, White, Black, time control, opening | WP1 queries, WP3 cards and charts | Analytics unit tests plus screen state tests |
+| Platform toggle Chess.com, Lichess, in-app, combined | WP1 `PlatformFilter`, WP3 segmented control | Filter tests including local games |
+| Profile and date filtering on every chart | WP1 profile scoping and `DateRange`, WP3 controls | Date boundary and profile isolation tests |
+| Genuine records only, empty states | WP1 queries and WP3 empty states | No synthetic data; empty DB tests |
+| Rating history never mixes platforms unlabeled | WP1 series separation, WP3 source label | Test that combined rating series stay unmerged |
+| Phase accuracy from actual reviewed moves | WP1 replay phase split | Fixture with known phases and stored accuracy |
+| F29 weakness report with game/position links | WP1 weakness sources, WP2 deep link, WP3 buttons | Navigation test sets route, game id and ply |
+| F29 time-trouble and positional weaknesses | WP1 timeout/theme aggregation | Fixture test and empty state test |
+| F30 White/Black repertoire views | WP1 repertoire report, WP3 tabs | Tests for both colours, score, accuracy, exits and declines |
+| F31 Practice My Mistakes entry | WP1 request type, WP3 entry point, App request, Puzzles shell summary | Test of request contents and navigation; documented Step 11 seam |
+| Accessibility and keyboard | WP3 standard widgets, chart summaries and tables | Focus/keyboard tests where headless egui supports them; manual note |
+| Design gate and docs | all packages plus WP4 | design_lint 0, clippy clean, full tests, D81+ |
+
+## 6. Phase 3 reserve: Steps 9 to 12 (F32 to F55)
+
+Not planned in detail because the specification text is missing from
+`PROMPT-BUNDLE.txt`. Known anchors only: Puzzles shell references F32, F33,
+F43 in Steps 10 and 12; Training shell references F39 to F41, F34, F45 in
+Steps 9 and 10; Pathway Map references F51 to F55 in Step 11, with F54 as the
+personalised mistake-puzzle consumer of the F31 request. When the owner
+supplies Steps 9 to 12, append a full work package breakdown here before any
+implementation begins. The interfaces from section 2.6 are the only Phase 3
+contract created ahead of that text.
+
+## 7. Risks and honest limits
+
+- Ratings for in-app games may not exist in stored rows; the rating card shows
+  a named empty state instead of inventing an in-app rating series.
+- Time-trouble analysis depends on persisted clock/timeout data. Stored
+  timeout terminations are genuine and usable; per-move clock pressure is
+  reported only where stored theme data exists, with an explicit explanation
+  otherwise.
+- Existing reviews created before V7 have no stored themes; the weakness report
+  marks them as missing theme data until re-reviewed.
+- Full live engine review of a large 600+ game library is still expensive and
+  is not run as part of test verification; fixtures cover aggregation, while
+  the real review pipeline is covered by existing tests and stored passes.
+- Visual quality of the new charts and layouts still needs an owner or release
+  screenshot pass; headless tests verify state and data, not pixel judgement.
