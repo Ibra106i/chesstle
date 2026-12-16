@@ -760,7 +760,7 @@ fn controls_card(
             RichText::new(if active {
                 "Applies to the next batch: a running batch keeps the settings it started with."
             } else {
-                "Low-CPU runs one engine thread, so the machine stays usable. The depth cap is stored in the review's settings, so it is a different pass, not a pretend match."
+                "Low-CPU runs one engine thread, so the machine stays usable. The depth cap is stored in the review's settings, so the pass is recorded separately."
             })
             .font(FontId::proportional(11.0))
             .color(theme.text_dim.c()),

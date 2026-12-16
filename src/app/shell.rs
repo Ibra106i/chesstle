@@ -326,7 +326,7 @@ fn draw_sidebar(app: &mut App, ui: &mut egui::Ui) {
                             .color(theme.text.c()),
                     );
                     ui.label(
-                        RichText::new("Grandmaster Salon")
+                        RichText::new("Chess trainer")
                             .font(FontId::proportional(10.5))
                             .color(theme.text_dim.c()),
                     );

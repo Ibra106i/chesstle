@@ -374,7 +374,7 @@ fn preview(theme: &Theme, pieces: &mut PieceArt, ui: &mut egui::Ui) {
         widgets::section_label(ui, theme, "Live preview");
         ui.add_space(10.0);
         ui.label(
-            RichText::new("Quiet precision")
+            RichText::new("Theme preview")
                 .font(fonts::heading(19.0))
                 .color(theme.text.c()),
         );

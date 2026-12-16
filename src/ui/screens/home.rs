@@ -23,7 +23,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         ui,
         &theme,
         &format!("Welcome back, {name}"),
-        "Your salon is ready. Play, review, and train from one place.",
+        "Play, review and train from one place.",
         |ui| {
             if widgets::button_with_icon(ui, &theme, "play", "New game", ButtonKind::Primary).clicked() {
                 app.navigate(Route::LiveGame, ui.ctx());
@@ -72,10 +72,10 @@ fn hero(app: &mut App, ui: &mut egui::Ui) {
         );
         crate::assets::icons::paint(ui, "route-live-game", mark, theme.accent.with_alpha(16));
 
-        widgets::section_label(ui, &theme, "Salon ready");
+        widgets::section_label(ui, &theme, "Start here");
         ui.add_space(8.0);
         ui.label(
-            RichText::new("Command the board\nin quiet precision.")
+            RichText::new("Play a game or review\nyour last one.")
                 .font(fonts::heading(30.0))
                 .color(theme.text.c()),
         );

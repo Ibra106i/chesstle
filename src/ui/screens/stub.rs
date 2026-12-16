@@ -74,7 +74,7 @@ impl Spec {
                 status: "needs reviews",
                 feature: "Statistics",
                 step: "F28–F31 arrive in Step 8",
-                detail: "Every figure is a query over stored games and reviews. With an empty database the dashboard shows an empty state rather than sample charts.",
+                detail: "Every figure is a query over stored games and reviews. With an empty database the dashboard shows an empty state.",
                 panels: &[
                     ("Phase accuracy", "Opening, middlegame and endgame accuracy separately."),
                     ("Weakness report", "Tactical themes and endgame types costing the most points."),
