@@ -3432,20 +3432,12 @@ pub(crate) mod test_support {
         state.board.premove
     }
 
-    pub(crate) fn apply_uci_move(state: &mut LiveGameState, uci: &str) -> Result<SoundKind, String> {
-        state.apply_uci_move(uci, false)
-    }
-
     pub(crate) fn takeback(state: &mut LiveGameState) -> Result<(), String> {
         state.takeback()
     }
 
     pub(crate) fn marks_count(state: &LiveGameState) -> usize {
         state.marks.len()
-    }
-
-    pub(crate) fn last_eval_white(state: &LiveGameState) -> Option<i32> {
-        state.last_eval_white
     }
 
     pub(crate) fn score_text(score: Score, to_move: Color) -> String {

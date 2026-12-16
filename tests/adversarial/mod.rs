@@ -784,7 +784,7 @@ fn mate_scores_convert_to_exact_one_and_zero_and_stalemate_is_settled_by_rules()
     let mut stale = ReviewRun::from_pgn(10, stale_pgn, ReviewConfig::default()).unwrap();
     assert_eq!(stale.positions(), 2);
     stale.attach_engine(stockfish_info());
-    let request = stale.next_request().expect("the first position is searched");
+    stale.next_request().expect("the first position is searched");
     stale.began(77);
     let mut info = SearchInfo {
         depth: 18,
@@ -1344,6 +1344,32 @@ fn process_rss_bytes() -> Option<u64> {
 
 #[test]
 fn ten_thousand_streamed_games_import_with_flat_memory() {
+    // The import itself is run in a fresh child process: this test process has
+    // already been through the engine tests, and the allocator keeps freed
+    // pages from those, so a same-process RSS delta measures heap retention
+    // rather than what the streamer holds. The budget and the workload are
+    // identical in the child.
+    const CHILD_ENV: &str = "CHESSTLE_ADV_10K_MEASURE";
+    if std::env::var_os(CHILD_ENV).is_none() {
+        let exe = std::env::current_exe().expect("locate the test binary");
+        let output = std::process::Command::new(exe)
+            .args([
+                "adversarial::ten_thousand_streamed_games_import_with_flat_memory",
+                "--exact",
+                "--test-threads=1",
+                "--nocapture",
+            ])
+            .env(CHILD_ENV, "1")
+            .output()
+            .expect("start the isolated import process");
+        assert!(
+            output.status.success(),
+            "the isolated 10k import exceeded its memory budget:\n--- stdout ---\n{}\n--- stderr ---\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
     let base = std::env::temp_dir().join(format!(
         "chesstle-adversarial-10k-{}.sqlite",
         std::process::id()
@@ -1351,7 +1377,7 @@ fn ten_thousand_streamed_games_import_with_flat_memory() {
     for suffix in ["", "-wal", "-shm"] {
         let _ = std::fs::remove_file(format!("{}{suffix}", base.display()));
     }
-    let mut db = Db::open(&base).unwrap();
+    let db = Db::open(&base).unwrap();
     let profile = db.create_profile("Player", "").unwrap();
     let account = db.link_account(profile, Platform::Lichess, "Player").unwrap();
     let transport = StreamTransport {
