@@ -58,7 +58,7 @@ fn main() -> eframe::Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size(size)
             .with_min_inner_size([1080.0, 700.0])
-            .with_title("Chess Trainer"),
+            .with_title("Chesstle"),
         renderer: eframe::Renderer::Glow,
         // egui already feathers its own 2D shapes; MSAA quadruples the swap
         // chain cost for no visible gain. The UI uses no depth or stencil.
@@ -75,7 +75,7 @@ fn main() -> eframe::Result<()> {
     };
 
     eframe::run_native(
-        "Chess Trainer",
+        "Chesstle",
         options,
         Box::new(|cc| match app::App::boot(cc) {
             Ok(app) => Ok(Box::new(app) as Box<dyn eframe::App>),

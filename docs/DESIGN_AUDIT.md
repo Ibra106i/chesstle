@@ -70,7 +70,23 @@ Glass-dominant screens BEFORE: 22 of 22 captures (every capture's content
 area is dominated by translucent glass cards; counted from the screenshot
 sets above; see AFTER section for the post-fix count).
 
-## Icon swaps
+## Icon swaps (Pattern 2)
 
-Recorded when the bespoke icon set lands (Pattern 2 commit) and summarised in
-the final AFTER report.
+The bespoke set lives in `assets/icons/` (28 SVGs on a 24 px grid, 1.75 stroke,
+round caps/joins, duotone accents) and is loaded by `src/assets/icons.rs`.
+
+| Before | After |
+|---|---|
+| Brand chess-queen glyph | `brand.svg` crown motif |
+| Sidebar route `Mark` painter (18 geometric shapes) | `route-*.svg` per route (rook, ladder, knight, board+magnifier, link, bars, jigsaw, robot, cap, gear, half-disc, book, nodes, pencil, play frame, target, stack, catalog) |
+| `▶` New game | `play.svg` in `button_with_icon` |
+| `⇅` profile switch | `swap.svg` |
+| `◐` theme toggle | `route-theme-editor.svg` |
+| `⇄` Sync games | `sync.svg` |
+| `♞` hero watermark | `route-live-game.svg` at low accent alpha |
+| `→` Solve puzzle / Go to Learn | `arrow-right.svg` with plain labels |
+| `⇅` Flip (Live Game) | `flip.svg` with plain label |
+| `⏮ ◀ ▶ ⏭` review transport (two locations) | `skip-back` / `step-back` / `step-forward` / `skip-forward` icon buttons with tooltips |
+
+Textual arrows inside sentences, shortcut labels and docs remain for Pattern 7
+and Pattern 9.

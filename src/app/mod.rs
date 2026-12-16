@@ -509,6 +509,7 @@ impl App {
     /// Build the full application against a bare egui context. Shared by
     /// eframe boot and the scripted performance harness.
     pub fn build(egui_ctx: &egui::Context) -> Result<Self> {
+        crate::assets::icons::prewarm(egui_ctx);
         let db_path = data_dir().join("chess-trainer.sqlite");
         info!("database at {}", db_path.display());
         let mut db = Db::open(&db_path)?;

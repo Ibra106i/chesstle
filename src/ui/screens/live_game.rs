@@ -969,7 +969,7 @@ fn board_card(
                 if widgets::button(ui, theme, "Reset", ButtonKind::Ghost).clicked() {
                     reset_pending = true;
                 }
-                if widgets::button(ui, theme, "⇅ Flip", ButtonKind::Ghost).clicked() {
+                if widgets::button_with_icon(ui, theme, "flip", "Flip", ButtonKind::Ghost).clicked() {
                     flip_now = true;
                 }
             });

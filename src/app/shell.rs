@@ -313,16 +313,15 @@ fn draw_sidebar(app: &mut App, ui: &mut egui::Ui) {
                     Stroke::new(1.0, theme.accent.with_alpha(120)),
                     egui::StrokeKind::Inside,
                 );
-                ui.painter().text(
-                    r.center(),
-                    Align2::CENTER_CENTER,
-                    "♛",
-                    fonts::heading(18.0),
+                crate::assets::icons::paint(
+                    ui,
+                    "brand",
+                    egui::Rect::from_center_size(r.center(), vec2(22.0, 22.0)),
                     theme.accent.c(),
                 );
                 ui.vertical(|ui| {
                     ui.label(
-                        RichText::new("Chess Trainer")
+                        RichText::new("Chesstle")
                             .font(fonts::heading(15.0))
                             .color(theme.text.c()),
                     );
@@ -368,7 +367,7 @@ fn draw_sidebar(app: &mut App, ui: &mut egui::Ui) {
                 });
 
             ui.add_space(6.0);
-            if widgets::button(ui, &theme, "▶  New game", ButtonKind::Primary).clicked() {
+            if widgets::button_with_icon(ui, &theme, "play", "New game", ButtonKind::Primary).clicked() {
                 app.open_game_setup(app.opponent.clone(), ui.ctx());
             }
             ui.add_space(6.0);
@@ -409,11 +408,13 @@ fn draw_sidebar(app: &mut App, ui: &mut egui::Ui) {
                     FontId::proportional(10.5),
                     theme.text_dim.c(),
                 );
-                ui.painter().text(
-                    egui::pos2(rect.right() - 14.0, rect.center().y),
-                    Align2::CENTER_CENTER,
-                    "⇅",
-                    fonts::heading(13.0),
+                crate::assets::icons::paint(
+                    ui,
+                    "swap",
+                    egui::Rect::from_center_size(
+                        egui::pos2(rect.right() - 16.0, rect.center().y),
+                        vec2(16.0, 16.0),
+                    ),
                     theme.text_dim.c(),
                 );
                 if resp.clicked() {
@@ -452,9 +453,9 @@ fn nav_item(app: &mut App, ui: &mut egui::Ui, route: Route, compact: bool) {    
     let fg = if selected { theme.accent.c() } else { theme.text_dim.c() };
     let icon_rect = egui::Rect::from_center_size(
         rect.min + vec2(22.0, h / 2.0),
-        vec2(13.0, 13.0),
+        vec2(16.0, 16.0),
     );
-    paint_mark(ui, icon_rect, mark_for(route), fg);
+    crate::assets::icons::paint(ui, route_icon(route), icon_rect, fg);
     ui.painter().text(
         rect.min + vec2(38.0, h / 2.0),
         Align2::LEFT_CENTER,
@@ -531,7 +532,7 @@ fn draw_topbar(app: &mut App, ui: &mut egui::Ui) {
                     // Theme quick toggle between the two presets.
                     let current = app.themes.active;
                     let label = app.theme().name.clone();
-                    if widgets::button(ui, &theme, &format!("◐ {label}"), ButtonKind::Secondary).clicked() {
+                    if widgets::button_with_icon(ui, &theme, "route-theme-editor", &label, ButtonKind::Secondary).clicked() {
                         let next = (current + 1) % app.themes.themes.len();
                         app.themes.set_active(next);
                         app.themes.apply(ui.ctx());
@@ -826,231 +827,27 @@ pub fn page_header(
     ui.add_space(18.0);
 }
 
-/// Painted navigation marks. Chosen over unicode glyphs so every route renders
-/// identically on every platform and font set.
-#[derive(Clone, Copy)]
-enum Mark {
-    Diamond,
-    Triangle,
-    CircleDot,
-    Square,
-    Chevrons,
-    Bars,
-    FilledDiamond,
-    Plus,
-    Grid,
-    Ring,
-    HalfRing,
-    Lines,
-    Graph,
-    Pencil,
-    Play,
-    Target,
-    Stack,
-    Shelf,
-}
-
-fn mark_for(route: Route) -> Mark {
+/// The bespoke route icon for each screen.
+fn route_icon(route: Route) -> &'static str {
     match route {
-        Route::Home => Mark::FilledDiamond,
-        Route::BotLadder => Mark::Triangle,
-        Route::LiveGame => Mark::CircleDot,
-        Route::GameReview => Mark::Square,
-        Route::Accounts => Mark::Chevrons,
-        Route::Insights => Mark::Bars,
-        Route::Puzzles => Mark::Diamond,
-        Route::BotBuilder => Mark::Plus,
-        Route::Training => Mark::Grid,
-        Route::Settings => Mark::Ring,
-        Route::LiveGameWood => Mark::CircleDot,
-        Route::ThemeEditor => Mark::HalfRing,
-        Route::LearnHome => Mark::Lines,
-        Route::PathwayMap => Mark::Graph,
-        Route::CourseCreator => Mark::Pencil,
-        Route::LessonPlayer => Mark::Play,
-        Route::Calibration => Mark::Target,
-        Route::ReviewQueue => Mark::Stack,
-        Route::GameCatalog => Mark::Shelf,
+        Route::Home => "route-home",
+        Route::BotLadder => "route-bot-ladder",
+        Route::LiveGame => "route-live-game",
+        Route::GameReview => "route-game-review",
+        Route::Accounts => "route-accounts",
+        Route::Insights => "route-insights",
+        Route::Puzzles => "route-puzzles",
+        Route::BotBuilder => "route-bot-builder",
+        Route::Training => "route-training",
+        Route::Settings => "route-settings",
+        Route::LiveGameWood => "route-live-game",
+        Route::ThemeEditor => "route-theme-editor",
+        Route::LearnHome => "route-learn",
+        Route::PathwayMap => "route-pathway",
+        Route::CourseCreator => "route-course-creator",
+        Route::LessonPlayer => "route-lesson",
+        Route::Calibration => "route-calibration",
+        Route::ReviewQueue => "route-review-queue",
+        Route::GameCatalog => "route-game-catalog",
     }
 }
-
-fn paint_mark(ui: &egui::Ui, r: egui::Rect, mark: Mark, colour: egui::Color32) {
-    let p = ui.painter();
-    let stroke = Stroke::new(1.3, colour);
-    let c = r.center();
-    let h = r.width() / 2.0;
-    match mark {
-        Mark::Diamond => {
-            p.add(egui::Shape::closed_line(
-                vec![
-                    egui::pos2(c.x, c.y - h),
-                    egui::pos2(c.x + h, c.y),
-                    egui::pos2(c.x, c.y + h),
-                    egui::pos2(c.x - h, c.y),
-                ],
-                stroke,
-            ));
-        }
-        Mark::FilledDiamond => {
-            p.add(egui::Shape::convex_polygon(
-                vec![
-                    egui::pos2(c.x, c.y - h),
-                    egui::pos2(c.x + h, c.y),
-                    egui::pos2(c.x, c.y + h),
-                    egui::pos2(c.x - h, c.y),
-                ],
-                colour,
-                Stroke::NONE,
-            ));
-        }
-        Mark::Triangle => {
-            p.add(egui::Shape::closed_line(
-                vec![
-                    egui::pos2(c.x, c.y - h),
-                    egui::pos2(c.x + h, c.y + h * 0.8),
-                    egui::pos2(c.x - h, c.y + h * 0.8),
-                ],
-                stroke,
-            ));
-        }
-        Mark::CircleDot => {
-            p.circle_stroke(c, h, stroke);
-            p.circle_filled(c, h * 0.34, colour);
-        }
-        Mark::Square => {
-            p.rect_stroke(
-                egui::Rect::from_center_size(c, egui::vec2(h * 1.7, h * 1.7)),
-                CornerRadius::same(2),
-                stroke,
-                egui::StrokeKind::Middle,
-            );
-        }
-        Mark::Chevrons => {
-            for dx in [0.0, 4.0] {
-                p.add(egui::Shape::line(
-                    vec![
-                        egui::pos2(c.x - h + dx, c.y - h * 0.7),
-                        egui::pos2(c.x + dx, c.y),
-                        egui::pos2(c.x - h + dx, c.y + h * 0.7),
-                    ],
-                    stroke,
-                ));
-            }
-        }
-        Mark::Bars => {
-            for (i, frac) in [0.45f32, 0.8, 0.62].iter().enumerate() {
-                let x = c.x - h + i as f32 * (h * 0.8);
-                p.line_segment(
-                    [
-                        egui::pos2(x, c.y + h * 0.8),
-                        egui::pos2(x, c.y + h * 0.8 - h * 1.6 * frac),
-                    ],
-                    stroke,
-                );
-            }
-        }
-        Mark::Plus => {
-            p.line_segment([egui::pos2(c.x - h, c.y), egui::pos2(c.x + h, c.y)], stroke);
-            p.line_segment([egui::pos2(c.x, c.y - h), egui::pos2(c.x, c.y + h)], stroke);
-        }
-        Mark::Grid => {
-            let s = h * 0.8;
-            for dx in [-s, s] {
-                for dy in [-s, s] {
-                    p.rect_stroke(
-                        egui::Rect::from_center_size(egui::pos2(c.x + dx * 0.9, c.y + dy * 0.9), egui::vec2(s * 1.4, s * 1.4)),
-                        CornerRadius::same(1),
-                        Stroke::new(1.1, colour),
-                        egui::StrokeKind::Middle,
-                    );
-                }
-            }
-        }
-        Mark::Ring => {
-            p.circle_stroke(c, h * 0.85, stroke);
-            p.circle_stroke(c, h * 0.28, stroke);
-        }
-        Mark::HalfRing => {
-            p.circle_stroke(c, h * 0.85, stroke);
-            p.add(egui::Shape::convex_polygon(
-                vec![
-                    egui::pos2(c.x, c.y - h * 0.85),
-                    egui::pos2(c.x, c.y + h * 0.85),
-                    egui::pos2(c.x - h * 0.85, c.y),
-                ],
-                colour.gamma_multiply(0.55),
-                Stroke::NONE,
-            ));
-        }
-        Mark::Lines => {
-            for (i, w) in [1.6f32, 1.2, 0.9].iter().enumerate() {
-                let y = c.y - h * 0.6 + i as f32 * h * 0.62;
-                p.line_segment(
-                    [egui::pos2(c.x - h, y), egui::pos2(c.x - h + h * 2.0 * w, y)],
-                    stroke,
-                );
-            }
-        }
-        Mark::Graph => {
-            let a = egui::pos2(c.x - h, c.y + h * 0.6);
-            let b = egui::pos2(c.x, c.y - h * 0.2);
-            let d = egui::pos2(c.x + h, c.y + h * 0.7);
-            p.line_segment([a, b], stroke);
-            p.line_segment([b, d], stroke);
-            for pt in [a, b, d] {
-                p.circle_filled(pt, 1.8, colour);
-            }
-        }
-        Mark::Pencil => {
-            p.line_segment(
-                [egui::pos2(c.x - h * 0.7, c.y + h * 0.7), egui::pos2(c.x + h * 0.8, c.y - h * 0.8)],
-                Stroke::new(1.8, colour),
-            );
-            p.line_segment(
-                [egui::pos2(c.x - h * 0.9, c.y + h * 0.9), egui::pos2(c.x - h * 0.35, c.y + h * 0.75)],
-                Stroke::new(1.4, colour),
-            );
-        }
-        Mark::Play => {
-            p.add(egui::Shape::convex_polygon(
-                vec![
-                    egui::pos2(c.x - h * 0.55, c.y - h * 0.8),
-                    egui::pos2(c.x + h * 0.85, c.y),
-                    egui::pos2(c.x - h * 0.55, c.y + h * 0.8),
-                ],
-                colour,
-                Stroke::NONE,
-            ));
-        }
-        Mark::Target => {
-            p.circle_stroke(c, h * 0.9, stroke);
-            p.circle_stroke(c, h * 0.42, Stroke::new(1.1, colour));
-        }
-        Mark::Stack => {
-            for i in 0..3 {
-                let y = c.y - h * 0.6 + i as f32 * h * 0.62;
-                p.line_segment([egui::pos2(c.x - h * 0.9, y), egui::pos2(c.x + h * 0.9, y)], stroke);
-            }
-        }
-        Mark::Shelf => {
-            // Two list rows, each a thumbnail square followed by a title line.
-            for i in 0..2 {
-                let y = c.y - h * 0.45 + i as f32 * h * 0.9;
-                p.rect_stroke(
-                    egui::Rect::from_center_size(
-                        egui::pos2(c.x - h * 0.55, y),
-                        egui::vec2(h * 0.7, h * 0.7),
-                    ),
-                    CornerRadius::same(1),
-                    Stroke::new(1.1, colour),
-                    egui::StrokeKind::Middle,
-                );
-                p.line_segment(
-                    [egui::pos2(c.x - h * 0.05, y), egui::pos2(c.x + h * 0.9, y)],
-                    stroke,
-                );
-            }
-        }
-    }
-}
-

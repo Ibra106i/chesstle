@@ -70,48 +70,28 @@ pub fn card_sized<R>(
     inner.inner
 }
 
-/// Glass button with distinct hover, pressed and focused states.
-pub fn button(ui: &mut Ui, theme: &Theme, label: &str, kind: ButtonKind) -> Response {
-    let _span = tracing::trace_span!("glass_button").entered();
-    let font = fonts::heading(13.0);
-    let text_colour = match kind {
+/// Text colour for a button kind.
+fn button_text_colour(theme: &Theme, kind: ButtonKind) -> Color32 {
+    match kind {
         ButtonKind::Primary => theme.on_accent(),
         ButtonKind::Secondary => theme.accent.c(),
         ButtonKind::Ghost => theme.text_dim.c(),
         ButtonKind::Danger => theme.bad.c(),
-    };
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), font.clone(), text_colour);
-    let pad = vec2(15.0, 9.0);
-    let size = galley.size() + pad * 2.0;
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    paint_button(ui, theme, rect, &response, kind, &galley, text_colour);
-    if response.has_focus() {
-        ui.painter().rect_stroke(
-            rect.expand(2.0),
-            CornerRadius::same(theme.radius as u8 + 2),
-            Stroke::new(2.0, theme.accent_highlight.c()),
-            egui::StrokeKind::Outside,
-        );
     }
-    response
 }
 
-fn paint_button(
+/// Paint a button's fill, border and instant hover/pressed state.
+fn button_frame(
     ui: &Ui,
     theme: &Theme,
     rect: egui::Rect,
     response: &Response,
     kind: ButtonKind,
-    galley: &std::sync::Arc<egui::Galley>,
-    text_colour: Color32,
-) {
+) -> CornerRadius {
     let p = ui.painter();
     let cr = CornerRadius::same(theme.radius.max(8.0) as u8);
     let hovered = response.hovered();
     let pressed = response.is_pointer_button_down_on();
-
     match kind {
         ButtonKind::Primary => {
             let fill = if pressed { theme.accent_deep.c() } else { theme.accent.c() };
@@ -125,7 +105,6 @@ fn paint_button(
                 Stroke::new(1.0, theme.accent_highlight.with_alpha(150)),
                 egui::StrokeKind::Inside,
             );
-            p.galley(rect.center() - galley.size() / 2.0, galley.clone(), text_colour);
         }
         ButtonKind::Secondary => {
             p.rect_filled(rect, cr, glass_fill(theme));
@@ -136,20 +115,104 @@ fn paint_button(
                 p.rect_filled(rect, cr, theme.accent.with_alpha(44));
             }
             p.rect_stroke(rect, cr, Stroke::new(1.0, theme.glass_border.c()), egui::StrokeKind::Inside);
-            p.galley(rect.center() - galley.size() / 2.0, galley.clone(), text_colour);
         }
         ButtonKind::Ghost => {
             if hovered || pressed {
                 p.rect_filled(rect, cr, theme.text.with_alpha(if pressed { 20 } else { 12 }));
             }
-            p.galley(rect.center() - galley.size() / 2.0, galley.clone(), text_colour);
         }
         ButtonKind::Danger => {
             p.rect_filled(rect, cr, theme.bad.with_alpha(if pressed { 60 } else { 34 }));
             p.rect_stroke(rect, cr, Stroke::new(1.0, theme.bad.with_alpha(160)), egui::StrokeKind::Inside);
-            p.galley(rect.center() - galley.size() / 2.0, galley.clone(), text_colour);
         }
     }
+    cr
+}
+
+fn focus_outline(ui: &Ui, theme: &Theme, rect: egui::Rect, radius: u8) {
+    ui.painter().rect_stroke(
+        rect.expand(2.0),
+        CornerRadius::same(radius.saturating_add(2)),
+        Stroke::new(2.0, theme.accent_highlight.c()),
+        egui::StrokeKind::Outside,
+    );
+}
+
+/// Button with distinct hover, pressed and focused states.
+pub fn button(ui: &mut Ui, theme: &Theme, label: &str, kind: ButtonKind) -> Response {
+    let _span = tracing::trace_span!("glass_button").entered();
+    let font = fonts::heading(13.0);
+    let text_colour = button_text_colour(theme, kind);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), text_colour);
+    let pad = vec2(15.0, 9.0);
+    let size = galley.size() + pad * 2.0;
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let cr = button_frame(ui, theme, rect, &response, kind);
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, text_colour);
+    if response.has_focus() {
+        focus_outline(ui, theme, rect, cr.nw);
+    }
+    response
+}
+
+/// Button whose label leads with a theme-tinted icon from the bespoke set.
+pub fn button_with_icon(
+    ui: &mut Ui,
+    theme: &Theme,
+    icon: &str,
+    label: &str,
+    kind: ButtonKind,
+) -> Response {
+    let _span = tracing::trace_span!("glass_button").entered();
+    let font = fonts::heading(13.0);
+    let text_colour = button_text_colour(theme, kind);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), text_colour);
+    let icon_px = 16.0;
+    let gap = 7.0;
+    let content_w = icon_px + gap + galley.size().x;
+    let pad = vec2(14.0, 9.0);
+    let size = vec2(content_w + pad.x * 2.0, galley.size().y + pad.y * 2.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let cr = button_frame(ui, theme, rect, &response, kind);
+    let left = rect.center().x - content_w / 2.0;
+    let icon_rect = egui::Rect::from_center_size(
+        egui::pos2(left + icon_px / 2.0, rect.center().y),
+        vec2(icon_px, icon_px),
+    );
+    crate::assets::icons::paint(ui, icon, icon_rect, text_colour);
+    ui.painter().galley(
+        egui::pos2(left + icon_px + gap, rect.center().y - galley.size().y / 2.0),
+        galley,
+        text_colour,
+    );
+    if response.has_focus() {
+        focus_outline(ui, theme, rect, cr.nw);
+    }
+    response
+}
+
+/// Square icon-only button. The accessible label is its hover tooltip.
+pub fn icon_button(
+    ui: &mut Ui,
+    theme: &Theme,
+    icon: &str,
+    label: &str,
+    kind: ButtonKind,
+) -> Response {
+    let _span = tracing::trace_span!("glass_icon_button").entered();
+    let text_colour = button_text_colour(theme, kind);
+    let (rect, response) = ui.allocate_exact_size(vec2(34.0, 30.0), Sense::click());
+    let cr = button_frame(ui, theme, rect, &response, kind);
+    let icon_rect = egui::Rect::from_center_size(rect.center(), vec2(20.0, 20.0));
+    crate::assets::icons::paint(ui, icon, icon_rect, text_colour);
+    if response.has_focus() {
+        focus_outline(ui, theme, rect, cr.nw);
+    }
+    response.on_hover_text(label)
 }
 
 /// Small rounded label, used for statuses and counts.

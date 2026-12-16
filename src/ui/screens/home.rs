@@ -25,10 +25,10 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         &format!("Welcome back, {name}"),
         "Your salon is ready. Play, review, and train from one place.",
         |ui| {
-            if widgets::button(ui, &theme, "New game", ButtonKind::Primary).clicked() {
+            if widgets::button_with_icon(ui, &theme, "play", "New game", ButtonKind::Primary).clicked() {
                 app.navigate(Route::BotLadder, ui.ctx());
             }
-            if widgets::button(ui, &theme, "⇄  Sync games", ButtonKind::Secondary).clicked() {
+            if widgets::button_with_icon(ui, &theme, "sync", "Sync games", ButtonKind::Secondary).clicked() {
                 app.navigate(Route::Accounts, ui.ctx());
             }
         },
@@ -64,15 +64,13 @@ fn hero(app: &mut App, ui: &mut egui::Ui) {
     let theme = app.theme().clone();
     let locale = app.locale;
     widgets::card_sized(ui, &theme, 24.0, Some(232.0), |ui| {
-        // Oversized watermark knight, as in the reference.
+        // Oversized watermark knight from the bespoke icon set.
         let rect = ui.max_rect();
-        ui.painter().text(
-            egui::pos2(rect.right() - 60.0, rect.center().y),
-            Align2::CENTER_CENTER,
-            "♞",
-            fonts::heading(150.0),
-            theme.accent.with_alpha(16),
+        let mark = egui::Rect::from_center_size(
+            egui::pos2(rect.right() - 84.0, rect.center().y),
+            vec2(144.0, 144.0),
         );
+        crate::assets::icons::paint(ui, "route-live-game", mark, theme.accent.with_alpha(16));
 
         widgets::section_label(ui, &theme, "Salon ready");
         ui.add_space(8.0);
@@ -205,7 +203,7 @@ fn daily_puzzle(app: &mut App, ui: &mut egui::Ui) {
             );
         }
         ui.add_space(12.0);
-        if widgets::button(ui, &theme, "Solve puzzle  →", ButtonKind::Primary).clicked() {
+        if widgets::button_with_icon(ui, &theme, "arrow-right", "Solve puzzle", ButtonKind::Primary).clicked() {
             app.navigate(Route::Puzzles, ui.ctx());
         }
     });
@@ -272,7 +270,7 @@ fn training_card(app: &mut App, ui: &mut egui::Ui) {
                 .color(theme.text_dim.c()),
         );
         ui.add_space(12.0);
-        if widgets::button(ui, &theme, "Go to Learn  →", ButtonKind::Secondary).clicked() {
+        if widgets::button_with_icon(ui, &theme, "arrow-right", "Go to Learn", ButtonKind::Secondary).clicked() {
             app.navigate(Route::LearnHome, ui.ctx());
         }
     });

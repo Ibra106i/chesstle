@@ -2388,16 +2388,16 @@ fn board_card(
             }
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            if widgets::button(ui, theme, "⏮", widgets::ButtonKind::Ghost).clicked() {
+            if widgets::icon_button(ui, theme, "skip-back", "First move", widgets::ButtonKind::Ghost).clicked() {
                 *goto = Some(0);
             }
-            if widgets::button(ui, theme, "◀", widgets::ButtonKind::Ghost).clicked() {
+            if widgets::icon_button(ui, theme, "step-back", "Previous move", widgets::ButtonKind::Ghost).clicked() {
                 *goto = Some(screen.ply.saturating_sub(1));
             }
-            if widgets::button(ui, theme, "▶", widgets::ButtonKind::Ghost).clicked() {
+            if widgets::icon_button(ui, theme, "step-forward", "Next move", widgets::ButtonKind::Ghost).clicked() {
                 *goto = Some((screen.ply + 1).min(view.last_ply()));
             }
-            if widgets::button(ui, theme, "⏭", widgets::ButtonKind::Ghost).clicked() {
+            if widgets::icon_button(ui, theme, "skip-forward", "Last move", widgets::ButtonKind::Ghost).clicked() {
                 *goto = Some(view.last_ply());
             }
             if retry_active {
@@ -3880,19 +3880,19 @@ fn free_board(
                 }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if widgets::button(ui, theme, "⏮", widgets::ButtonKind::Ghost).clicked() {
+                    if widgets::icon_button(ui, theme, "skip-back", "First move", widgets::ButtonKind::Ghost).clicked() {
                         screen.free.tree.goto_start();
                         after_change = true;
                     }
-                    if widgets::button(ui, theme, "◀", widgets::ButtonKind::Ghost).clicked()
+                    if widgets::icon_button(ui, theme, "step-back", "Previous move", widgets::ButtonKind::Ghost).clicked()
                         && screen.free.tree.back() {
                             after_change = true;
                         }
-                    if widgets::button(ui, theme, "▶", widgets::ButtonKind::Ghost).clicked()
+                    if widgets::icon_button(ui, theme, "step-forward", "Next move", widgets::ButtonKind::Ghost).clicked()
                         && screen.free.tree.forward() {
                             after_change = true;
                         }
-                    if widgets::button(ui, theme, "⏭", widgets::ButtonKind::Ghost).clicked() {
+                    if widgets::icon_button(ui, theme, "skip-forward", "Last move", widgets::ButtonKind::Ghost).clicked() {
                         screen.free.tree.goto_end();
                         after_change = true;
                     }
