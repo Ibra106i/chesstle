@@ -1,13 +1,18 @@
 # Chesstle implementation plan: remaining phases
 
-Status: active. Baseline commit `e6cd06b`, 420 tests passing, 0 ignored,
-`cargo clippy --all-targets -- -D warnings` clean, `python3 scripts/design_lint.py`
-clean. Earlier phases (Steps 1 to 7 and the Game Catalog addendum) are complete
-and recorded in `docs/AUDIT.md` and `docs/DECISIONS.md` (D1 to D80).
+Status: Step 8 complete. Baseline commit `e6cd06b` had 420 tests passing;
+at the WP4 verification commit `cargo test --bin chess-trainer` reports 441
+passed, 0 failed, 0 ignored, `cargo clippy --all-targets -- -D warnings` is
+clean, `python3 scripts/design_lint.py` exits 0 with total failures 0, and the
+release build succeeds. Earlier phases (Steps 1 to 7 and the Game Catalog
+addendum) are complete and recorded in `docs/AUDIT.md` and `docs/DECISIONS.md`
+(D1 to D80). Step 8 (F28 to F31) landed in WP0 to WP3 (`57e5508`, `5c3faee`,
+`b2406bd`, `e093d85`) and this WP4 commit completes verification and records
+D85.
 
-This document is the single plan for the work that remains. It covers
-Step 8/12 (F28 to F31) in executable detail and keeps a reserved section for
-Phase 3 (Steps 9 to 12, F32 to F55), whose specification text is not present in
+This document is the single plan for the remaining work. It covers Step 8/12
+(F28 to F31) in executable detail and keeps a reserved section for Phase 3
+(Steps 9 to 12, F32 to F55), whose specification text is not present in
 `PROMPT-BUNDLE.txt` and must be supplied before those features are built.
 
 ## 1. Scope and hard constraints
@@ -19,7 +24,7 @@ Phase 3 (Steps 9 to 12, F32 to F55), whose specification text is not present in
 | Steps 1 to 7 | F1 to F27 | Complete and audited |
 | Game Catalog addendum | catalog, one account per platform | Complete |
 | Design pass | patterns 1 to 20, lint gate, Terms, Privacy | Complete |
-| Step 8/12 | F28 to F31, Screen 6 | This plan |
+| Step 8/12 | F28 to F31, Screen 6 | Complete (D81 to D85), 441 tests passing |
 | Steps 9 to 12 | F32 to F55 (puzzles, training, courses, pathway, mistake puzzles) | Blocked on missing spec text |
 
 `PROMPT-BUNDLE.txt` ends at the Step 8 acceptance criteria and explicitly notes
@@ -171,7 +176,7 @@ Work packages are split so concurrent agents never edit the same file. Each
 agent leaves changes uncommitted for review; commits are made one package at a
 time after tests and lint pass.
 
-### 3.1 WP0 Foundation (subagent A)
+### 3.1 WP0 Foundation (subagent A) - DONE, `57e5508`
 
 Owns: `src/data/mod.rs`, `src/review/commentary.rs`, `src/review/pipeline.rs`,
 `src/review/coach.rs`, `src/data/demo.rs`, `src/ui/screens/live_game.rs`,
@@ -181,7 +186,7 @@ Deliverables: section 2.1 and 2.2, schema V7, tests covering migration from
 V6, theme round-trip and replacement on re-save, local game metadata fields,
 and all existing tests still green.
 
-### 3.2 WP1 Analytics engine (subagent B)
+### 3.2 WP1 Analytics engine (subagent B) - DONE, `5c3faee`
 
 Owns: new `src/data/analytics.rs` and its module tests. The `pub mod analytics;`
 registration in `src/data/mod.rs` is added before launch and is not edited by B.
@@ -206,7 +211,7 @@ serialisable to plain text tables, and documented. Tests use in-memory DB
 fixtures covering platform filtering, date boundaries, empty states, profile
 isolation, phase split, source references and no cross-platform rating mixing.
 
-### 3.3 WP2 Review deep link (subagent C)
+### 3.3 WP2 Review deep link (subagent C) - DONE, `b2406bd`
 
 Owns: `src/ui/screens/game_review.rs` excluding the WP0 literal, which lands
 before this package starts.
@@ -218,7 +223,7 @@ Tests prove clicking a weakness source navigates to `Route::GameReview` with
 the selected game and ply, including clamp beyond the last ply. Keyboard and
 focus handling remains standard egui button activation.
 
-### 3.4 WP3 Insights screen and charts (subagent D)
+### 3.4 WP3 Insights screen and charts (subagent D) - DONE, `e093d85`
 
 Owns: new `src/ui/screens/insights.rs` (charts may live inside this file or in
 new files under `src/ui/screens/insights/`), `src/ui/mod.rs` only if a new
@@ -239,43 +244,47 @@ states naming the missing data. Add focused tests for state, filtering,
 navigation and mistake request handoff. Remove stale Insights stub copy and
 keep the stub spec test passing for remaining routes.
 
-### 3.5 WP4 Verification and documentation (subagent E and main agent)
+### 3.5 WP4 Verification and documentation (main agent) - DONE, this commit
 
 Owns: `docs/DECISIONS.md` additions, `docs/AUDIT.md` Step 8 section,
 `docs/PLAN.md` status updates, `tests/adversarial/` additions if needed.
-Verification: `cargo test --bin chess-trainer` (0 ignored),
-`cargo clippy --all-targets -- -D warnings`, `python3 scripts/design_lint.py`,
-release build, targeted headless screenshots if feasible, and an end-to-end
-fixture check against a scratch database. Decisions D81+ are recorded as each
-package lands; the final verification commit records exact counts and any
-honest limits.
+Verification: `cargo test --bin chess-trainer` (441 passed, 0 failed, 0
+ignored), `cargo clippy --all-targets -- -D warnings` (clean),
+`python3 scripts/design_lint.py` (exit 0, total failures 0), release build
+(succeeded), and fresh deterministic demo captures for Insights and Puzzles
+copied to `docs/media/insights.png` and `docs/media/puzzles.png`. Decisions
+D81 to D84 were recorded with their packages and D85 records this verification
+and its honest limits.
 
 ## 4. Execution order
 
-1. Write this plan and register the analytics module hook.
-2. Launch WP0 foundation, review and commit after tests.
-3. Launch WP1 analytics and WP2 deep link in parallel, review and commit.
-4. Launch WP3 Insights UI against the merged APIs, review and commit.
-5. Run WP4 verification, design lint, clippy, full test suite and docs.
+1. Write this plan and register the analytics module hook. Done (`df29a9d`).
+2. Launch WP0 foundation, review and commit after tests. Done (`57e5508`).
+3. Launch WP1 analytics and WP2 deep link in parallel, review and commit. Done
+   (`5c3faee`, `b2406bd`).
+4. Launch WP3 Insights UI against the merged APIs, review and commit. Done
+   (`e093d85`).
+5. Run WP4 verification, design lint, clippy, full test suite and docs. Done
+   in this commit.
 6. Report Step 8 status to the owner and request the missing Steps 9 to 12 spec
-   text before starting Phase 3.
+   text before starting Phase 3. Next action.
 
 ## 5. Acceptance map for Step 8
 
 | Requirement | Covered by | Evidence |
 | --- | --- | --- |
 | F28 stat cards: rating history, accuracy trend, win/loss, White, Black, time control, opening | WP1 queries, WP3 cards and charts | Analytics unit tests plus screen state tests |
-| Platform toggle Chess.com, Lichess, in-app, combined | WP1 `PlatformFilter`, WP3 segmented control | Filter tests including local games |
-| Profile and date filtering on every chart | WP1 profile scoping and `DateRange`, WP3 controls | Date boundary and profile isolation tests |
-| Genuine records only, empty states | WP1 queries and WP3 empty states | No synthetic data; empty DB tests |
+| Platform toggle Chess.com, Lichess, in-app, combined | WP1 `PlatformFilter`, WP3 segmented control | Filter tests including local games and a persisted-row screen test |
+| Profile and date filtering on every chart | WP1 profile scoping and `DateRange`, WP3 controls | Inclusive custom boundary tests, presets, and platform filter tests |
+| Genuine records only, empty states | WP1 queries and WP3 empty states | No synthetic data; headless draw on an empty app and a persisted fixture |
 | Rating history never mixes platforms unlabeled | WP1 series separation, WP3 source label | Test that combined rating series stay unmerged |
 | Phase accuracy from actual reviewed moves | WP1 replay phase split | Fixture with known phases and stored accuracy |
-| F29 weakness report with game/position links | WP1 weakness sources, WP2 deep link, WP3 buttons | Navigation test sets route, game id and ply |
+| F29 weakness report with game/position links | WP1 weakness sources, WP2 deep link, WP3 buttons | Navigation test sets route, game id and ply; clamp and pending-jump tests in WP2 |
 | F29 time-trouble and positional weaknesses | WP1 timeout/theme aggregation | Fixture test and empty state test |
 | F30 White/Black repertoire views | WP1 repertoire report, WP3 tabs | Tests for both colours, score, accuracy, exits and declines |
-| F31 Practice My Mistakes entry | WP1 request type, WP3 entry point, App request, Puzzles shell summary | Test of request contents and navigation; documented Step 11 seam |
+| F31 Practice My Mistakes entry | WP1 request type, WP3 entry point, App request, Puzzles shell summary | Test of request contents, navigation and Puzzles shell draw; documented Step 11 F54 seam |
 | Accessibility and keyboard | WP3 standard widgets, chart summaries and tables | Focus/keyboard tests where headless egui supports them; manual note |
-| Design gate and docs | all packages plus WP4 | design_lint 0, clippy clean, full tests, D81+ |
+| Design gate and docs | all packages plus WP4 | design_lint exit 0, clippy clean, 441 tests passing, D81 to D85 |
 
 ## 6. Phase 3 reserve: Steps 9 to 12 (F32 to F55)
 
@@ -301,5 +310,8 @@ contract created ahead of that text.
 - Full live engine review of a large 600+ game library is still expensive and
   is not run as part of test verification; fixtures cover aggregation, while
   the real review pipeline is covered by existing tests and stored passes.
-- Visual quality of the new charts and layouts still needs an owner or release
-  screenshot pass; headless tests verify state and data, not pixel judgement.
+- Curated stills `docs/media/insights.png` and `docs/media/puzzles.png` were
+  refreshed from a deterministic demo run on the release binary at WP4, showing
+  the top viewport of each screen. Charts below the first viewport were not
+  viewed as stills; headless tests verify their state and data, not full pixel
+  judgement.

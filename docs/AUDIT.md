@@ -1,10 +1,13 @@
-# Audited QA & performance report: steps 1–7 (F1–F27)
+# Audited QA & performance report: steps 1–7 (F1–F27) and Step 8 (F28–F31)
 
-Date: 2026-12-15 (updated 2026-12-16 for adversarial suite and hygiene). Scope: the pre-existing Chesstle workspace (Steps 1–7,
-F1–F27) audited as hostile QA/performance engineering, with proven fixes for
-P0/P1 defects, cheap P2s, and a documented P3 backlog. Step 8 (F28–F31), all
-Learn features (F32–F55), and RAM/CPU/thread/hash tuning were out of scope and
-were not changed.
+Date: 2026-12-15 (updated 2026-12-16 for adversarial suite, hygiene and Step 8
+completion). Scope: the pre-existing Chesstle workspace (Steps 1–7, F1–F27)
+audited as hostile QA/performance engineering, with proven fixes for P0/P1
+defects, cheap P2s, and a documented P3 backlog. Step 8 (F28–F31) was out of
+scope for the original audit and was then implemented and verified under
+`docs/PLAN.md`; its report is in the Step 8 section below. Learn features
+(F32–F55), whose specification text is missing from `PROMPT-BUNDLE.txt`, and
+RAM/CPU/thread/hash tuning remain out of scope and unchanged.
 
 Authoritative inputs found in the workspace: `PROMPT-BUNDLE.txt` and
 `CHECKLIST-STEPS-1-5.md` (plus its Step 7 and 8 addenda). `AGENTS.md`,
@@ -594,12 +597,60 @@ baseline and are retained as regression guards.
      screenshots at 1.25/1.5/2.0, not on a physical multi-monitor desk setup.
    - Native dialog behaviour on Windows/macOS not exercised; tablebase lookups
      require a user-supplied Syzygy path (engine-only support).
-4. **Honest partial**: Step 1's "all 12 screens reference-aligned" remains
-   incomplete only for post-Step-8 Learn/Insights/Puzzles/Training routes,
-   which are out of this audit's F1–F27 scope by instruction.
-5. **Out of scope by brief**: Step 8 F28–F31, Learn F32–F55, engine
-   threads/hash/RAM/CPU limit tuning, new product features.
+4. **Honest partial**: Step 1's "all 12 screens reference-aligned" was
+   incomplete at the F1–F27 audit for Insights, Puzzles and Training. Step 8
+   has since delivered the Insights screen and the Puzzles shell now shows the
+   prepared mistake session; Learn, Pathway Map, Course Creator, Lesson Player
+   and the remaining Puzzles and Training content stay honest shells pending
+   Steps 9 to 12.
+5. **Out of scope**: Learn F32–F55 (spec text not supplied), engine
+   threads/hash/RAM/CPU limit tuning, and new product features beyond the
+   written steps.
 
+
+## Step 8 audit: Insights, weakness report and player statistics (F28–F31)
+
+Date: 2026-12-16. Scope: Screen 6 and F28 to F31, built from the Step 8 text in
+`PROMPT-BUNDLE.txt` and the reference direction in `artifacts/`. The
+consolidated plan is `docs/PLAN.md`; decisions D81 to D85 are in
+`docs/DECISIONS.md`.
+
+| Feature | Status | Evidence |
+|---|---|---|
+| F28 Insights dashboard and stat cards | DONE | `src/ui/screens/insights.rs` renders overview totals, reviewed count, average accuracy, White/Black summaries, rating history, accuracy trend, time-control table and opening table. `src/data/analytics.rs` computes every figure from stored games, reviews, rating samples and PGN replays. |
+| Platform toggle and date range | DONE | `PlatformFilter::{Combined, ChessCom, Lichess, InApp}` and inclusive `DateRange` filter the loaded rows; all-time, last 30 days, last 90 days, last year and custom inclusive dates. Screen test switches platform and custom range on persisted rows. |
+| Profile scoping and no fabricated data | DONE | All queries scope `profile_id`. Empty states name missing data; ratings, accuracy and weakness rows omit absent series rather than padding them. Demo seeding stays behind the screenshot harness flag. |
+| Rating history never mixes platforms | DONE | Series are kept per platform/account/category and labelled; combined view lists separate labelled series and text tables. Unit tests cover the separation. |
+| F29 phase accuracy | DONE | Opening, middlegame and endgame split per section 2.3 of the plan, computed from stored player moves, stored per-move accuracy and PGN replay. Sample counts are shown; unreviewed values say not available. |
+| F29 weakness report and source links | DONE | Six buckets (mistake classes, tactical themes, endgame types, time trouble, phase accuracy, positional themes), each with stored `(game_id, ply)` sources. Source buttons call `ReviewScreen::open_at` and land on the exact ply, clamped to the last ply. |
+| F30 White and Black repertoire | DONE | Grouped by recognised opening per colour with games, score, accuracy, first theory exit and first evaluation fall, plus source deep links. |
+| F31 Practice My Mistakes entry | DONE | `MistakePracticeRequest` holds up to 30 player problem moves ordered by expected score lost; the button stores it on `App` and navigates to `Route::Puzzles`. The Puzzles shell shows the move count, source games, theme counts and a no-theme note, with a disabled Start action that names the Step 11 F54 dependency. |
+| Design gate and accessibility | DONE | Charts are flat painter drawings with theme tokens, accessible labels and adjacent text tables; controls are focusable egui buttons. `python3 scripts/design_lint.py` exits 0 with total failures 0. Curated stills in `docs/media/insights.png` and `docs/media/puzzles.png` were refreshed from a deterministic release demo run. |
+| Verification | DONE | `cargo test --bin chess-trainer`: 441 passed, 0 failed, 0 ignored. `cargo clippy --all-targets -- -D warnings`: clean. `cargo build --release`: succeeded. `python3 scripts/design_lint.py`: exit 0, total failures 0. |
+
+Commits by work package: WP0 `57e5508` (schema V7 themes and local game
+metadata, D81), WP1 `5c3faee` (read-only analytics engine, D82), WP2 `b2406bd`
+(review deep link, D83), WP3 `e093d85` (Insights screen and mistake handoff,
+D84), WP4 this docs and evidence commit (D85).
+
+Honest limits:
+
+- The active owner database has 614 games and 0 stored reviews, so the live
+  Insights screen starts in its empty and no-data states; populated behaviour
+  is covered by persisted-row fixtures and the labelled demo profile.
+- Existing reviews saved before schema V7 have no theme tags; the weakness
+  report counts them as missing theme data until a game is reviewed again, and
+  the Practice My Mistakes card says so.
+- Time-trouble reporting uses stored timeout terminations and stored
+  `TimeTrouble` themes only; per-move clock pressure is not inferred when the
+  data is absent.
+- Solving the prepared mistake session is deliberately not implemented here;
+  it is Step 11 F54 and blocked on the missing Steps 9 to 12 specification.
+- Headless tests verify state, query results and draw-does-not-panic, not
+  pixel judgement. The refreshed stills show the first viewport of Insights and
+  Puzzles; content below the fold was not inspected as stills.
+- Steps 9 to 12 (F32 to F55) were not included in `PROMPT-BUNDLE.txt` and were
+  not implemented or guessed.
 
 ## Fix commits (baseline `82b6de9` to HEAD)
 
@@ -621,12 +672,18 @@ baseline and are retained as regression guards.
 | `e00538f` | Item 6b: ignored engine/live tests converted to prerequisite skips (D57). |
 | `642dabd` | Item 6c: HiDPI screenshot override and captures in `docs/media/hidpi/` (D58). |
 | `727eca6`, `0b6e280`, `c7d44f5` | P3 cleanup: shared `badges::colour`, themed ComboBox option rows, persisted English (UK/US) locale preference (D59). |
+| `57e5508` | Step 8 WP0: schema V7 review themes and local game time class/player colour (D81). |
+| `5c3faee` | Step 8 WP1: read-only analytics engine for Insights, weakness report, repertoire and mistake request (D82). |
+| `b2406bd` | Step 8 WP2: open a stored review at a target ply with clamping and pending-jump handling (D83). |
+| `e093d85` | Step 8 WP3: Insights screen, charts, filters, deep links, mistake handoff and Puzzles shell summary (D84). |
+| this docs commit | Step 8 WP4: verification, refreshed curated stills, plan and audit updates (D85). |
 
 ## Verification commands
 
 ```bash
 cargo test --bin chess-trainer --quiet
 cargo build --release
+python3 scripts/design_lint.py
 XDG_DATA_HOME=/tmp/ct-perf/data CT_PERF_OUT=/tmp/ct-perf/after.txt \
   target/release/chess-trainer
 # real-engine classification audit (runs when Stockfish is installed; the DB
