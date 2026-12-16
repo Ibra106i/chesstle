@@ -605,15 +605,13 @@ fn filters_card(ui: &mut Ui, theme: &Theme, state: &mut CatalogUi, actions: &mut
                 )
                 .width(138.0)
                 .show_ui(ui, |ui| {
-                    if ui
-                        .selectable_label(state.platform.is_none(), "All platforms")
+                    if widgets::selectable_row(ui, theme, state.platform.is_none(), "All platforms")
                         .clicked()
                     {
                         state.platform = None;
                     }
                     for p in Platform::ALL {
-                        if ui
-                            .selectable_label(state.platform == Some(p), p.label())
+                        if widgets::selectable_row(ui, theme, state.platform == Some(p), p.label())
                             .clicked()
                         {
                             state.platform = Some(p);
@@ -636,8 +634,7 @@ fn filters_card(ui: &mut Ui, theme: &Theme, state: &mut CatalogUi, actions: &mut
                 .width(172.0)
                 .show_ui(ui, |ui| {
                     for sort in CatalogSort::ALL {
-                        if ui
-                            .selectable_label(state.sort == sort, sort.label())
+                        if widgets::selectable_row(ui, theme, state.sort == sort, sort.label())
                             .clicked()
                         {
                             state.sort = sort;

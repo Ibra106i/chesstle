@@ -441,6 +441,57 @@ pub fn segmented(
     changed
 }
 
+/// One option row inside a combo-box popup, painted with the active theme
+/// rather than egui's default `selectable_label` look.
+pub fn selectable_row(ui: &mut Ui, theme: &Theme, selected: bool, label: &str) -> Response {
+    let text_colour = if selected {
+        theme.accent.c()
+    } else {
+        theme.text_dim.c()
+    };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), fonts::heading(12.0), text_colour);
+    let pad = vec2(10.0, 6.0);
+    let width = ui
+        .available_width()
+        .max(galley.size().x + pad.x * 2.0)
+        .max(120.0);
+    let size = vec2(width, galley.size().y + pad.y * 2.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let cr = CornerRadius::same(6);
+    if selected {
+        ui.painter()
+            .rect_filled(rect, cr, theme.accent.with_alpha(34));
+        ui.painter().rect_stroke(
+            rect,
+            cr,
+            Stroke::new(1.0, theme.accent.with_alpha(130)),
+            egui::StrokeKind::Inside,
+        );
+    } else if response.hovered() {
+        ui.painter()
+            .rect_filled(rect, cr, theme.text.with_alpha(12));
+    }
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            rect,
+            cr,
+            Stroke::new(2.0, theme.accent_highlight.c()),
+            egui::StrokeKind::Inside,
+        );
+    }
+    ui.painter().galley(
+        pos2(rect.left() + pad.x, rect.center().y - galley.size().y / 2.0),
+        galley,
+        text_colour,
+    );
+    response
+}
+
 /// Toggle switch that matches the reference rather than egui's default checkbox.
 pub fn toggle(ui: &mut Ui, theme: &Theme, on: &mut bool, label: &str) -> Response {
     let h = 36.0;

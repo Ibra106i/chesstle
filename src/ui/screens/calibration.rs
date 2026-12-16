@@ -655,11 +655,10 @@ fn bot_picker(
         .width(ui.available_width().min(240.0))
         .show_ui(ui, |ui| {
             for bot in ladder {
-                ui.selectable_value(
-                    value,
-                    bot.id,
-                    format!("{} · SF {}", bot.name, bot.reference_elo),
-                );
+                let label = format!("{} · SF {}", bot.name, bot.reference_elo);
+                if widgets::selectable_row(ui, theme, *value == bot.id, &label).clicked() {
+                    *value = bot.id;
+                }
             }
         });
 }
