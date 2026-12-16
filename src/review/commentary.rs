@@ -971,6 +971,7 @@ fn describe_score(score: Option<Score>, mover: Color) -> String {
     };
     match score {
         Score::Mate(n) if n > 0 => format!("a forced mate in {n} for {}", colour_name(mover)),
+        Score::Mate(0) => format!("{} is checkmated", colour_name(mover)),
         Score::Mate(n) => format!(
             "{} is mated in {}",
             colour_name(mover),

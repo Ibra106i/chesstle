@@ -2531,6 +2531,7 @@ fn eval_at(view: &ReviewView, ply: usize) -> Option<Score> {
 fn score_text(score: Score, to_move: shakmaty::Color) -> String {
     let white = score.white_cp(to_move == shakmaty::Color::White);
     match score {
+        Score::Mate(0) => "#".into(),
         Score::Mate(n) => {
             let side = if to_move == shakmaty::Color::White { n } else { -n };
             if side > 0 {

@@ -42,14 +42,17 @@ pub enum Score {
 
 impl Score {
     /// Centipawns, saturating mate scores so arithmetic stays finite.
+    ///
+    /// A forced mate is a win/loss, not a large advantage: the ±10,000 sentinel
+    /// makes `review::expectation` answer exactly 1.0 or 0.0.
     pub fn centipawns(self) -> i32 {
         match self {
             Score::Cp(cp) => cp,
             Score::Mate(n) => {
                 if n > 0 {
-                    10_000 - n * 10
+                    10_000
                 } else {
-                    -10_000 - n * 10
+                    -10_000
                 }
             }
         }

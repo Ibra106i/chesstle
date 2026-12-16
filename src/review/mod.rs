@@ -347,6 +347,14 @@ impl Classification {
 /// The constant is the Lichess fitting: 3.68208 centipawns per logit unit,
 /// which puts a two-pawn advantage at roughly 70%.
 pub fn expectation(cp: i32) -> f64 {
+    // The ±10,000 sentinel used by `Score::Mate` is a proven mate, so its
+    // expected score is exact rather than merely very close.
+    if cp >= 10_000 {
+        return 1.0;
+    }
+    if cp <= -10_000 {
+        return 0.0;
+    }
     let cp = cp.clamp(-2_000, 2_000) as f64;
     0.5 + 0.5 * (2.0 / (1.0 + (-0.00368208 * cp).exp()) - 1.0)
 }

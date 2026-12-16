@@ -1776,6 +1776,7 @@ fn class_colour(class: Classification) -> egui::Color32 {
 /// White-relative score text, with mate shown as M rather than centipawns.
 fn score_text(score: Score, to_move: Color) -> String {
     match score {
+        Score::Mate(0) => "#".into(),
         Score::Mate(n) => {
             let white = if to_move == Color::White { n } else { -n };
             if white > 0 {
@@ -2438,7 +2439,7 @@ fn handle_engine_events(app: &mut App) {
                 };
                 let mv = chosen.unwrap_or(mv);
                 state.candidates.clear();
-                if mv == "0000" {
+                if mv == "0000" || mv == "(none)" {
                     // The engine has no legal move; the rules layer knows why.
                     if state.game.end().is_none() {
                         state.error = Some("engine reported no legal move".into());
