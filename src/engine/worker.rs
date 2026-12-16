@@ -319,6 +319,20 @@ fn apply_options(
         .map(|_| ())
 }
 
+/// Start a new game in the engine and wait until it says it is ready, so a
+/// search is never issued on top of an unacknowledged `ucinewgame`.
+fn apply_new_game(process: &mut EngineProcess) -> Option<()> {
+    process.send("ucinewgame").ok()?;
+    process.send("isready").ok()?;
+    process
+        .read_until(
+            Instant::now() + Duration::from_secs(10),
+            |line| line == "readyok",
+            |_| {},
+        )
+        .map(|_| ())
+}
+
 fn session(
     process: &mut EngineProcess,
     info: &EngineInfo,
@@ -348,6 +362,14 @@ fn session(
                         // Options queued before this search must be applied
                         // first: a strength change that arrived one frame
                         // earlier still has to configure the engine.
+                        if pending_new_game {
+                            pending_new_game = false;
+                            if apply_new_game(process).is_none() {
+                                return SessionEnd::Crashed(
+                                    "ucinewgame was not acknowledged".into(),
+                                );
+                            }
+                        }
                         if let Some(next) = pending_options.take() {
                             *options = next;
                             if apply_options(process, info, options).is_none() {
@@ -427,8 +449,9 @@ fn session(
                 }
                 if pending_new_game {
                     pending_new_game = false;
-                    let _ = process.send("ucinewgame");
-                    let _ = process.send("isready");
+                    if apply_new_game(process).is_none() {
+                        return SessionEnd::Crashed("ucinewgame was not acknowledged".into());
+                    }
                 }
                 if let Some((role, request)) = pending.take() {
                     if start_with_width(
@@ -469,8 +492,9 @@ fn session(
             }
             if pending_new_game {
                 pending_new_game = false;
-                let _ = process.send("ucinewgame");
-                let _ = process.send("isready");
+                if apply_new_game(process).is_none() {
+                    return SessionEnd::Crashed("ucinewgame was not acknowledged".into());
+                }
             }
         }
 
