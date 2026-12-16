@@ -12,6 +12,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use anyhow::{Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 
+#[allow(dead_code)] // consumed by the Insights screen in WP3; unit tests exercise it now.
+pub mod analytics;
 pub mod bots;
 pub mod calibration;
 pub mod catalog;
