@@ -666,7 +666,7 @@ impl ReviewScreen {
                 .map_err(|e| format!("could not list stored games: {e}"))?;
             let mut rows = Vec::with_capacity(games.len());
             for game in games {
-                let stored = db.latest_review(game.id).ok().flatten();
+                let stored = db.latest_review(profile, game.id).ok().flatten();
                 rows.push((game, stored));
             }
             let unreviewed = db.unreviewed_count(profile).unwrap_or_default();
@@ -805,9 +805,9 @@ impl ReviewScreen {
                 Err(e) => return Err(format!("could not read the game: {e}")),
             };
             // A completed pass is a read, not a recalculation.
-            match db.latest_review(id) {
+            match db.latest_review(profile, id) {
                 Ok(Some(stored)) if stored.accuracy_white.is_some() => {
-                    let rows = db.review_moves(stored.id).unwrap_or_default();
+                    let rows = db.review_moves(profile, stored.id).unwrap_or_default();
                     return ReviewView::from_stored(&pgn, &stored, &rows)
                         .map(OpenOutcome::Stored)
                         .map_err(|e| format!("stored review unreadable: {e}"));

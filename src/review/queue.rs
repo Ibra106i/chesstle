@@ -525,7 +525,7 @@ fn begin_game_work(
     // A game already graded with this engine and budget is not graded
     // again: the stored pass is the answer and the row is marked done.
     let identity = config.identity(engine);
-    match db.reviewed_at(item.game_id, &identity) {
+    match db.reviewed_at(profile, item.game_id, &identity) {
         Ok(true) => {
             let _ = db.set_queue_state(
                 profile,
@@ -917,7 +917,7 @@ mod tests {
         assert_eq!(runner.phase, Phase::Finished);
         let counts = db.queue_counts(profile).unwrap();
         assert_eq!(counts.done, 1);
-        let review = db.latest_review(ids[0]).unwrap().unwrap();
+        let review = db.latest_review(profile, ids[0]).unwrap().unwrap();
         assert!(review.accuracy_white.is_some());
         assert!(review.settings_hash.contains("movetime=700"));
         assert_eq!(runner.last.as_ref().unwrap().title, "Me vs Them");
@@ -1021,7 +1021,7 @@ mod tests {
             item.note
         );
         // Nothing was stored for the game.
-        assert!(db.latest_review(ids[0]).unwrap().is_none());
+        assert!(db.latest_review(profile, ids[0]).unwrap().is_none());
     }
 
     #[test]
@@ -1159,8 +1159,8 @@ mod tests {
         let counts = db.queue_counts(profile).unwrap();
         assert_eq!(counts.done, 1);
         assert_eq!(counts.pending, 2, "the rest were left alone");
-        assert!(db.latest_review(ids[2]).unwrap().is_some());
-        assert!(db.latest_review(ids[0]).unwrap().is_none());
+        assert!(db.latest_review(profile, ids[2]).unwrap().is_some());
+        assert!(db.latest_review(profile, ids[0]).unwrap().is_none());
     }
 
     #[test]
@@ -1397,7 +1397,7 @@ mod tests {
         let row = db.queue_item(profile, item.id).unwrap().unwrap();
         assert_eq!(row.state, QueueState::Done);
         let review = db
-            .latest_review(item.game_id)
+            .latest_review(profile, item.game_id)
             .unwrap()
             .expect("the pass was stored");
         eprintln!(
@@ -1413,7 +1413,7 @@ mod tests {
         assert_eq!(review.settings_hash, identity);
         assert!(review.engine_version.starts_with("19"), "{}", review.engine_version);
         assert_eq!(review.depth, Some(depth_cap));
-        assert!(db.reviewed_at(item.game_id, &identity).unwrap());
+        assert!(db.reviewed_at(profile, item.game_id, &identity).unwrap());
         let last = runner.last.clone().expect("the completed card is filled");
         assert!(!last.cached);
         assert!(
@@ -1435,7 +1435,7 @@ mod tests {
             row.note.as_deref(),
             Some("Already reviewed with these settings.")
         );
-        let again = db.latest_review(item.game_id).unwrap().unwrap();
+        let again = db.latest_review(profile, item.game_id).unwrap().unwrap();
         assert_eq!(again.id, review.id, "no second review row was written");
 
         engine.shutdown();

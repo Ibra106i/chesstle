@@ -223,7 +223,7 @@ fn chesscom_sync(
     on_progress(progress.clone());
     match chesscom::ratings(transport, &target.username, cancel, config.policy) {
         Ok(ratings) => {
-            db.record_ratings(target.account_id, &ratings)
+            db.record_ratings(profile_id, target.account_id, &ratings)
                 .map_err(storage)?;
             outcome.ratings = ratings.len() as u32;
         }
@@ -349,7 +349,7 @@ fn lichess_sync(
     // would be a second pass over the account, so the rating is taken from the
     // newest game the stream produced.
     if let Some((category, rating)) = newest_rating {
-        db.record_ratings(target.account_id, &[(category, rating)])
+        db.record_ratings(profile_id, target.account_id, &[(category, rating)])
             .map_err(storage)?;
         outcome.ratings = 1;
     }
@@ -458,7 +458,7 @@ mod tests {
         assert_eq!(outcome.ratings, 1);
         assert!(progress_calls > 0, "the interface saw progress");
         assert_eq!(db.account_game_count(account).unwrap(), 2);
-        assert_eq!(db.latest_ratings(account).unwrap(), vec![("rapid".into(), 1800)]);
+        assert_eq!(db.latest_ratings(profile, account).unwrap(), vec![("rapid".into(), 1800)]);
         assert_eq!(db.linked_accounts(profile).unwrap()[0].games, 2);
         assert!(db.linked_accounts(profile).unwrap()[0].has_synced());
         assert_eq!(db.sync_runs(profile, 5).unwrap()[0].status, "done");
@@ -676,7 +676,7 @@ mod tests {
         assert!(url.contains("sort=dateAsc"), "{url}");
         // Ratings came from the games themselves.
         assert_eq!(
-            db.latest_ratings(account).unwrap(),
+            db.latest_ratings(profile, account).unwrap(),
             vec![("blitz".to_string(), 2100)]
         );
 
@@ -853,7 +853,7 @@ mod tests {
         let cc_stored = db.library(profile, 500).unwrap();
         assert_eq!(cc_stored.len() as u32, first.added);
 
-        let ratings = db.latest_ratings(cc_id).unwrap();
+        let ratings = db.latest_ratings(profile, cc_id).unwrap();
         eprintln!("chess.com ratings: {ratings:?}");
         assert!(!ratings.is_empty(), "rating history is recorded");
 
@@ -939,7 +939,7 @@ mod tests {
         );
 
         // ---- D. Ratings and sync history for both accounts ----
-        let li_ratings = db.latest_ratings(li_id).unwrap();
+        let li_ratings = db.latest_ratings(profile, li_id).unwrap();
         eprintln!("lichess ratings: {li_ratings:?}");
         assert!(!li_ratings.is_empty(), "lichess ratings are recorded");
         // Five runs: two Chess.com, two Lichess NDJSON, one Lichess PGN.

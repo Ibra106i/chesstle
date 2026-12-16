@@ -605,7 +605,7 @@ fn account_row(
     });
 
     // The second line: how much is stored and when it last synced.
-    let ratings = app.db.latest_ratings(account.id).unwrap_or_default();
+    let ratings = app.db.latest_ratings(app.active_profile, account.id).unwrap_or_default();
     let mut detail = format!("{} games", account.games);
     if account.has_synced() {
         if let Some(at) = account.last_sync_at {

@@ -370,7 +370,20 @@ impl Db {
     /// One row per category per sync, so the history is real rather than a
     /// single overwritten value. A category the platform stopped reporting is
     /// simply not written this time; its last known value stays.
-    pub fn record_ratings(&self, account_id: i64, ratings: &[(String, i64)]) -> Result<()> {
+    pub fn record_ratings(
+        &self,
+        profile_id: i64,
+        account_id: i64,
+        ratings: &[(String, i64)],
+    ) -> Result<()> {
+        let owned: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM linked_accounts WHERE id = ?1 AND profile_id = ?2)",
+            params![account_id, profile_id],
+            |r| r.get(0),
+        )?;
+        if !owned {
+            anyhow::bail!("account {account_id} does not belong to profile {profile_id}");
+        }
         let when = now();
         let mut stmt = self.conn.prepare(
             "INSERT INTO account_ratings (account_id, category, rating, recorded_at)
@@ -382,19 +395,27 @@ impl Db {
         Ok(())
     }
 
-    /// The latest value recorded for each category.
-    pub fn latest_ratings(&self, account_id: i64) -> Result<Vec<(String, i64)>> {
-        self.cached(("latest_ratings", 0, account_id), |conn| {
+    /// The latest value recorded for each category, scoped to the profile
+    /// that owns the linked account.
+    pub fn latest_ratings(
+        &self,
+        profile_id: i64,
+        account_id: i64,
+    ) -> Result<Vec<(String, i64)>> {
+        self.cached(("latest_ratings", profile_id, account_id), |conn| {
             let mut stmt = conn.prepare(
-                "SELECT category, rating FROM account_ratings r
-                 WHERE account_id = ?1 AND rating IS NOT NULL
-                   AND id = (SELECT id FROM account_ratings
-                             WHERE account_id = ?1 AND category = r.category
-                             ORDER BY recorded_at DESC, id DESC LIMIT 1)
-                 ORDER BY category",
+                "SELECT r.category, r.rating FROM account_ratings r
+                 JOIN linked_accounts a ON a.id = r.account_id
+                 WHERE r.account_id = ?2 AND a.profile_id = ?1
+                   AND r.rating IS NOT NULL
+                   AND r.id = (SELECT r2.id FROM account_ratings r2
+                               WHERE r2.account_id = r.account_id
+                                 AND r2.category = r.category
+                               ORDER BY r2.recorded_at DESC, r2.id DESC LIMIT 1)
+                 ORDER BY r.category",
             )?;
             let rows = stmt
-                .query_map(params![account_id], |r| {
+                .query_map(params![profile_id, account_id], |r| {
                     Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -802,10 +823,18 @@ impl Db {
     ///
     /// Used by the queue to skip work rather than re-analyse a game it has
     /// already graded with the same engine and settings.
-    pub fn reviewed_at(&self, game_id: i64, settings_hash: &str) -> Result<bool> {
+    pub fn reviewed_at(
+        &self,
+        profile_id: i64,
+        game_id: i64,
+        settings_hash: &str,
+    ) -> Result<bool> {
         let exists: bool = self.conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM reviews WHERE game_id = ?1 AND settings_hash = ?2)",
-            params![game_id, settings_hash],
+            "SELECT EXISTS(
+                 SELECT 1 FROM reviews r JOIN games g ON g.id = r.game_id
+                 WHERE r.game_id = ?2 AND r.settings_hash = ?3 AND g.profile_id = ?1
+             )",
+            params![profile_id, game_id, settings_hash],
             |r| r.get(0),
         )?;
         Ok(exists)
@@ -1042,11 +1071,11 @@ mod tests {
     fn ratings_keep_a_history_and_report_the_latest() {
         let (db, profile) = db_with_profile();
         let account = db.link_account(profile, Platform::Lichess, "Me").unwrap();
-        db.record_ratings(account, &[("blitz".into(), 1800), ("rapid".into(), 1900)])
+        db.record_ratings(profile, account, &[("blitz".into(), 1800), ("rapid".into(), 1900)])
             .unwrap();
-        db.record_ratings(account, &[("blitz".into(), 1850)])
+        db.record_ratings(profile, account, &[("blitz".into(), 1850)])
             .unwrap();
-        let latest = db.latest_ratings(account).unwrap();
+        let latest = db.latest_ratings(profile, account).unwrap();
         assert!(latest.contains(&("blitz".to_string(), 1850)));
         assert!(latest.contains(&("rapid".to_string(), 1900)));
         // One value per category, never a duplicate row leaking through.

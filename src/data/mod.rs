@@ -530,15 +530,20 @@ impl Db {
         Ok(review_id)
     }
 
-    /// The stored moves of one review, oldest first.
-    pub fn review_moves(&self, review_id: i64) -> Result<Vec<StoredReviewMove>> {
+    /// The stored moves of one review, oldest first, scoped to the profile
+    /// that owns the reviewed game.
+    pub fn review_moves(&self, profile_id: i64, review_id: i64) -> Result<Vec<StoredReviewMove>> {
         let mut stmt = self.conn.prepare(
-            "SELECT ply, san, classification, cp_before, cp_after, win_loss,
-                    accuracy, best_move, comment
-             FROM review_moves WHERE review_id = ?1 ORDER BY ply",
+            "SELECT m.ply, m.san, m.classification, m.cp_before, m.cp_after,
+                    m.win_loss, m.accuracy, m.best_move, m.comment
+             FROM review_moves m
+             JOIN reviews r ON r.id = m.review_id
+             JOIN games g ON g.id = r.game_id
+             WHERE m.review_id = ?2 AND g.profile_id = ?1
+             ORDER BY m.ply",
         )?;
         let rows = stmt
-            .query_map(params![review_id], |r| {
+            .query_map(params![profile_id, review_id], |r| {
                 Ok(StoredReviewMove {
                     ply: r.get::<_, i64>(0)? as usize,
                     san: r.get(1)?,
@@ -555,18 +560,23 @@ impl Db {
         Ok(rows)
     }
 
-    /// The most recent completed review of a game, so reopening it shows the
-    /// stored pass instead of recalculating.
-    pub fn latest_review(&self, game_id: i64) -> Result<Option<StoredReview>> {
-        self.cached(("latest_review", 0, game_id), |conn| {
+    /// The most recent completed review of a game owned by `profile_id`, so
+    /// reopening it shows the stored pass without recalculating.
+    pub fn latest_review(
+        &self,
+        profile_id: i64,
+        game_id: i64,
+    ) -> Result<Option<StoredReview>> {
+        self.cached(("latest_review", profile_id, game_id), |conn| {
             Ok(conn
                 .query_row(
-                    "SELECT id, engine_name, engine_version, nnue, settings_hash,
-                            accuracy_white, accuracy_black, depth, created_at,
-                            thresholds, accuracy_config
-                     FROM reviews WHERE game_id = ?1
-                     ORDER BY accuracy_white IS NULL, created_at DESC, id DESC LIMIT 1",
-                    params![game_id],
+                    "SELECT r.id, r.engine_name, r.engine_version, r.nnue, r.settings_hash,
+                            r.accuracy_white, r.accuracy_black, r.depth, r.created_at,
+                            r.thresholds, r.accuracy_config
+                     FROM reviews r JOIN games g ON g.id = r.game_id
+                     WHERE r.game_id = ?2 AND g.profile_id = ?1
+                     ORDER BY r.accuracy_white IS NULL, r.created_at DESC, r.id DESC LIMIT 1",
+                    params![profile_id, game_id],
                     |r| {
                         Ok(StoredReview {
                             id: r.get(0)?,
@@ -609,14 +619,21 @@ impl Db {
         Ok(changed == 1)
     }
 
-    /// The review id for one game at one settings identity, if it exists.
+    /// The review id for one game at one settings identity, if it exists and
+    /// the game belongs to `profile_id`.
     #[allow(dead_code)] // the Step 6 review resumes a pass it already stored.
-    pub fn review_id_for(&self, game_id: i64, settings_hash: &str) -> Result<Option<i64>> {
+    pub fn review_id_for(
+        &self,
+        profile_id: i64,
+        game_id: i64,
+        settings_hash: &str,
+    ) -> Result<Option<i64>> {
         Ok(self
             .conn
             .query_row(
-                "SELECT id FROM reviews WHERE game_id = ?1 AND settings_hash = ?2",
-                params![game_id, settings_hash],
+                "SELECT r.id FROM reviews r JOIN games g ON g.id = r.game_id
+                 WHERE r.game_id = ?2 AND r.settings_hash = ?3 AND g.profile_id = ?1",
+                params![profile_id, game_id, settings_hash],
                 |r| r.get(0),
             )
             .optional()?)
@@ -1426,11 +1443,11 @@ mod tests {
         ]);
         let review = db.save_review(profile, game, &pass).unwrap();
         assert_eq!(
-            db.review_id_for(game, pass.settings_hash).unwrap(),
+            db.review_id_for(profile, game, pass.settings_hash).unwrap(),
             Some(review)
         );
 
-        let stored = db.review_moves(review).unwrap();
+        let stored = db.review_moves(profile, review).unwrap();
         assert_eq!(stored.len(), 2);
         assert_eq!(stored[0].san, "e4");
         assert_eq!(stored[0].classification.as_deref(), Some("best"));
@@ -1486,7 +1503,7 @@ mod tests {
         let second = db.save_review(profile, game, &two).unwrap();
 
         assert_eq!(first, second, "the settings identity must reuse its row");
-        assert_eq!(db.review_moves(second).unwrap().len(), 2);
+        assert_eq!(db.review_moves(profile, second).unwrap().len(), 2);
     }
 
     #[test]
@@ -1498,7 +1515,7 @@ mod tests {
 
         let pass = live_pass(Vec::new());
         assert!(db.save_review(other, game, &pass).is_err());
-        assert!(db.review_id_for(game, pass.settings_hash).unwrap().is_none());
+        assert!(db.review_id_for(owner, game, pass.settings_hash).unwrap().is_none());
     }
 
     #[test]
@@ -1563,7 +1580,7 @@ mod tests {
             .unwrap();
         assert_eq!(db.queue_failures(owner).unwrap().len(), 1);
         assert_eq!(db.queue_counts(owner).unwrap().failed, 1);
-        assert_eq!(db.latest_ratings(999).unwrap().len(), 0);
+        assert_eq!(db.latest_ratings(owner, 999).unwrap().len(), 0);
     }
 
     #[test]

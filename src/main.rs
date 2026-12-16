@@ -17,6 +17,10 @@ mod theme;
 mod ui;
 mod ui_thread;
 
+#[cfg(test)]
+#[path = "../tests/adversarial/mod.rs"]
+mod adversarial;
+
 use tracing_subscriber::EnvFilter;
 
 fn main() -> eframe::Result<()> {

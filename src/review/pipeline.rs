@@ -1232,7 +1232,7 @@ mod tests {
         let review_id = outcome.persist(&mut db, profile).unwrap();
 
         // The stored rows carry the classification and every number behind it.
-        let moves = db.review_moves(review_id).unwrap();
+        let moves = db.review_moves(profile, review_id).unwrap();
         assert_eq!(moves.len(), 2);
         assert_eq!(moves[0].san, "e4");
         assert_eq!(moves[0].cp_before, Some(0));
@@ -1241,7 +1241,7 @@ mod tests {
         assert!(moves[0].accuracy.is_some());
 
         // The review header says exactly what was used.
-        let stored = db.latest_review(game_id).unwrap().expect("a stored pass");
+        let stored = db.latest_review(profile, game_id).unwrap().expect("a stored pass");
         assert_eq!(stored.engine_label(), "Stockfish 19");
         assert!(stored.accuracy_white.is_some_and(|a| a > 99.0));
         assert!(stored.accuracy_black.is_some_and(|a| a < 50.0));

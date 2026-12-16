@@ -743,7 +743,7 @@ mod tests {
             moves: inputs,
         };
         let review_id = db.save_review(profile, stored_game, &review).unwrap();
-        let back = db.review_moves(review_id).unwrap();
+        let back = db.review_moves(profile, review_id).unwrap();
         assert_eq!(back.len(), grades.len());
         assert_eq!(back[0].san, grades[0].san);
         assert_eq!(
