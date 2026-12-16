@@ -17,11 +17,10 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, route: Route) {
     let spec = Spec::for_route(route);
 
     page_header(ui, &theme, spec.title, spec.subtitle, |ui| {
-        if let Some((label, target)) = spec.action {
-            if widgets::button(ui, &theme, label, ButtonKind::Primary).clicked() {
+        if let Some((label, target)) = spec.action
+            && widgets::button(ui, &theme, label, ButtonKind::Primary).clicked() {
                 app.navigate(target, ui.ctx());
             }
-        }
         widgets::chip(ui, &theme, spec.status, theme.text_dim.c());
     });
 

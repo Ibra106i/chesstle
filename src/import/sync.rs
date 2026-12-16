@@ -148,7 +148,7 @@ fn storage(e: anyhow::Error) -> ImportError {
 }
 
 /// Chess.com: archives, then months oldest-to-newest, then the current ratings.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)] // one platform sync loop; progress and outcome are separate outputs.
 fn chesscom_sync(
     db: &Db,
     profile_id: i64,
@@ -206,7 +206,7 @@ fn chesscom_sync(
             }
             progress.seen = outcome.seen;
             progress.added = outcome.added;
-            progress.skipped = (outcome.duplicates + outcome.filtered + outcome.malformed) as u32;
+            progress.skipped = outcome.duplicates + outcome.filtered + outcome.malformed;
             on_progress(progress.clone());
             if reached_max(&config.filters, outcome) {
                 break;
@@ -234,7 +234,7 @@ fn chesscom_sync(
 }
 
 /// Lichess: one streamed export, read to the end.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)] // one platform sync loop; progress and outcome are separate outputs.
 fn lichess_sync(
     db: &Db,
     profile_id: i64,
@@ -308,7 +308,7 @@ fn lichess_sync(
                 progress.seen = outcome.seen;
                 progress.added = outcome.added;
                 progress.skipped =
-                    (outcome.duplicates + outcome.filtered + outcome.malformed) as u32;
+                    outcome.duplicates + outcome.filtered + outcome.malformed;
                 on_progress(progress.clone());
                 if reached_max(&config.filters, outcome) {
                     break;
@@ -336,7 +336,7 @@ fn lichess_sync(
                 progress.seen = outcome.seen;
                 progress.added = outcome.added;
                 progress.skipped =
-                    (outcome.duplicates + outcome.filtered + outcome.malformed) as u32;
+                    outcome.duplicates + outcome.filtered + outcome.malformed;
                 on_progress(progress.clone());
                 if reached_max(&config.filters, outcome) {
                     break;

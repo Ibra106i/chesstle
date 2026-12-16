@@ -520,14 +520,13 @@ impl LiveGameState {
         self.marks.retain(|m| m.ply <= target);
         self.coach.truncate(target);
         self.board.clear();
-        if let Some(entry) = self.game.last_entry() {
-            if let (Some(from), Some(to)) = (
+        if let Some(entry) = self.game.last_entry()
+            && let (Some(from), Some(to)) = (
                 chess_core::move_from(entry.mv),
                 chess_core::move_to(entry.mv),
             ) {
                 self.board.note_move(from, to);
             }
-        }
         self.last_eval_white = None;
         self.browse_ply = None;
         self.browse_game = None;
@@ -955,11 +954,10 @@ fn board_card(
                 ),
                 theme.text_dim.c(),
             );
-            if state.coach.show_eval {
-                if let Some(text) = eval_chip(state) {
+            if state.coach.show_eval
+                && let Some(text) = eval_chip(state) {
                     widgets::chip(ui, theme, &text, theme.accent.c());
                 }
-            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let move_number = state.game.ply() / 2 + 1;
                 widgets::chip(
@@ -1010,12 +1008,11 @@ fn board_card(
                 eval_bar(ui, theme, state, size);
                 ui.add_space(6.0);
             }
-            if let Some(ply) = state.browse_ply {
-                if state.browse_game.as_ref().map(|(p, _)| *p) != Some(ply) {
+            if let Some(ply) = state.browse_ply
+                && state.browse_game.as_ref().map(|(p, _)| *p) != Some(ply) {
                     let game = state.game.position_at(ply);
                     state.browse_game = Some((ply, game));
                 }
-            }
             let shown = match state.browse_ply {
                 Some(_) => state
                     .browse_game
@@ -1045,9 +1042,7 @@ fn board_card(
             let status = status_line(state);
             let colour = if state.error.is_some() {
                 theme.bad.c()
-            } else if state.session.is_some() {
-                theme.warn.c()
-            } else if state.game.is_check() {
+            } else if state.session.is_some() || state.game.is_check() {
                 theme.warn.c()
             } else {
                 theme.text.c()
@@ -1266,9 +1261,7 @@ fn game_card(
     theme: &crate::theme::Theme,
 ) -> Option<GameCommand> {
     let (ply, saved, plan, book, session, finished, player_turn, can_takeback, confirm, saving) = {
-        let Some(state) = app.live.as_ref() else {
-            return None;
-        };
+        let state = app.live.as_ref()?;
         (
             state.game.ply(),
             state.saved_id,
@@ -1527,7 +1520,7 @@ fn move_cell(
 /// and what Stockfish would have played instead.
 fn report_tooltip(ui: &mut egui::Ui, theme: &crate::theme::Theme, report: &MoveReport) {
     // Both stored scores are from the mover's own point of view.
-    let mover = if report.ply % 2 == 0 {
+    let mover = if report.ply.is_multiple_of(2) {
         Color::White
     } else {
         Color::Black
@@ -1890,21 +1883,17 @@ fn eval_bar(ui: &mut egui::Ui, theme: &crate::theme::Theme, state: &mut LiveGame
 /// The hint arrow and the two most recent classification badges.
 fn coach_overlay(state: &LiveGameState) -> BoardOverlay {
     let mut overlay = BoardOverlay::default();
-    if state.coach.show_arrow && !state.finished() && state.is_player_turn() {
-        if let Some(uci) = state
+    if state.coach.show_arrow && !state.finished() && state.is_player_turn()
+        && let Some(uci) = state
             .coach
             .eval_at(state.game.ply())
             .and_then(|e| e.best_uci())
-        {
-            if let Some(mv) = chess_core::parse_uci(state.game.position(), uci) {
-                if let (Some(from), Some(to)) =
+            && let Some(mv) = chess_core::parse_uci(state.game.position(), uci)
+                && let (Some(from), Some(to)) =
                     (chess_core::move_from(mv), chess_core::move_to(mv))
                 {
                     overlay.arrow = Some((from, to));
                 }
-            }
-        }
-    }
     let mut shown = 0;
     for report in state.coach.reports().rev() {
         let Some(to) = report.to else {
@@ -2594,42 +2583,38 @@ fn pump_live_io(app: &mut App) {
     let mut reopen_result = None;
     let mut export_result = None;
     if let Some(state) = app.live.as_mut() {
-        if let Some(job) = state.saved_games_job.as_mut() {
-            if let Some(result) = job.poll() {
+        if let Some(job) = state.saved_games_job.as_mut()
+            && let Some(result) = job.poll() {
                 saved_result = Some(result);
             }
-        }
         if saved_result.is_some() {
             state.saved_games_job = None;
         }
-        if let Some(job) = state.save_job.as_mut() {
-            if let Some(result) = job.poll() {
+        if let Some(job) = state.save_job.as_mut()
+            && let Some(result) = job.poll() {
                 save_result = Some(result);
             }
-        }
         if save_result.is_some() {
             state.save_job = None;
         }
-        if let Some(job) = state.reopen_job.as_mut() {
-            if let Some(result) = job.poll() {
+        if let Some(job) = state.reopen_job.as_mut()
+            && let Some(result) = job.poll() {
                 reopen_result = Some(result);
             }
-        }
         if reopen_result.is_some() {
             state.reopen_job = None;
         }
-        if let Some(job) = state.export_job.as_mut() {
-            if let Some(result) = job.poll() {
+        if let Some(job) = state.export_job.as_mut()
+            && let Some(result) = job.poll() {
                 export_result = Some(result);
             }
-        }
         if export_result.is_some() {
             state.export_job = None;
         }
     }
 
-    if let Some(result) = saved_result {
-        if let Some(state) = app.live.as_mut() {
+    if let Some(result) = saved_result
+        && let Some(state) = app.live.as_mut() {
             match result {
                 Ok(games) => {
                     state.saved_games = games;
@@ -2643,7 +2628,6 @@ fn pump_live_io(app: &mut App) {
                 }
             }
         }
-    }
     if let Some(result) = save_result {
         match result {
             Ok(done) => {
@@ -2698,14 +2682,13 @@ fn pump_live_io(app: &mut App) {
                 state.last_eval_white = None;
                 state.candidates.clear();
                 state.clock = Clock::new(state.control);
-                if let Some(entry) = state.game.last_entry() {
-                    if let (Some(from), Some(to)) = (
+                if let Some(entry) = state.game.last_entry()
+                    && let (Some(from), Some(to)) = (
                         chess_core::move_from(entry.mv),
                         chess_core::move_to(entry.mv),
                     ) {
                         state.board.note_move(from, to);
                     }
-                }
                 if done.skipped == 0 {
                     app.toast(format!("Reopened game #{}", done.id), false);
                 } else {
@@ -3071,7 +3054,7 @@ mod tests {
         assert!(state.is_player_turn());
         assert_eq!(state.game.ply(), 0);
         assert!(state.saved_id.is_none());
-        assert_eq!(state.flip, false);
+        assert!(!state.flip);
     }
 
     #[test]
@@ -3119,7 +3102,7 @@ mod tests {
             "only White's back rank loses its queen"
         );
         assert!(!state.game.legal_moves().is_empty());
-        assert_eq!(state.handicap.queen, true);
+        assert!(state.handicap.queen);
     }
 
     #[test]
@@ -3287,11 +3270,9 @@ mod tests {
                     if let EngineEvent::BestMove {
                         id: got, mv, ..
                     } = event
-                    {
-                        if got == id {
+                        && got == id {
                             best = Some(mv);
                         }
-                    }
                 }
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }

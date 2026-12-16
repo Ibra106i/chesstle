@@ -134,8 +134,8 @@ impl AccountsUi {
 
     /// Apply finished worker results once per frame.
     fn pump(&mut self, app: &mut App) {
-        if let Some(job) = self.seed_job.as_mut() {
-            if let Some(result) = job.poll() {
+        if let Some(job) = self.seed_job.as_mut()
+            && let Some(result) = job.poll() {
                 self.seed_job = None;
                 if let Ok(seed) = result {
                     self.filters = seed.filters;
@@ -147,7 +147,6 @@ impl AccountsUi {
                     self.sync_text_from_filters();
                 }
             }
-        }
         let Some(job) = self.action_job.as_mut() else {
             return;
         };
@@ -246,16 +245,14 @@ impl AccountsUi {
             .filter(|v| *v > 0);
         let opening = self.opening_text.trim();
         next.opening = (!opening.is_empty()).then(|| opening.to_string());
-        if let (Some(a), Some(b)) = (next.min_opponent_elo, next.max_opponent_elo) {
-            if a > b {
+        if let (Some(a), Some(b)) = (next.min_opponent_elo, next.max_opponent_elo)
+            && a > b {
                 return Err("The Elo range is inverted.".into());
             }
-        }
-        if let (Some(a), Some(b)) = (next.since, next.until) {
-            if a > b {
+        if let (Some(a), Some(b)) = (next.since, next.until)
+            && a > b {
                 return Err("The date range is inverted.".into());
             }
-        }
         self.filters = next;
         Ok(())
     }
@@ -382,11 +379,10 @@ fn import_banner(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme) 
         );
     });
 
-    if cancel {
-        if let Some(job) = app.sync_job.as_mut() {
+    if cancel
+        && let Some(job) = app.sync_job.as_mut() {
             job.cancel();
         }
-    }
 }
 
 fn accounts_column(
@@ -621,11 +617,10 @@ fn account_row(
             .collect();
         detail.push_str(&format!(" · {}", text.join(", ")));
     }
-    if let Some(status) = &account.last_status {
-        if status == "failed" {
+    if let Some(status) = &account.last_status
+        && status == "failed" {
             detail.push_str(" · last attempt failed");
         }
-    }
     ui.label(
         RichText::new(detail)
             .font(FontId::proportional(11.0))

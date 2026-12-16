@@ -317,7 +317,7 @@ pub struct ExplorerReport {
 
 impl ExplorerReport {
     /// Games in the sample that played any move from this position.
-    #[allow(dead_code)] // read by this module's tests
+    #[allow(dead_code)] // public summary with the explorer model; not called by screens.
     pub fn total(&self) -> u32 {
         self.moves.iter().map(|m| m.games).sum()
     }
@@ -427,7 +427,7 @@ impl ExplorerIndex {
 /// `target` is the Zobrist hash of the position. Each game is replayed from its
 /// own start position, so games that begin from a FEN are handled too. The
 /// result token of each game is credited to the side that won it.
-#[allow(dead_code)] // reference implementation the indexed path is tested against
+#[allow(dead_code)] // reference implementation the indexed path is tested against.
 pub fn explore(games: &[String], target: u64) -> ExplorerReport {
     let mut counts: BTreeMap<String, ExplorerMove> = BTreeMap::new();
     let mut reached = 0u32;

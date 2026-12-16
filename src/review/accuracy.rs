@@ -84,8 +84,8 @@ impl AccuracyConfig {
         Ok(())
     }
 
-    pub fn to_json(&self) -> String {
-        serde_json::to_string(self).unwrap_or_else(|_| "{}".into())
+    pub fn to_json(self) -> String {
+        serde_json::to_string(&self).unwrap_or_else(|_| "{}".into())
     }
 
     /// Parse stored constants, falling back to the defaults when they are

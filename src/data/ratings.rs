@@ -316,7 +316,7 @@ impl Db {
         Ok(curve)
     }
 
-    #[allow(dead_code)] // the Settings data panel reports this in Step 4.
+    #[allow(dead_code)] // helper for the settings/calibration panels; not called in this build.
     pub fn calibrated_point_count(&self) -> Result<i64> {
         Ok(self.conn.query_row(
             "SELECT COUNT(*) FROM rating_map WHERE calibrated = 1",
@@ -327,13 +327,13 @@ impl Db {
 }
 
 /// Look up one point, for callers that only need a single row.
-#[allow(dead_code)] // used by the calibration screen's before/after table.
+#[allow(dead_code)] // single-point lookup helper; not called in this build.
 pub fn point_at(curve: &RatingCurve, stockfish: u32) -> Option<RatingPoint> {
     curve.points().iter().copied().find(|p| p.stockfish == stockfish)
 }
 
 /// Read the stored `calibrated` flag for one rating without building a curve.
-#[allow(dead_code)]
+#[allow(dead_code)] // flag lookup helper; not called in this build.
 pub fn calibrated_flag(db: &Db, stockfish: u32) -> Result<Option<bool>> {
     Ok(db
         .conn

@@ -335,7 +335,7 @@ pub fn hex_encode(bytes: &[u8]) -> String {
 
 pub fn hex_decode(text: &str) -> Option<Vec<u8>> {
     let text = text.trim();
-    if text.len() % 2 != 0 {
+    if !text.len().is_multiple_of(2) {
         return None;
     }
     let mut out = Vec::with_capacity(text.len() / 2);
@@ -427,7 +427,7 @@ mod tests {
         // Another profile cannot edit it through the same id.
         draft.name = "Hijacked".into();
         assert!(db.save_bot(other, &draft).is_err());
-        assert!(db.delete_bot(other, id).unwrap() == false);
+        assert!(!db.delete_bot(other, id).unwrap());
 
         db.set_bot_avatar(owner, id, Some(b"\x89PNG\r\n\x1a\nrest")).unwrap();
         assert!(db.bot_avatar(owner, id).unwrap().is_some());

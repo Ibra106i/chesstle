@@ -17,18 +17,15 @@ pub const API: &str = "https://lichess.org";
 
 /// How the export is being read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Default)]
 pub enum StreamFormat {
     /// One JSON object per line: keeps Lichess's ratings, speed and opening.
+    #[default]
     NdJson,
     /// Standard PGN text, one game after another.
     Pgn,
 }
 
-impl Default for StreamFormat {
-    fn default() -> Self {
-        StreamFormat::NdJson
-    }
-}
 
 impl StreamFormat {
     /// The name shown in the importer's format picker.
@@ -228,7 +225,7 @@ fn synthesize_pgn(
     opening: Option<&str>,
 ) -> String {
     let mut out = String::new();
-    out.push_str(&format!("[Event \"Lichess game\"]\n[Site \"Lichess\"]\n"));
+    out.push_str("[Event \"Lichess game\"]\n[Site \"Lichess\"]\n");
     out.push_str(&format!("[White \"{white}\"]\n[Black \"{black}\"]\n"));
     out.push_str(&format!("[Result \"{result}\"]\n"));
     if let Some(eco) = eco {
@@ -365,7 +362,7 @@ pub fn parse_pgn_game(pgn: &str, player: &str) -> Option<ImportedGame> {
             let id = site.trim_end_matches('/').rsplit('/').next()?;
             (id.len() >= 8).then(|| format!("{API}/{id}"))
         })
-        .or_else(|| {
+        .or({
             // A Lichess export always carries `[Site "https://lichess.org/ID"]`;
             // without it there is no stable identity, so the game cannot be
             // deduplicated and is not imported.

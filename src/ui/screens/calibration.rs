@@ -56,7 +56,7 @@ pub struct CalibrationState {
     map_job: Option<Job<Result<String, String>>>,
     map_busy: Option<&'static str>,
     /// Opening a calibration run row on a worker before the gauntlet starts.
-    start_job: Option<Job<Result<(i64, Vec<RatingPoint>), String>>>,
+    start_job: Option<Job<Result<OpenedRun, String>>>,
     start_request: Option<StartRequest>,
     /// Storing a finished gauntlet report and its map point on a worker.
     report_job: Option<Job<Result<String, String>>>,
@@ -67,9 +67,12 @@ pub struct CalibrationState {
     history_profile: i64,
     history_generation: u64,
     history_loaded: bool,
-    history_job: Option<Job<Result<(i64, u64, Vec<HistoryEntry>), String>>>,
+    history_job: Option<Job<Result<LoadedHistory, String>>>,
     history_error: Option<String>,
 }
+
+type OpenedRun = (i64, Vec<RatingPoint>);
+type LoadedHistory = (i64, u64, Vec<HistoryEntry>);
 
 /// Everything needed to start a gauntlet once its run row is open.
 struct StartRequest {
@@ -275,11 +278,10 @@ fn poll(app: &mut App, ui: &egui::Ui) {
             let run_id = app
                 .calibration
                 .as_mut()
-                .map(|s| {
+                .and_then(|s| {
                     s.gauntlet = None;
                     s.run_id.take()
-                })
-                .flatten();
+                });
             let Some(run_id) = run_id else {
                 return;
             };
@@ -1006,12 +1008,11 @@ fn anchor_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, la
     let Some(state) = app.calibration.as_mut() else {
         return;
     };
-    if state.chesscom_input.is_empty() && state.fide_input.is_empty() {
-        if let Some(a) = stored {
+    if state.chesscom_input.is_empty() && state.fide_input.is_empty()
+        && let Some(a) = stored {
             state.chesscom_input = a.chesscom.to_string();
             state.fide_input = a.fide.to_string();
         }
-    }
 
     let mut action: Option<AnchorAction> = None;
     widgets::card(ui, theme, 18.0, |ui| {

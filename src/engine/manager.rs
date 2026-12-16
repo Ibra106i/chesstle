@@ -22,7 +22,7 @@ pub enum EngineRole {
 }
 
 impl EngineRole {
-    #[allow(dead_code)] // shown in the Settings engine panel in Step 4.
+    #[allow(dead_code)] // stable role name for logs and diagnostics.
     pub fn label(self) -> &'static str {
         match self {
             EngineRole::Opponent => "opponent",
@@ -173,7 +173,6 @@ impl EngineManager {
         self.ready = [false; 2];
     }
 
-    #[allow(dead_code)] // surfaced by the engine panel in Step 4.
     pub fn mode(&self) -> EngineMode {
         self.mode
     }
@@ -182,7 +181,7 @@ impl EngineManager {
         self.info.as_ref()
     }
 
-    #[allow(dead_code)] // surfaced by the engine panel in Step 4.
+    #[allow(dead_code)] // manager exposes the configured binary for diagnostics.
     pub fn binary(&self) -> Option<&EngineBinary> {
         self.binary.as_ref()
     }
@@ -191,13 +190,11 @@ impl EngineManager {
         self.ready[role.index()]
     }
 
-    #[allow(dead_code)] // read by the engine diagnostics panel in Step 4.
     pub fn last_error(&self) -> Option<&str> {
         self.last_error.as_deref()
     }
 
     /// The engine's advertised options, once the handshake has happened.
-    #[allow(dead_code)] // the Settings engine panel lists these in Step 4.
     pub fn options(&self) -> &[UciOption] {
         self.info.as_ref().map(|i| i.options.as_slice()).unwrap_or(&[])
     }
@@ -226,7 +223,6 @@ impl EngineManager {
         }
     }
 
-    #[allow(dead_code)] // strength settings change from the Settings screen in Step 4.
     pub fn set_options(&self, role: EngineRole, options: EngineOptions) {
         if let Some(tx) = self.sender(role) {
             let _ = tx.send(WorkerCommand::SetOptions(options));
@@ -272,13 +268,18 @@ impl EngineManager {
         }
         // In Split mode, mark readiness per role from the events above.
         for event in &out {
-            if let EngineEvent::Ready { role, .. } = event {
-                if self.mode == EngineMode::Split {
+            if let EngineEvent::Ready { role, .. } = event
+                && self.mode == EngineMode::Split {
                     self.ready[role.index()] = true;
                 }
-            }
         }
         out
+    }
+}
+
+impl Drop for EngineManager {
+    fn drop(&mut self) {
+        self.shutdown();
     }
 }
 
@@ -319,11 +320,5 @@ mod bounded_tests {
         let third = manager.poll_bounded(2);
         assert_eq!(third.len(), 1);
         assert!(manager.poll_bounded(2).is_empty());
-    }
-}
-
-impl Drop for EngineManager {
-    fn drop(&mut self) {
-        self.shutdown();
     }
 }

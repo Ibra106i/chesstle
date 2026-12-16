@@ -465,8 +465,10 @@ mod tests {
 
     #[test]
     fn validation_rejects_out_of_range_values() {
-        let mut p = Personality::default();
-        p.aggression = 1.4;
+        let mut p = Personality {
+            aggression: 1.4,
+            ..Personality::default()
+        };
         assert!(p.validate().is_err());
         p.aggression = 0.5;
         p.blunder_rate = f32::NAN;
@@ -480,8 +482,10 @@ mod tests {
 
     #[test]
     fn thinking_speed_scales_time_both_ways() {
-        let mut p = Personality::default();
-        p.thinking_speed = 2.0;
+        let mut p = Personality {
+            thinking_speed: 2.0,
+            ..Personality::default()
+        };
         assert_eq!(p.think_time(1000), 500);
         p.thinking_speed = 0.5;
         assert_eq!(p.think_time(1000), 2000);
@@ -493,9 +497,11 @@ mod tests {
         let position = position("4k3/8/8/8/8/8/8/4K2R w K - 0 1");
         let candidates = [candidate("h1h7", 50), candidate("h1h8", 45)];
         let mut rng = Rng::new(5);
-        let mut p = Personality::default();
-        p.aggression = 1.0;
-        p.trade_preference = 0.5;
+        let p = Personality {
+            aggression: 1.0,
+            trade_preference: 0.5,
+            ..Personality::default()
+        };
         let pick = p.pick(&position, &candidates, 30, &[false, false], &mut rng);
         assert_eq!(pick, Some(1), "the check is the aggressive choice");
     }
@@ -506,15 +512,19 @@ mod tests {
         let position = position("4k3/8/8/3n4/2P5/8/8/4K3 w - - 0 1");
         let candidates = [candidate("c4c5", 50), candidate("c4d5", 48)];
         let mut rng = Rng::new(9);
-        let mut seeker = Personality::default();
-        seeker.aggression = 0.5;
-        seeker.trade_preference = 1.0;
+        let seeker = Personality {
+            aggression: 0.5,
+            trade_preference: 1.0,
+            ..Personality::default()
+        };
         let pick = seeker.pick(&position, &candidates, 40, &[false, false], &mut rng);
         assert_eq!(pick, Some(1), "a trade seeker takes the knight");
 
-        let mut shy = Personality::default();
-        shy.aggression = 0.5;
-        shy.trade_preference = 0.0;
+        let shy = Personality {
+            aggression: 0.5,
+            trade_preference: 0.0,
+            ..Personality::default()
+        };
         let pick = shy.pick(&position, &candidates, 40, &[false, false], &mut rng);
         assert_eq!(pick, Some(0), "a trade-shy bot keeps the tension");
     }
@@ -535,8 +545,10 @@ mod tests {
         let position = position("4k3/8/8/3n4/2P5/8/8/4K3 w - - 0 1");
         let candidates = [candidate("c4c5", 50), candidate("c4d5", 60)];
         let mut rng = Rng::new(2);
-        let mut p = Personality::default();
-        p.trade_preference = 1.0;
+        let p = Personality {
+            trade_preference: 1.0,
+            ..Personality::default()
+        };
         // d5 is marked as allowing mate in one, so only c5 qualifies.
         let pick = p.pick(&position, &candidates, 40, &[false, true], &mut rng);
         assert!(pick.is_none(), "one safe option is not a style choice");
@@ -547,8 +559,10 @@ mod tests {
         let position = position("4k3/8/8/3n4/2P5/8/8/4K3 w - - 0 1");
         let candidates = [candidate("c4c5", 200), candidate("c4d5", 0)];
         let mut rng = Rng::new(2);
-        let mut p = Personality::default();
-        p.trade_preference = 1.0;
+        let p = Personality {
+            trade_preference: 1.0,
+            ..Personality::default()
+        };
         let pick = p.pick(&position, &candidates, 40, &[false, false], &mut rng);
         assert!(pick.is_none(), "a 200cp loss is never a style choice");
     }

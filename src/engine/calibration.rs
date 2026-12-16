@@ -345,7 +345,7 @@ pub fn spawn(
     Gauntlet { rx, cancel }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)] // worker loop needs the manager, cancellation and progress handles separately.
 fn run(
     binary: EngineBinary,
     config: &GauntletConfig,
@@ -506,7 +506,7 @@ fn run(
 
 /// Ask one role for a move and wait for it, applying the weakening layer when
 /// the plan has one.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)] // benchmark search takes position, limits and its own engine session.
 fn best_move(
     manager: &mut EngineManager,
     role: EngineRole,
@@ -788,7 +788,7 @@ mod tests {
         let row = db.bot(bot, profile).unwrap().unwrap();
         assert_eq!(row.reference_elo, reference);
         assert_eq!(row.measured_elo, None);
-        assert_eq!(db.calibration_runs(profile, 5).unwrap()[0].result_json.is_some(), true);
+        assert!(db.calibration_runs(profile, 5).unwrap()[0].result_json.is_some());
 
         // A measurement for a bot that does not exist moves no map point.
         let run = db.start_calibration_run(profile).unwrap();

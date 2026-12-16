@@ -42,9 +42,9 @@ pub struct AnnotatedGame {
     pub moves: Vec<AnnotatedMove>,
 }
 
-// The annotated-PGN model is exercised by this module's round-trip tests; the
-// screens read the analysis tree the parser builds from it.
-#[allow(dead_code)]
+// The annotated-PGN model is kept for variation-aware callers; the screens
+// read the analysis tree the parser builds from it.
+#[allow(dead_code)] // annotated-PGN API surface not called by the current screens.
 impl AnnotatedGame {
     /// The mainline SAN, in order.
     pub fn sans(&self) -> Vec<String> {
@@ -77,11 +77,10 @@ impl AnnotatedGame {
         for (name, value) in &self.tags {
             out.push_str(&format!("[{name} \"{}\"]\n", escape(value)));
         }
-        if self.start_fen.is_some() && !self.tags.contains_key("FEN") {
-            if let Some(fen) = &self.start_fen {
+        if self.start_fen.is_some() && !self.tags.contains_key("FEN")
+            && let Some(fen) = &self.start_fen {
                 out.push_str(&format!("[FEN \"{}\"]\n[SetUp \"1\"]\n", escape(fen)));
             }
-        }
         out.push('\n');
         if !self.comment.is_empty() {
             out.push_str(&format!("{{{}}} ", self.comment));
@@ -136,7 +135,7 @@ fn nag_glyph(nag: &str) -> Option<&'static str> {
 fn write_line(out: &mut String, moves: &[AnnotatedMove], start_ply: usize, variation: bool) {
     for (i, mv) in moves.iter().enumerate() {
         let ply = start_ply + i;
-        if ply % 2 == 0 {
+        if ply.is_multiple_of(2) {
             out.push_str(&format!("{}. ", ply / 2 + 1));
         } else if variation && i == 0 {
             out.push_str(&format!("{}... ", ply / 2 + 1));
@@ -214,8 +213,10 @@ pub fn parse_annotated(pgn: &str) -> Result<Vec<AnnotatedGame>, CoreError> {
             tags: Self::Tags,
         ) -> ControlFlow<Self::Output, Self::Movetext> {
             self.tags = tags;
-            let mut main = Frame::default();
-            main.parent_line = 0;
+            let main = Frame {
+                parent_line: 0,
+                ..Frame::default()
+            };
             ControlFlow::Continue((vec![main], String::new()))
         }
 
@@ -314,11 +315,10 @@ pub fn parse_annotated(pgn: &str) -> Result<Vec<AnnotatedGame>, CoreError> {
                 // A variation with nothing before it cannot be attached.
                 return ControlFlow::Continue(());
             };
-            if let Some(parent) = frames.get_mut(frame.parent_line) {
-                if let Some(mv) = parent.moves.get_mut(parent_move) {
+            if let Some(parent) = frames.get_mut(frame.parent_line)
+                && let Some(mv) = parent.moves.get_mut(parent_move) {
                     mv.variations.push(frame.moves);
                 }
-            }
             ControlFlow::Continue(())
         }
 

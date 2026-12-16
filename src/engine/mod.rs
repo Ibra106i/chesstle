@@ -59,7 +59,6 @@ impl Score {
     }
 
     /// White-relative centipawns, for the evaluation bar.
-    #[allow(dead_code)] // drives the evaluation bar in Step 5.
     pub fn white_cp(self, white_to_move: bool) -> i32 {
         if white_to_move {
             self.centipawns()
@@ -89,7 +88,7 @@ pub struct SearchInfo {
 }
 
 impl SearchInfo {
-    #[allow(dead_code)] // the hint arrow in Step 5.
+    #[allow(dead_code)] // convenience accessor for the first PV move.
     pub fn best_move(&self) -> Option<&str> {
         self.pv.first().map(String::as_str)
     }
@@ -696,11 +695,10 @@ mod tests {
         let mut best = None;
         while Instant::now() < deadline && best.is_none() {
             for event in manager.poll() {
-                if let EngineEvent::BestMove { id: got, mv, .. } = event {
-                    if got == id {
+                if let EngineEvent::BestMove { id: got, mv, .. } = event
+                    && got == id {
                         best = Some(mv);
                     }
-                }
             }
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -748,11 +746,10 @@ mod tests {
         let mut best: Option<String> = None;
         while Instant::now() < deadline && best.is_none() {
             for event in manager.poll() {
-                if let EngineEvent::BestMove { id: got, mv, .. } = event {
-                    if got == id {
+                if let EngineEvent::BestMove { id: got, mv, .. } = event
+                    && got == id {
                         best = Some(mv);
                     }
-                }
             }
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -859,12 +856,11 @@ mod tests {
         let mut got = false;
         while Instant::now() < deadline && !got {
             for event in manager.poll() {
-                if let EngineEvent::BestMove { role, id: got_id, .. } = event {
-                    if got_id == id {
+                if let EngineEvent::BestMove { role, id: got_id, .. } = event
+                    && got_id == id {
                         assert_eq!(role, EngineRole::Coach);
                         got = true;
                     }
-                }
             }
             std::thread::sleep(Duration::from_millis(20));
         }

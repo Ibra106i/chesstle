@@ -390,7 +390,7 @@ fn draw_sidebar(app: &mut App, ui: &mut egui::Ui) {
                 ui.painter().text(
                     avatar.center(),
                     Align2::CENTER_CENTER,
-                    &p.avatar.chars().next().unwrap_or('P').to_string(),
+                    p.avatar.chars().next().unwrap_or('P').to_string(),
                     fonts::heading(15.0),
                     theme.accent.c(),
                 );
@@ -736,11 +736,9 @@ fn draw_profile_menu(app: &mut App, ctx: &egui::Context) {
                 ui.horizontal(|ui| {
                     if widgets::button(ui, &theme, "Delete permanently", ButtonKind::Danger)
                         .clicked()
-                    {
-                        if let Err(e) = app.delete_profile(active.id, ui.ctx()) {
+                        && let Err(e) = app.delete_profile(active.id, ui.ctx()) {
                             app.toast(format!("Delete failed: {e}"), true);
                         }
-                    }
                     if widgets::button(ui, &theme, "Cancel", ButtonKind::Ghost).clicked() {
                         app.delete_confirm = None;
                     }

@@ -55,12 +55,16 @@ pub struct PieceArt {
     /// One in-flight rasterisation batch. resvg runs on a worker thread so
     /// the interface never blocks while pieces are decoded or the window is
     /// resized; finished bitmaps are uploaded on the next frame.
-    render_rx: Option<Receiver<(u64, u32, Vec<(u8, u8, ColorImage)>)>>,
+    render_rx: Option<RenderRx>,
     render_generation: u64,
     /// Bucket currently requested from the worker, to avoid respawning it
     /// every frame before the bitmaps land.
     render_requested: Option<u32>,
 }
+
+/// One batch of rasterised piece bitmaps from the worker: generation, size and
+/// one image per (colour, role) slot.
+type RenderRx = Receiver<(u64, u32, Vec<(u8, u8, ColorImage)>)>;
 
 /// How long the board size must stay unchanged before the next bucket is
 /// rasterised.

@@ -555,13 +555,7 @@ fn appearance(app: &mut App, ui: &mut egui::Ui) {
     widgets::card(ui, &theme, 20.0, |ui| {
         widgets::section_label(ui, &theme, "Language");
         ui.add_space(6.0);
-        let current = app
-            .db
-            .get_setting(app.active_profile, "ui.language")
-            .ok()
-            .flatten()
-            .unwrap_or_else(|| "en".to_string());
-        let mut index = if current == "en" { 0 } else { 0 };
+        let mut index = 0;
         if widgets::segmented(ui, &theme, egui::Id::unique("language"), &["English"], &mut index) {
             app.persist_setting(app.active_profile, "ui.language", "en");
         }

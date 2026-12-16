@@ -40,7 +40,7 @@ pub enum Theme {
 
 impl Theme {
     /// Every theme the coach can name, ordered as documented in the bundle.
-    #[allow(dead_code)] // the Step 6 review filters and counts by theme.
+    #[allow(dead_code)] // full theme list kept for the review theme filter.
     pub const ALL: [Theme; 17] = [
         Theme::HangingPiece,
         Theme::Fork,
@@ -155,8 +155,8 @@ pub fn detect(before: &Chess, mv: Move, j: &Judgement, class: Option<Classificat
     let mover = before.turn();
     let mut found: Vec<Observation> = Vec::new();
 
-    if j.missed_mate() {
-        if let Some(Score::Mate(n)) = j.before {
+    if j.missed_mate()
+        && let Some(Score::Mate(n)) = j.before {
             found.push(Observation {
                 theme: Theme::MissedMate,
                 detail: format!(
@@ -165,7 +165,6 @@ pub fn detect(before: &Chess, mv: Move, j: &Judgement, class: Option<Classificat
                 ),
             });
         }
-    }
 
     if let Some(detail) = mate_threat(&after) {
         found.push(Observation {
@@ -572,7 +571,7 @@ fn discovered_attack(before: &Chess, after: &Chess, mv: Move, mover: Color) -> O
         let then = old.attacks_to(target, mover, old.occupied());
         let mut fresh = now & !then;
         if let Some(sq) = vacated {
-            fresh = fresh & !Bitboard::from_square(sq);
+            fresh &= !Bitboard::from_square(sq);
         }
         if fresh.is_empty() {
             continue;
@@ -631,9 +630,8 @@ fn back_rank(after: &Chess, mover: Color) -> Option<String> {
         board.piece_at(sq).is_some_and(|p| {
             p.color != mover
                 && matches!(p.role, Role::Rook | Role::Queen)
-                && (rook_attacks(sq, board.occupied()) & Bitboard::from_square(king_sq))
+                && !(rook_attacks(sq, board.occupied()) & Bitboard::from_square(king_sq))
                     .is_empty()
-                == false
         })
     });
     if !enemy_slider {
@@ -663,7 +661,7 @@ fn trapped_piece(after: &Chess, mover: Color) -> Option<String> {
         let mut safe = board.attacks_from(sq) & !board.by_color(mover) & !enemy_map;
         // Sliding attacks stop at the first blocker; anything beyond is not
         // reachable right now, so it is not a safe square either.
-        safe = safe & ray_reach(sq, piece.role, occupied);
+        safe &= ray_reach(sq, piece.role, occupied);
         if safe.is_empty() {
             return Some(format!(
                 "{}'s {} on {sq} is attacked and has no safe square.",
@@ -882,7 +880,7 @@ fn attack_map(board: &Board, by: Color) -> Bitboard {
     let mut map = Bitboard(0);
     for sq in Square::ALL {
         if board.piece_at(sq).is_some_and(|p| p.color == by) {
-            map = map | board.attacks_from(sq);
+            map |= board.attacks_from(sq);
         }
     }
     map

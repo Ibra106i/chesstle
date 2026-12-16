@@ -149,7 +149,6 @@ impl Game {
         self.pos.turn()
     }
 
-    #[allow(dead_code)] // read by the review pipeline in Step 6.
     pub fn entries(&self) -> &[Entry] {
         &self.entries
     }
@@ -278,12 +277,10 @@ impl Game {
         self.pos.is_check()
     }
 
-    #[allow(dead_code)] // review and import read these (Steps 6-7).
     pub fn is_checkmate(&self) -> bool {
         self.pos.is_checkmate()
     }
 
-    #[allow(dead_code)] // review and import read these (Steps 6-7).
     pub fn is_stalemate(&self) -> bool {
         self.pos.is_stalemate()
     }
@@ -327,7 +324,7 @@ impl Game {
         None
     }
 
-    #[allow(dead_code)] // review and import read these (Steps 6-7).
+    #[allow(dead_code)] // rules-API convenience; the UI checks `end()` directly.
     pub fn is_over(&self) -> bool {
         self.end().is_some()
     }
@@ -351,14 +348,13 @@ impl Game {
         Some(Fen::from_position(&next, EnPassantMode::Legal).to_string())
     }
 
-    #[allow(dead_code)] // review and import read these (Steps 6-7).
     /// Zobrist hash of the current position.
     pub fn hash(&self) -> u64 {
         self.hashes.last().copied().unwrap_or_default()
     }
 
-    #[allow(dead_code)] // review and import read these (Steps 6-7).
     /// The SAN mainline, e.g. `["e4", "e5", "Nf3"]`.
+    #[allow(dead_code)] // rules-API convenience; entries already carry SAN.
     pub fn san_history(&self) -> Vec<String> {
         self.entries.iter().map(|e| e.san.clone()).collect()
     }
@@ -688,7 +684,7 @@ pub enum CoreError {
     Fen(String),
     IllegalMove(String),
     Pgn(String),
-    Shakmaty(shakmaty::PlayError<Chess>),
+    Shakmaty(Box<shakmaty::PlayError<Chess>>),
 }
 
 impl fmt::Display for CoreError {
@@ -706,7 +702,7 @@ impl std::error::Error for CoreError {}
 
 impl From<shakmaty::PlayError<Chess>> for CoreError {
     fn from(e: shakmaty::PlayError<Chess>) -> Self {
-        CoreError::Shakmaty(e)
+        CoreError::Shakmaty(Box::new(e))
     }
 }
 

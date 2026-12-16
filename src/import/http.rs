@@ -217,10 +217,13 @@ pub mod testing {
     ///
     /// The script is a queue, so a test can say "429, then 200" and assert the
     /// retry happened, without a network or a clock.
+    type ScriptedResponse = (u16, Option<u64>, String);
+    type RecordedRequest = (String, Vec<(String, String)>);
+
     #[derive(Default)]
     pub struct FakeTransport {
-        responses: Mutex<VecDeque<(u16, Option<u64>, String)>>,
-        requests: Mutex<Vec<(String, Vec<(String, String)>)>>,
+        responses: Mutex<VecDeque<ScriptedResponse>>,
+        requests: Mutex<Vec<RecordedRequest>>,
     }
 
     impl FakeTransport {

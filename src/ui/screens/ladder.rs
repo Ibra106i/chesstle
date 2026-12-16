@@ -329,9 +329,8 @@ fn mechanism(bot: &Bot, range: Option<(i64, i64)>) -> String {
     let Some(range) = range else {
         return "waiting for the engine's strength range".into();
     };
-    let floor = match range {
-        (min, _) => min.clamp(0, u32::MAX as i64) as u32,
-    };
+    let (min, _) = range;
+    let floor = min.clamp(0, u32::MAX as i64) as u32;
     let plan = StrengthPlan::for_bot(bot.reference_elo, bot.blunder_rate, Some(range), floor, 64);
     plan.mechanism()
 }

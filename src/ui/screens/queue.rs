@@ -58,8 +58,8 @@ enum QueueDone {
 /// Poll the queue screen's filter read and command job. Called every frame so
 /// a result still lands if the player navigates away while it runs.
 pub fn pump(app: &mut App) {
-    if let Some(job) = app.queue_ui.filters_job.as_mut() {
-        if let Some(result) = job.poll() {
+    if let Some(job) = app.queue_ui.filters_job.as_mut()
+        && let Some(result) = job.poll() {
             app.queue_ui.filters_job = None;
             match result {
                 Ok((profile, filters)) if profile == app.active_profile => {
@@ -75,9 +75,8 @@ pub fn pump(app: &mut App) {
                 }
             }
         }
-    }
-    if let Some(job) = app.queue_ui.action_job.as_mut() {
-        if let Some(result) = job.poll() {
+    if let Some(job) = app.queue_ui.action_job.as_mut()
+        && let Some(result) = job.poll() {
             app.queue_ui.action_job = None;
             app.queue_ui.busy = None;
             match result {
@@ -85,7 +84,6 @@ pub fn pump(app: &mut App) {
                 Err(e) => app.toast(e, true),
             }
         }
-    }
 }
 
 fn apply_done(app: &mut App, done: QueueDone) {
@@ -340,8 +338,8 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         app.queue_ui.busy = Some("Starting queue…");
         app.queue_ui.action_job = Some(job);
     }
-    if let Some(id) = start_one {
-        if !busy {
+    if let Some(id) = start_one
+        && !busy {
             let low_cpu = app.queue.low_cpu;
             let depth_cap = app.queue.depth_cap;
             let job = app.queue_db_job(move |db| {
@@ -361,7 +359,6 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
             app.queue_ui.busy = Some("Starting game…");
             app.queue_ui.action_job = Some(job);
         }
-    }
     if stop {
         let stop_engine = app.queue.run.as_ref().is_some_and(|run| run.is_waiting());
         let item = app.queue.current_item;
@@ -684,6 +681,7 @@ fn failures_card(
 }
 
 /// Low-CPU mode, the depth cap, and how games get into the queue.
+#[allow(clippy::too_many_arguments)] // one card reads and writes several independent app settings.
 fn controls_card(
     app: &mut App,
     ui: &mut egui::Ui,

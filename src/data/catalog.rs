@@ -540,11 +540,10 @@ pub fn row_matches(
     query_lower: &str,
     favourites: &std::collections::HashSet<i64>,
 ) -> bool {
-    if let Some(platform) = platform {
-        if row.platform != platform {
+    if let Some(platform) = platform
+        && row.platform != platform {
             return false;
         }
-    }
     match tab {
         CatalogTab::All => {}
         CatalogTab::Favourites => {

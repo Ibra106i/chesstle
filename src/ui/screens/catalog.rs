@@ -45,6 +45,9 @@ const GRID_GAP: f32 = 14.0;
 const GRID_CARD_H: f32 = 300.0;
 const GRID_THUMB: f32 = 124.0;
 
+/// Replays parsed for a batch of visible catalog rows: their ids and the job.
+type ReplayBatch = (Vec<i64>, Job<Result<Vec<(i64, Option<Replay>)>, String>>);
+
 /// Screen state, kept across navigation so filters, search, favourites and
 /// cached final positions survive a trip to another screen.
 pub struct CatalogUi {
@@ -63,7 +66,7 @@ pub struct CatalogUi {
     rows_job: Option<Job<Result<Vec<CatalogRow>, String>>>,
     /// In-flight PGN replay parses, batched per frame for the visible rows
     /// without a cached final position; finished results land in `replays`.
-    replay_jobs: Vec<(Vec<i64>, Job<Result<Vec<(i64, Option<Replay>)>, String>>)>,
+    replay_jobs: Vec<ReplayBatch>,
     replay_pending: HashSet<i64>,
     replay_requests: Vec<i64>,
     /// Saved favourites loaded off the interface thread (JSON parse).
@@ -196,8 +199,8 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         }));
         pump_catalog_jobs(app, &mut state);
     }
-    if let Some(job) = state.fav_job.as_mut() {
-        if let Some(result) = job.poll() {
+    if let Some(job) = state.fav_job.as_mut()
+        && let Some(result) = job.poll() {
             state.fav_job = None;
             match result {
                 Ok(favs) => state.favourites = favs,
@@ -206,7 +209,6 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                 }
             }
         }
-    }
     if state.pieces_rev != Some(app.pieces_revision) {
         state.pieces.set_sources(app.pieces_custom.clone());
         state.pieces_rev = Some(app.pieces_revision);
@@ -337,11 +339,10 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
             start_favourites_save(app, &mut state, current);
         }
     }
-    if let Some(id) = actions.toggle_sel {
-        if !state.selected.remove(&id) {
+    if let Some(id) = actions.toggle_sel
+        && !state.selected.remove(&id) {
             state.selected.insert(id);
         }
-    }
     if actions.clear_filters {
         state.tab = CatalogTab::All;
         state.platform = None;
@@ -439,8 +440,8 @@ fn start_favourites_save(app: &mut App, state: &mut CatalogUi, favourites: HashS
 
 /// Apply finished favourites, queue and replay results.
 fn pump_catalog_jobs(app: &mut App, state: &mut CatalogUi) {
-    if let Some(job) = state.rows_job.as_mut() {
-        if let Some(result) = job.poll() {
+    if let Some(job) = state.rows_job.as_mut()
+        && let Some(result) = job.poll() {
             state.rows_job = None;
             match result {
                 Ok(rows) => {
@@ -454,9 +455,8 @@ fn pump_catalog_jobs(app: &mut App, state: &mut CatalogUi) {
                 Err(e) => state.error = Some(e),
             }
         }
-    }
-    if let Some(job) = state.fav_save_job.as_mut() {
-        if let Some(result) = job.poll() {
+    if let Some(job) = state.fav_save_job.as_mut()
+        && let Some(result) = job.poll() {
             state.fav_save_job = None;
             if let Err(e) = result {
                 app.toast(e, true);
@@ -464,9 +464,8 @@ fn pump_catalog_jobs(app: &mut App, state: &mut CatalogUi) {
                 start_favourites_save(app, state, next);
             }
         }
-    }
-    if let Some(job) = state.queue_job.as_mut() {
-        if let Some(result) = job.poll() {
+    if let Some(job) = state.queue_job.as_mut()
+        && let Some(result) = job.poll() {
             state.queue_job = None;
             match result {
                 Ok(0) => {
@@ -488,7 +487,6 @@ fn pump_catalog_jobs(app: &mut App, state: &mut CatalogUi) {
                 }
             }
         }
-    }
     let mut i = 0;
     while i < state.replay_jobs.len() {
         if let Some(result) = state.replay_jobs[i].1.poll() {
@@ -1008,12 +1006,11 @@ fn draw_list(ui: &mut Ui, theme: &Theme, state: &mut CatalogUi, actions: &mut Ac
                         );
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if let Some(st) = row.queue_state.as_deref() {
-                            if st != "done" {
+                        if let Some(st) = row.queue_state.as_deref()
+                            && st != "done" {
                                 let (label, colour) = queue_chip(theme, st);
                                 widgets::chip(ui, theme, &label, colour);
                             }
-                        }
                         if let Some(acc) = row.player_accuracy() {
                             widgets::chip(ui, theme, &format!("{acc:.1}% accuracy"), theme.accent.c());
                         }
@@ -1299,12 +1296,11 @@ fn draw_grid(ui: &mut Ui, theme: &Theme, state: &mut CatalogUi, actions: &mut Ac
                                         theme.accent.c(),
                                     );
                                 }
-                                if let Some(st) = row.queue_state.as_deref() {
-                                    if st != "done" {
+                                if let Some(st) = row.queue_state.as_deref()
+                                    && st != "done" {
                                         let (label, colour) = queue_chip(theme, st);
                                         widgets::chip(ui, theme, &label, colour);
                                     }
-                                }
                             });
                         },
                     );
@@ -1778,11 +1774,13 @@ mod tests {
 
     #[test]
     fn catalog_view_cache_rebuilds_only_when_filters_change() {
-        let mut state = CatalogUi::default();
-        state.rows = vec![
-            test_row(1, Some(TimeClass::Blitz), 100, "Sicilian Defense"),
-            test_row(2, Some(TimeClass::Rapid), 200, "Caro-Kann Defense"),
-        ];
+        let mut state = CatalogUi {
+            rows: vec![
+                test_row(1, Some(TimeClass::Blitz), 100, "Sicilian Defense"),
+                test_row(2, Some(TimeClass::Rapid), 200, "Caro-Kann Defense"),
+            ],
+            ..CatalogUi::default()
+        };
         state.refresh_view();
         assert_eq!(state.visible, vec![1, 0]);
         assert_eq!(state.counts[0], 2);

@@ -495,12 +495,11 @@ fn a_killed_engine_is_detected_recovered_and_serves_the_next_search() {
     let deadline = Instant::now() + Duration::from_secs(20);
     while Instant::now() < deadline && !got_reply {
         for event in manager.poll() {
-            if let EngineEvent::BestMove { id, mv, .. } = event {
-                if id == second {
+            if let EngineEvent::BestMove { id, mv, .. } = event
+                && id == second {
                     assert!(!mv.is_empty());
                     got_reply = true;
                 }
-            }
         }
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -610,11 +609,10 @@ fn new_game_followed_immediately_by_analyze_waits_for_readyok() {
     let mut replied = false;
     while Instant::now() < deadline && !replied {
         for event in manager.poll() {
-            if let EngineEvent::BestMove { id: got, .. } = event {
-                if got == id {
+            if let EngineEvent::BestMove { id: got, .. } = event
+                && got == id {
                     replied = true;
                 }
-            }
         }
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -870,14 +868,13 @@ impl Read for GeneratedStream {
 impl BufRead for GeneratedStream {
     fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
         if self.pos >= self.buf.len() {
-            if let Some(limit) = self.fail_after_games {
-                if self.generated >= limit {
+            if let Some(limit) = self.fail_after_games
+                && self.generated >= limit {
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::ConnectionReset,
                         "simulated stream cut",
                     ));
                 }
-            }
             if self.next >= self.total {
                 self.buf.clear();
                 self.pos = 0;
@@ -1204,10 +1201,7 @@ fn a_corrupt_queued_game_fails_and_the_batch_still_reviews_the_next_one() {
 
     let mut search_id = 1u64;
     let mut searches = 0;
-    loop {
-        let QueueAction::Analyze(_) = action else {
-            break;
-        };
+    while let QueueAction::Analyze(_) = action {
         runner.began(search_id);
         searches += 1;
         assert!(searches <= 10, "review did not converge");

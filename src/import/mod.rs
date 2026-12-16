@@ -313,44 +313,37 @@ pub struct ImportFilters {
 impl ImportFilters {
     /// Whether one game passes every filter that is set.
     pub fn matches(&self, game: &impl GameFacts) -> bool {
-        if let Some(since) = self.since {
-            if game.played_at().is_some_and(|at| at < since) {
+        if let Some(since) = self.since
+            && game.played_at().is_some_and(|at| at < since) {
                 return false;
             }
-        }
-        if let Some(until) = self.until {
-            if game.played_at().is_some_and(|at| at > until) {
+        if let Some(until) = self.until
+            && game.played_at().is_some_and(|at| at > until) {
                 return false;
             }
-        }
         if self.rated_only && !game.rated() {
             return false;
         }
-        if let Some(class) = self.time_class {
-            if game.time_class() != Some(class) {
+        if let Some(class) = self.time_class
+            && game.time_class() != Some(class) {
                 return false;
             }
-        }
-        if let Some(colour) = self.colour {
-            if game.colour() != Some(colour) {
+        if let Some(colour) = self.colour
+            && game.colour() != Some(colour) {
                 return false;
             }
-        }
-        if let Some(result) = self.result {
-            if game.player_result() != result {
+        if let Some(result) = self.result
+            && game.player_result() != result {
                 return false;
             }
-        }
-        if let Some(min) = self.min_opponent_elo {
-            if game.opponent_elo().is_some_and(|elo| elo < min) {
+        if let Some(min) = self.min_opponent_elo
+            && game.opponent_elo().is_some_and(|elo| elo < min) {
                 return false;
             }
-        }
-        if let Some(max) = self.max_opponent_elo {
-            if game.opponent_elo().is_some_and(|elo| elo > max) {
+        if let Some(max) = self.max_opponent_elo
+            && game.opponent_elo().is_some_and(|elo| elo > max) {
                 return false;
             }
-        }
         if let Some(needle) = &self.opening {
             let needle = needle.trim().to_ascii_lowercase();
             if !needle.is_empty() {
@@ -587,13 +580,11 @@ impl SyncOutcome {
 pub fn pgn_tag(pgn: &str, name: &str) -> Option<String> {
     let prefix = format!("[{name} \"");
     for line in pgn.lines() {
-        if let Some(rest) = line.trim().strip_prefix(&prefix) {
-            if let Some(value) = rest.strip_suffix("\"]") {
-                if !value.is_empty() {
+        if let Some(rest) = line.trim().strip_prefix(&prefix)
+            && let Some(value) = rest.strip_suffix("\"]")
+                && !value.is_empty() {
                     return Some(value.to_string());
                 }
-            }
-        }
     }
     None
 }

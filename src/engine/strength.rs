@@ -523,11 +523,10 @@ impl StrengthPlan {
             ),
             StrengthBand::Max => "Full strength · larger hash".to_string(),
         };
-        if let Some(w) = &self.weakening {
-            if w.blunder_rate > 0.0 && self.band == StrengthBand::Calibrated {
+        if let Some(w) = &self.weakening
+            && w.blunder_rate > 0.0 && self.band == StrengthBand::Calibrated {
                 text.push_str(&format!(" · configured leak {:.0}%", w.blunder_rate * 100.0));
             }
-        }
         if self.personality.deviates() {
             text.push_str(&format!(
                 " · {} · {}",
@@ -910,18 +909,22 @@ mod tests {
     #[test]
     fn candidate_set_keeps_the_deepest_line_per_index() {
         let mut set = CandidateSet::new();
-        let mut shallow = SearchInfo::default();
-        shallow.depth = 8;
-        shallow.multipv = 1;
-        shallow.score = Some(Score::Cp(30));
-        shallow.pv = vec!["e2e4".into()];
+        let shallow = SearchInfo {
+            depth: 8,
+            multipv: 1,
+            score: Some(Score::Cp(30)),
+            pv: vec!["e2e4".into()],
+            ..SearchInfo::default()
+        };
         set.observe(&shallow);
 
-        let mut deep = SearchInfo::default();
-        deep.depth = 12;
-        deep.multipv = 1;
-        deep.score = Some(Score::Cp(10));
-        deep.pv = vec!["d2d4".into()];
+        let deep = SearchInfo {
+            depth: 12,
+            multipv: 1,
+            score: Some(Score::Cp(10)),
+            pv: vec!["d2d4".into()],
+            ..SearchInfo::default()
+        };
         set.observe(&deep);
         assert_eq!(set.candidates()[0].uci, "d2d4");
         assert_eq!(set.candidates()[0].depth, 12);
@@ -932,18 +935,22 @@ mod tests {
         assert_eq!(set.candidates()[0].depth, 12);
 
         // Lines without a move or score are ignored.
-        let mut no_move = SearchInfo::default();
-        no_move.depth = 20;
-        no_move.multipv = 2;
-        no_move.score = Some(Score::Cp(0));
+        let no_move = SearchInfo {
+            depth: 20,
+            multipv: 2,
+            score: Some(Score::Cp(0)),
+            ..SearchInfo::default()
+        };
         set.observe(&no_move);
         assert_eq!(set.candidates().len(), 1);
 
-        let mut second = SearchInfo::default();
-        second.depth = 12;
-        second.multipv = 2;
-        second.score = Some(Score::Mate(-2));
-        second.pv = vec!["g2g4".into()];
+        let second = SearchInfo {
+            depth: 12,
+            multipv: 2,
+            score: Some(Score::Mate(-2)),
+            pv: vec!["g2g4".into()],
+            ..SearchInfo::default()
+        };
         set.observe(&second);
         assert_eq!(set.candidates().len(), 2);
         assert_eq!(set.candidates()[1].score, Score::Mate(-2));

@@ -70,15 +70,19 @@ struct BakedAvatar {
     png: Option<Vec<u8>>,
 }
 
+type LoadedBot = (Bot, Option<RgbaImage>, Option<BakedAvatar>);
+type ImportedBot = (BotDraft, Option<(RgbaImage, BakedAvatar)>);
+type UploadedAvatar = (RgbaImage, BakedAvatar);
+
 /// One in-flight bot-builder operation.
 enum BuilderJob {
     Save {
         test_play: bool,
         job: Job<Result<(i64, Option<Bot>), String>>,
     },
-    Load(Job<Result<Option<(Bot, Option<RgbaImage>, Option<BakedAvatar>)>, String>>),
-    Import(Job<Result<(BotDraft, Option<(RgbaImage, BakedAvatar)>), String>>),
-    Upload(Job<Result<(RgbaImage, BakedAvatar), String>>),
+    Load(Job<Result<Option<LoadedBot>, String>>),
+    Import(Job<Result<ImportedBot, String>>),
+    Upload(Job<Result<UploadedAvatar, String>>),
     Export(Job<Result<String, String>>),
     Delete(Job<Result<bool, String>>),
 }

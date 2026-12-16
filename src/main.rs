@@ -41,17 +41,13 @@ fn main() -> eframe::Result<()> {
     // The screenshot harness captures one viewport, so a taller window is how a
     // long column gets checked in one image. Ignored unless a shot run is on.
     let mut size = [1440.0, 920.0];
-    if std::env::var_os("CT_SHOT_DIR").is_some() {
-        if let Ok(custom) = std::env::var("CT_SHOT_SIZE") {
-            if let Some((w, h)) = custom.split_once('x') {
-                if let (Ok(w), Ok(h)) = (w.parse::<f32>(), h.parse::<f32>()) {
-                    if w >= 1080.0 && h >= 700.0 {
+    if std::env::var_os("CT_SHOT_DIR").is_some()
+        && let Ok(custom) = std::env::var("CT_SHOT_SIZE")
+            && let Some((w, h)) = custom.split_once('x')
+                && let (Ok(w), Ok(h)) = (w.parse::<f32>(), h.parse::<f32>())
+                    && w >= 1080.0 && h >= 700.0 {
                         size = [w, h];
                     }
-                }
-            }
-        }
-    }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size(size)

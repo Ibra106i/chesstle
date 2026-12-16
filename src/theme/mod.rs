@@ -18,7 +18,7 @@ impl Rgba {
         Self([r, g, b, 255])
     }
 
-    pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
+    pub const fn from_rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
         Self([r, g, b, a])
     }
 
@@ -215,7 +215,7 @@ impl Theme {
             bg: Rgba::rgb(0, 0, 0),
             surface: Rgba::rgb(13, 13, 13),
             glass_tint: Rgba::rgb(23, 19, 10),
-            glass_border: Rgba::rgba(245, 236, 208, 26),
+            glass_border: Rgba::from_rgba(245, 236, 208, 26),
             accent: Rgba::rgb(212, 175, 55),
             accent_highlight: Rgba::rgb(245, 215, 110),
             accent_deep: Rgba::rgb(138, 109, 29),
@@ -223,7 +223,7 @@ impl Theme {
             text_dim: Rgba::rgb(168, 152, 104),
             board_light: Rgba::rgb(240, 217, 181),
             board_dark: Rgba::rgb(181, 136, 99),
-            highlight: Rgba::rgba(212, 175, 55, 70),
+            highlight: Rgba::from_rgba(212, 175, 55, 70),
             good: Rgba::rgb(123, 199, 77),
             warn: Rgba::rgb(245, 197, 66),
             bad: Rgba::rgb(229, 72, 77),
@@ -251,7 +251,7 @@ impl Theme {
         t.bg = Rgba::rgb(0, 0, 0);
         t.surface = Rgba::rgb(58, 38, 24);
         t.glass_tint = Rgba::rgb(70, 46, 29);
-        t.glass_border = Rgba::rgba(243, 231, 214, 30);
+        t.glass_border = Rgba::from_rgba(243, 231, 214, 30);
         t.accent = Rgba::rgb(224, 164, 74);
         t.accent_highlight = Rgba::rgb(245, 206, 140);
         t.accent_deep = Rgba::rgb(138, 90, 51);
@@ -274,7 +274,8 @@ impl Theme {
     pub fn validate(&self) -> Result<(), String> {
         if self.name.trim().is_empty() || self.name.len() > 60 {
             return Err("Theme name must be 1-60 characters".into());
-        }        if !(0.0..=1.0).contains(&self.glass_strength) {
+        }
+        if !(0.0..=1.0).contains(&self.glass_strength) {
             return Err("Glass intensity must be between 0 and 1".into());
         }
         if !(0.0..=32.0).contains(&self.radius) {

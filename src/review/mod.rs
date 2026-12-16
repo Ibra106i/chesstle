@@ -200,8 +200,8 @@ impl Thresholds {
         Ok(())
     }
 
-    pub fn to_json(&self) -> String {
-        serde_json::to_string(self).unwrap_or_else(|_| "{}".into())
+    pub fn to_json(self) -> String {
+        serde_json::to_string(&self).unwrap_or_else(|_| "{}".into())
     }
 
     /// Parse a stored set, falling back to the defaults when the stored JSON is
@@ -232,7 +232,6 @@ pub enum Classification {
 
 // `ALL`, `key` and `from_key` are the persistence surface the Step 6 review
 // uses to store and reload a classification; the live coach works in memory.
-#[allow(dead_code)]
 impl Classification {
     pub const ALL: [Classification; 10] = [
         Classification::Brilliant,
@@ -299,6 +298,7 @@ impl Classification {
     }
 
     /// The two-character mark used on the board and in the move list.
+    #[allow(dead_code)] // badges use the classification colour; mark text is kept for exports.
     pub fn symbol(self) -> &'static str {
         match self {
             Classification::Brilliant => "!!",
@@ -446,11 +446,12 @@ impl Judgement {
     ///
     /// The live coach and the review pass always supply thresholds, so this
     /// default-boundary form is the tests' entry point.
-    #[allow(dead_code)]
+    #[allow(dead_code)] // default-threshold entry point; screens pass explicit thresholds.
     pub fn is_critical(&self) -> bool {
         self.is_critical_with(&Thresholds::default())
     }
 
+    #[allow(dead_code)] // explicit-threshold form used by the review pipeline.
     pub fn is_critical_with(&self, thresholds: &Thresholds) -> bool {
         let Some(second) = self.alternatives.get(1) else {
             return false;
@@ -650,11 +651,10 @@ pub fn value(role: shakmaty::Role) -> i32 {
 pub fn material_pawns(board: &shakmaty::Board, colour: Color) -> i32 {
     let mut total = 0;
     for sq in Square::ALL {
-        if let Some(piece) = board.piece_at(sq) {
-            if piece.color == colour && piece.role != shakmaty::Role::King {
+        if let Some(piece) = board.piece_at(sq)
+            && piece.color == colour && piece.role != shakmaty::Role::King {
                 total += value(piece.role);
             }
-        }
     }
     total
 }
@@ -1372,7 +1372,16 @@ mod tests {
             let first = parsed.first().expect("game");
             let (game, skipped) = crate::chess_core::game_from_parsed(first).unwrap();
             assert!(skipped.is_empty(), "skipped moves: {skipped:?}");
-            let mut stored: Vec<(usize, String, Option<String>, Option<i32>, Option<i32>, Option<String>, Option<String>)> = Vec::new();
+            type StoredRow = (
+                usize,
+                String,
+                Option<String>,
+                Option<i32>,
+                Option<i32>,
+                Option<String>,
+                Option<String>,
+            );
+            let mut stored: Vec<StoredRow> = Vec::new();
             {
                 let mut stmt = conn
                     .prepare("SELECT ply, san, classification, cp_before, cp_after, best_move, comment FROM review_moves WHERE review_id = ?1 ORDER BY ply")

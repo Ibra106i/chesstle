@@ -386,14 +386,13 @@ fn load_review(app: &mut App) -> anyhow::Result<i64> {
     let games = app.db.recent_game_ids(app.active_profile, 600)?;
     let mut best: Option<(i64, usize)> = None;
     for g in games {
-        if let Ok(Some(stored)) = app.db.latest_review(app.active_profile, g.id) {
-            if stored.accuracy_white.is_some() {
+        if let Ok(Some(stored)) = app.db.latest_review(app.active_profile, g.id)
+            && stored.accuracy_white.is_some() {
                 let plies = app.db.review_moves(app.active_profile, stored.id).map(|m| m.len()).unwrap_or(0);
                 if best.is_none_or(|(_, n)| plies > n) {
                     best = Some((g.id, plies));
                 }
             }
-        }
     }
     best.map(|(id, _)| id)
         .ok_or_else(|| anyhow::anyhow!("no stored review found for this profile"))

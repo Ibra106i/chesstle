@@ -377,9 +377,9 @@ mod tests {
     fn counter_helpers_are_monotonic() {
         let before_db = db_query_total();
         count_db_query();
-        assert!(db_query_total() >= before_db + 1);
+        assert!(db_query_total() > before_db);
         let before_tex = texture_upload_total();
         count_texture_upload();
-        assert!(texture_upload_total() >= before_tex + 1);
+        assert!(texture_upload_total() > before_tex);
     }
 }

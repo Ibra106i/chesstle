@@ -433,8 +433,8 @@ fn apply_and_save(app: &mut App, ctx: &egui::Context) {
 
 /// Apply finished off-thread JSON export/import work.
 fn pump_editor_jobs(app: &mut App, state: &mut EditorState, ctx: &egui::Context) {
-    if let Some(job) = state.export_job.as_mut() {
-        if let Some(result) = job.poll() {
+    if let Some(job) = state.export_job.as_mut()
+        && let Some(result) = job.poll() {
             state.export_job = None;
             state.busy = None;
             match result {
@@ -445,9 +445,8 @@ fn pump_editor_jobs(app: &mut App, state: &mut EditorState, ctx: &egui::Context)
                 Err(e) => state.last_error = Some(e),
             }
         }
-    }
-    if let Some(job) = state.import_job.as_mut() {
-        if let Some(result) = job.poll() {
+    if let Some(job) = state.import_job.as_mut()
+        && let Some(result) = job.poll() {
             state.import_job = None;
             state.busy = None;
             match result {
@@ -463,7 +462,6 @@ fn pump_editor_jobs(app: &mut App, state: &mut EditorState, ctx: &egui::Context)
                 Err(e) => state.last_error = Some(e),
             }
         }
-    }
 }
 
 /// Re-exported so the editor can be opened directly from other screens later.

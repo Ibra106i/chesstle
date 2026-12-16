@@ -268,11 +268,10 @@ fn sound_file(
     bucket: u8,
 ) -> Option<PathBuf> {
     let key = (kind.key().to_string(), bucket);
-    if let Ok(map) = written.lock() {
-        if let Some(path) = map.get(&key) {
+    if let Ok(map) = written.lock()
+        && let Some(path) = map.get(&key) {
             return Some(path.clone());
         }
-    }
     std::fs::create_dir_all(dir).ok()?;
     let path = dir.join(format!("{}-{bucket}.wav", kind.key()));
     let volume = bucket as f32 / 20.0;
@@ -360,7 +359,7 @@ mod tests {
             let data_len = u32::from_le_bytes([bytes[40], bytes[41], bytes[42], bytes[43]]) as usize;
             assert_eq!(data_len + 44, bytes.len());
             let peak = bytes[44..]
-                .chunks_exact(2)
+                .as_chunks::<2>().0.iter()
                 .map(|c| i16::from_le_bytes([c[0], c[1]]).unsigned_abs())
                 .max()
                 .unwrap_or(0);
@@ -374,7 +373,7 @@ mod tests {
         let quiet = wav_bytes(SoundKind::Move, 0.2);
         let peak = |b: &[u8]| {
             b[44..]
-                .chunks_exact(2)
+                .as_chunks::<2>().0.iter()
                 .map(|c| i16::from_le_bytes([c[0], c[1]]).unsigned_abs())
                 .max()
                 .unwrap_or(0)

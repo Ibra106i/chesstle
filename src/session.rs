@@ -345,6 +345,7 @@ mod colour_serde {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Default)]
 pub struct Handicap {
     /// Whose pieces are removed. `None` means no handicap.
     #[serde(with = "colour_serde")]
@@ -355,17 +356,6 @@ pub struct Handicap {
     pub knights: u8,
 }
 
-impl Default for Handicap {
-    fn default() -> Self {
-        Self {
-            side: None,
-            queen: false,
-            rooks: 0,
-            bishops: 0,
-            knights: 0,
-        }
-    }
-}
 
 impl Handicap {
     /// The one-click preset the bundle calls out by name.

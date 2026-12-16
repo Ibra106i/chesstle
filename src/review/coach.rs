@@ -121,7 +121,7 @@ impl MoveReport {
     /// "12." or "12..." for the side that played it.
     pub fn move_label(&self) -> String {
         let number = self.ply / 2 + 1;
-        if self.ply % 2 == 0 {
+        if self.ply.is_multiple_of(2) {
             format!("{number}.")
         } else {
             format!("{number}...")

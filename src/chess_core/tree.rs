@@ -279,11 +279,11 @@ impl AnalysisTree {
         false
     }
 
-    pub fn to_end(&mut self) {
+    pub fn goto_end(&mut self) {
         self.path = self.mainline_path();
     }
 
-    pub fn to_start(&mut self) {
+    pub fn goto_start(&mut self) {
         self.path.clear();
     }
 
@@ -405,7 +405,7 @@ impl AnalysisTree {
     }
 
     /// Whether the tree holds no moves yet.
-    #[allow(dead_code)] // read by this module's tests
+    #[allow(dead_code)] // analysis-tree API surface not called by the current screens.
     pub fn is_empty(&self) -> bool {
         self.nodes.is_empty()
     }
@@ -546,12 +546,12 @@ mod tests {
     #[test]
     fn a_free_move_extends_the_tree_and_a_returning_move_reuses_its_node() {
         let mut tree = tree();
-        tree.to_start();
+        tree.goto_start();
         let before = tree.nodes.len();
         let d4 = tree.play_uci("d2d4").expect("legal");
         assert_eq!(tree.nodes.len(), before + 1);
         assert_eq!(tree.roots.len(), 2, "e4 and d4");
-        tree.to_start();
+        tree.goto_start();
         let again = tree.play_uci("d2d4").expect("legal");
         assert_eq!(again, d4);
         assert_eq!(tree.nodes.len(), before + 1);
@@ -560,10 +560,10 @@ mod tests {
     #[test]
     fn a_variation_written_from_a_free_branch_round_trips() {
         let mut tree = tree();
-        tree.to_start();
+        tree.goto_start();
         tree.play_uci("d2d4").unwrap();
         tree.play_uci("d7d5").unwrap();
-        tree.to_start();
+        tree.goto_start();
         tree.play_uci("c2c4").unwrap();
 
         let tags = PgnTags::with_players("A", "B");
@@ -635,7 +635,7 @@ mod tests {
         assert_eq!(tree.ply(), 1);
         assert_eq!(tree.nodes[tree.roots[0]].children.len(), 1, "e5 remains");
         // Deleting the whole e4 root leaves an empty tree at the start position.
-        tree.to_start();
+        tree.goto_start();
         assert!(!tree.delete_current(), "nothing to delete at the start");
         tree.goto(tree.roots[0]);
         assert!(tree.delete_current());

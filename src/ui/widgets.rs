@@ -388,7 +388,7 @@ pub fn segmented(
     selected: &mut usize,
 ) -> bool {
     let mut changed = false;
-    let total_w = ui.available_width().min(560.0).max(200.0);
+    let total_w = ui.available_width().clamp(200.0, 560.0);
     let h = 30.0;
     let (rect, _) = ui.allocate_exact_size(vec2(total_w, h), Sense::hover());
     let cr = CornerRadius::same(8);
@@ -750,8 +750,8 @@ pub fn slider(
     let width = ui.available_width().min(420.0);
     let (rect, mut response) = ui.allocate_exact_size(vec2(width, height), Sense::click_and_drag());
 
-    if response.dragged() || response.clicked() {
-        if let Some(pos) = response.interact_pointer_pos() {
+    if (response.dragged() || response.clicked())
+        && let Some(pos) = response.interact_pointer_pos() {
             let track_left = rect.left() + 4.0;
             let track_right = rect.right() - readout_w - 12.0;
             let t = ((pos.x - track_left) / (track_right - track_left).max(1.0)).clamp(0.0, 1.0);
@@ -765,7 +765,6 @@ pub fn slider(
                 response.mark_changed();
             }
         }
-    }
 
     let t = ((*value - lo) / span).clamp(0.0, 1.0);
     let track_left = rect.left() + 4.0;

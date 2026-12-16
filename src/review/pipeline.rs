@@ -182,14 +182,14 @@ pub struct GradedMove {
     pub best_san: Option<String>,
     /// Principal variation the engine gave the played move (MultiPV line or
     /// the separate `searchmoves` search): used by classification diagnostics.
-    #[allow(dead_code)]
+    #[allow(dead_code)] // classification diagnostic carried on every graded move.
     pub played_pv: Vec<String>,
     /// Whether the played move was judged a true sacrifice.
-    #[allow(dead_code)]
+    #[allow(dead_code)] // classification diagnostic carried on every graded move.
     pub sacrifice: bool,
     // Written on every graded move; Move detail shows `comment`, which is this
     // note's paragraphs joined, so only the tests read the structured form.
-    #[allow(dead_code)]
+    #[allow(dead_code)] // structured note kept alongside the joined comment.
     pub note: Option<Note>,
     pub comment: String,
 }
@@ -197,12 +197,12 @@ pub struct GradedMove {
 // The read-side helpers below are this module's tested view of a pass. The
 // review screen re-derives the same numbers from stored rows so it can render a
 // pass without the engine; the tests keep these agreed with it.
-#[allow(dead_code)]
+#[allow(dead_code)] // read-side helpers for review tooling; screens derive them from stored rows.
 impl GradedMove {
     /// "12." or "12..." for the side that played it.
     pub fn move_label(&self) -> String {
         let number = self.ply / 2 + 1;
-        if self.ply % 2 == 0 {
+        if self.ply.is_multiple_of(2) {
             format!("{number}.")
         } else {
             format!("{number}...")
@@ -210,7 +210,7 @@ impl GradedMove {
     }
 
     pub fn is_white(&self) -> bool {
-        self.ply % 2 == 0
+        self.ply.is_multiple_of(2)
     }
 
     /// White-relative centipawns before the move, for the evaluation graph.
@@ -261,7 +261,7 @@ pub struct ReviewOutcome {
 
 // The stored rows are what the screen reads back, so these stayed as the
 // pipeline's own tested summary of a pass.
-#[allow(dead_code)]
+#[allow(dead_code)] // summary helpers for review tooling; screens derive them from stored rows.
 impl ReviewOutcome {
     /// Counts per classification for one colour.
     pub fn counts(&self, white: bool) -> [usize; 10] {

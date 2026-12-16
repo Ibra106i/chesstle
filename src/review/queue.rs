@@ -22,8 +22,10 @@ use crate::review::pipeline::{ReviewConfig, ReviewOutcome, ReviewRun, RunState, 
 
 /// Where the runner is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Default)]
 pub enum Phase {
     /// Nothing is running; the queue may still hold games.
+    #[default]
     Idle,
     Running,
     Paused,
@@ -31,11 +33,6 @@ pub enum Phase {
     Finished,
 }
 
-impl Default for Phase {
-    fn default() -> Self {
-        Phase::Idle
-    }
-}
 
 impl Phase {
     pub fn label(self) -> &'static str {
@@ -474,7 +471,7 @@ impl QueueRunner {
             .unwrap_or_else(|| self.queued_config(db, profile));
         match begin_game_work(db, profile, engine, &config, item) {
             BeginWork::Started(run) => {
-                self.run = Some(run);
+                self.run = Some(*run);
                 self.current_item = Some(item.id);
                 self.current_game = Some(item.game_id);
                 Begin::Started
@@ -510,7 +507,7 @@ enum Begin {
 /// and PGN replay already done. Shared by the synchronous test path and the
 /// worker path used by the running app.
 enum BeginWork {
-    Started(ReviewRun),
+    Started(Box<ReviewRun>),
     Skipped { cached: bool, error: Option<String> },
     NoEngine { error: Option<String> },
 }
@@ -581,7 +578,7 @@ fn begin_game_work(
     };
     run.attach_engine(engine.clone());
     let _ = db.set_queue_state(profile, item.id, QueueState::Running, None);
-    BeginWork::Started(run)
+    BeginWork::Started(Box::new(run))
 }
 
 /// Everything a worker needs to pick and load the next queued game.
@@ -667,7 +664,7 @@ pub fn load_next_game(db: &Db, request: &NextRequest) -> LoadNext {
         match begin_game_work(db, request.profile, &request.engine, &config, &item) {
             BeginWork::Started(run) => {
                 return LoadNext::Started {
-                    run: Box::new(run),
+                    run,
                     item: item.id,
                     game: item.game_id,
                     skipped,

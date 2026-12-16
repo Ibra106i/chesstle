@@ -24,7 +24,6 @@ use super::{
 /// that belong to a superseded job. Later steps route coach events the same
 /// way the live board routes opponent moves today.
 #[derive(Clone, Debug)]
-#[allow(dead_code)]
 pub enum EngineEvent {
     /// Handshake finished; the engine identified itself and its options.
     Ready { role: EngineRole, info: EngineInfo },
@@ -39,10 +38,15 @@ pub enum EngineEvent {
         role: EngineRole,
         id: u64,
         mv: String,
+        #[allow(dead_code)] // parsed for UCI completeness; ponders are not shown.
         ponder: Option<String>,
     },
     /// A non-fatal problem, e.g. a command that could not be written.
-    Warning { role: EngineRole, message: String },
+    Warning {
+        role: EngineRole,
+        #[allow(dead_code)] // carried for logging; handled by role.
+        message: String,
+    },
     /// The process died; recovery follows if it succeeds.
     Crashed { role: EngineRole, message: String },
     /// Recovery succeeded; the engine is usable again.
@@ -73,7 +77,6 @@ impl EngineEvent {
 }
 
 #[derive(Clone, Debug)]
-#[allow(dead_code)] // `SetOptions` is driven by Settings in Step 4.
 pub enum WorkerCommand {
     Analyze {
         role: EngineRole,
@@ -104,11 +107,10 @@ impl EventSink {
     fn send(&self, event: EngineEvent) {
         let terminal = !matches!(event, EngineEvent::Info { .. });
         let _ = self.tx.send(event);
-        if terminal {
-            if let Some(wake) = &self.wake {
+        if terminal
+            && let Some(wake) = &self.wake {
                 wake();
             }
-        }
     }
 }
 
@@ -172,7 +174,7 @@ fn run(
                 let message = format!("could not start {}: {e}", binary.path.display());
                 warn!("{message}");
                 if !recovery.should_retry() {
-                    let _ = events.send(EngineEvent::Failed { role, message });
+                    events.send(EngineEvent::Failed { role, message });
                     return;
                 }
                 std::thread::sleep(recovery.backoff());
@@ -187,7 +189,7 @@ fn run(
                 warn!("{message}");
                 process.shutdown();
                 if !recovery.should_retry() {
-                    let _ = events.send(EngineEvent::Failed { role, message });
+                    events.send(EngineEvent::Failed { role, message });
                     return;
                 }
                 std::thread::sleep(recovery.backoff());
@@ -196,33 +198,33 @@ fn run(
         };
         debug!("{} ready ({})", info.name, info.path.display());
         let recovered = recovery.failures > 0;
-        let _ = events.send(EngineEvent::Ready {
+        events.send(EngineEvent::Ready {
             role,
             info: info.clone(),
         });
         if recovered {
-            let _ = events.send(EngineEvent::Recovered { role });
+            events.send(EngineEvent::Recovered { role });
         }
 
         match session(&mut process, &info, &commands, &events, &mut options) {
             SessionEnd::Shutdown => {
                 process.shutdown();
-                let _ = events.send(EngineEvent::Stopped { role });
+                events.send(EngineEvent::Stopped { role });
                 return;
             }
             SessionEnd::Disconnected => {
-                let _ = events.send(EngineEvent::Stopped { role });
+                events.send(EngineEvent::Stopped { role });
                 process.shutdown();
                 return;
             }
             SessionEnd::Crashed(message) => {
                 process.shutdown();
-                let _ = events.send(EngineEvent::Crashed {
+                events.send(EngineEvent::Crashed {
                     role,
                     message: message.clone(),
                 });
                 if !recovery.should_retry() {
-                    let _ = events.send(EngineEvent::Failed {
+                    events.send(EngineEvent::Failed {
                         role,
                         message: "engine crashed repeatedly; automatic recovery stopped".into(),
                     });
@@ -430,9 +432,9 @@ fn session(
                 if let Some((role, id)) = searching.take() {
                     if pending_stop {
                         pending_stop = false;
-                        let _ = events.send(EngineEvent::Cancelled { role, id });
+                        events.send(EngineEvent::Cancelled { role, id });
                     } else {
-                        let _ = events.send(EngineEvent::BestMove {
+                        events.send(EngineEvent::BestMove {
                             role,
                             id,
                             mv,
@@ -453,8 +455,8 @@ fn session(
                         return SessionEnd::Crashed("ucinewgame was not acknowledged".into());
                     }
                 }
-                if let Some((role, request)) = pending.take() {
-                    if start_with_width(
+                if let Some((role, request)) = pending.take()
+                    && start_with_width(
                         process,
                         info,
                         role,
@@ -467,18 +469,16 @@ fn session(
                     {
                         return SessionEnd::Crashed("options were not acknowledged".into());
                     }
-                }
                 continue;
             }
-            if let Some(search_info) = parse_info(&line) {
-                if let Some((role, id)) = searching {
-                    let _ = events.send(EngineEvent::Info {
+            if let Some(search_info) = parse_info(&line)
+                && let Some((role, id)) = searching {
+                    events.send(EngineEvent::Info {
                         role,
                         id,
                         info: search_info,
                     });
                 }
-            }
         }
 
         drop(_output_span);
@@ -525,12 +525,11 @@ fn start_with_width(
     searching: &mut Option<(EngineRole, u64)>,
     events: &EventSink,
 ) -> Option<()> {
-    if let Some(width) = request.multipv {
-        if width != options.multipv {
+    if let Some(width) = request.multipv
+        && width != options.multipv {
             options.multipv = width;
             apply_options(process, info, options)?;
         }
-    }
     start(process, role, request, searching, events);
     None
 }
@@ -543,14 +542,14 @@ fn start(
     events: &EventSink,
 ) {
     if let Err(e) = process.send(&request.position_command()) {
-        let _ = events.send(EngineEvent::Warning {
+        events.send(EngineEvent::Warning {
             role,
             message: format!("could not send position: {e}"),
         });
         return;
     }
     if let Err(e) = process.send(&request.go_command()) {
-        let _ = events.send(EngineEvent::Warning {
+        events.send(EngineEvent::Warning {
             role,
             message: format!("could not start search: {e}"),
         });

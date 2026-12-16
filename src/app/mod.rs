@@ -538,7 +538,7 @@ impl App {
             .unwrap_or(BoardSkin::Theme);
         let sound = SoundPlayer::new(SoundConfig::load(&db, active_profile));
         let pieces_custom = load_piece_set(&db, active_profile);
-        let (engine, engine_status) = start_engine(&perf, &egui_ctx);
+        let (engine, engine_status) = start_engine(&perf, egui_ctx);
         let queue = crate::review::queue::QueueRunner::new(perf.low_end_mode, perf.depth_cap);
 
         let app = Self {
@@ -1206,12 +1206,10 @@ impl App {
         if route != self.route
             && matches!(self.route, Route::GameReview | Route::ReviewQueue)
             && !matches!(route, Route::GameReview | Route::ReviewQueue)
-        {
-            if let Some(mut screen) = self.review.take() {
+            && let Some(mut screen) = self.review.take() {
                 screen.leave(self);
                 self.review = Some(screen);
             }
-        }
         // The catalog reloads when it is entered again, so a finished import
         // or a fresh review shows up without restarting the application. Its
         // filters and favourites stay as they were left.
@@ -1327,8 +1325,8 @@ impl App {
             ProfileEvent::Deleted { profiles, next } => {
                 self.profiles = profiles;
                 self.delete_confirm = None;
-                if let Some((id, data)) = next {
-                    if let Some(data) = data {
+                if let Some((id, data)) = next
+                    && let Some(data) = data {
                         let name = self
                             .profiles
                             .iter()
@@ -1338,7 +1336,6 @@ impl App {
                         self.apply_profile_switch(id, data, ctx);
                         self.toast(format!("Switched to {name}"), false);
                     }
-                }
                 self.toast("Profile deleted", false);
             }
         }
@@ -1724,20 +1721,18 @@ fn load_themes(db: &Db, profile: i64) -> ThemeStore {
         crate::ui_thread_guard!("load_themes (DB and JSON)");
     let mut store = ThemeStore::new();
     // User themes live in blob settings so they travel with the profile.
-    if let Ok(Some(bytes)) = db.get_bytes(profile, "theme.custom") {
-        if let Ok(themes) = serde_json::from_slice::<Vec<crate::theme::Theme>>(&bytes) {
+    if let Ok(Some(bytes)) = db.get_bytes(profile, "theme.custom")
+        && let Ok(themes) = serde_json::from_slice::<Vec<crate::theme::Theme>>(&bytes) {
             for t in themes {
                 if t.validate().is_ok() && !t.builtin {
                     store.themes.push(t);
                 }
             }
         }
-    }
-    if let Ok(Some(idx)) = db.get_setting(profile, "theme.active_index") {
-        if let Ok(i) = idx.parse::<usize>() {
+    if let Ok(Some(idx)) = db.get_setting(profile, "theme.active_index")
+        && let Ok(i) = idx.parse::<usize>() {
             store.set_active(i);
         }
-    }
     store
 }
 
@@ -1793,7 +1788,8 @@ fn engine_options(perf: &PerfConfig) -> EngineOptions {
 }
 
 fn describe_engine(binary: Option<crate::engine::EngineBinary>) -> EngineStatus {
-    let status = match binary {
+    
+    match binary {
         Some(b) => EngineStatus::Found {
             path: b.path.display().to_string(),
             label: if b.bundled {
@@ -1806,8 +1802,7 @@ fn describe_engine(binary: Option<crate::engine::EngineBinary>) -> EngineStatus 
             "No Stockfish binary found. Place one in the engine folder or install the system package."
                 .into(),
         ),
-    };
-    status
+    }
 }
 
 #[cfg(test)]

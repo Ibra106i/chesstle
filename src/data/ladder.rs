@@ -413,6 +413,7 @@ impl Db {
     }
 }
 
+#[allow(clippy::too_many_arguments)] // maps one database row into a Bot; fields are independent.
 fn resolve(
     id: i64,
     name: String,

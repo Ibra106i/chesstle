@@ -621,7 +621,7 @@ impl Db {
 
     /// The review id for one game at one settings identity, if it exists and
     /// the game belongs to `profile_id`.
-    #[allow(dead_code)] // the Step 6 review resumes a pass it already stored.
+    #[allow(dead_code)] // resumes a stored pass by settings identity; no screen calls it yet.
     pub fn review_id_for(
         &self,
         profile_id: i64,
@@ -781,7 +781,7 @@ impl GameRow {
             }
             if tok.contains('.') && tok.chars().next().is_some_and(|c| c.is_ascii_digit()) {
                 // "1.e4" style: count the move after the dot.
-                if tok.split('.').last().is_some_and(|m| !m.is_empty()) {
+                if tok.split('.').next_back().is_some_and(|m| !m.is_empty()) {
                     n += 1;
                 }
                 continue;
@@ -800,7 +800,6 @@ impl GameRow {
 /// A game about to be written to the database.
 /// One move as a review stores it.
 #[derive(Clone, Debug, PartialEq)]
-#[allow(dead_code)] // constructed by `review_moves`, read back in Step 6.
 pub struct StoredReviewMove {
     pub ply: usize,
     pub san: String,
@@ -901,11 +900,10 @@ pub struct GameSummary {
     pub result: Option<String>,
     pub ply_count: usize,
     // Kept for the archive's filters and date grouping in later steps.
-    #[allow(dead_code)]
     pub time_control: Option<String>,
-    #[allow(dead_code)]
+    #[allow(dead_code)] // kept for archive date grouping in a later step.
     pub played_at: Option<i64>,
-    #[allow(dead_code)]
+    #[allow(dead_code)] // kept for archive date grouping in a later step.
     pub imported_at: i64,
 }
 
@@ -1185,6 +1183,184 @@ CREATE TABLE player_profile (
 );
 
 INSERT INTO profiles (name, avatar, created_at) VALUES ('Player', 'Knight', strftime('%s','now'));
+"#;
+
+/// Step 3 schema: per-bot measurement and the player's own calibration anchor.
+///
+/// The measured columns are what a gauntlet observed, kept apart from the
+/// bot's reference rating (the engine setting) so the ladder can show both.
+const V2: &str = r#"
+ALTER TABLE bots ADD COLUMN measured_elo INTEGER;
+ALTER TABLE bots ADD COLUMN measured_games INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE bots ADD COLUMN measured_at INTEGER;
+
+CREATE TABLE calibration_anchors (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    stockfish_elo INTEGER NOT NULL,
+    chesscom_elo INTEGER NOT NULL,
+    fide_elo INTEGER NOT NULL,
+    games INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+);
+"#;
+
+/// Step 6 schema: what a review used, and what it computed per move.
+///
+/// The thresholds and accuracy constants travel as JSON so a stored pass says
+/// exactly how every classification was reached, and the per-move accuracy is
+/// kept beside the win-loss that produced it.
+const V3: &str = r#"
+ALTER TABLE reviews ADD COLUMN thresholds TEXT;
+ALTER TABLE reviews ADD COLUMN accuracy_config TEXT;
+ALTER TABLE review_moves ADD COLUMN accuracy REAL;
+"#;
+
+/// Days since 1970-01-01 for a civil date (Howard Hinnant's algorithm).
+///
+/// Both platforms give dates in text — `2024.03.02` in a PGN header, or a year
+/// and month in a Chess.com archive path — and both importers need the same
+/// conversion, so it lives here rather than being written twice.
+pub fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let y = year - i64::from(month <= 2);
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// The inverse of [`days_from_civil`]: year, month and day for a day count.
+pub fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+/// A Unix timestamp as `YYYY-MM-DD` in UTC.
+pub fn format_date(secs: i64) -> String {
+    let (y, m, d) = civil_from_days(secs.div_euclid(86_400));
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// Parse `YYYY-MM-DD` into the Unix timestamp of that day's midnight, UTC.
+///
+/// The import filters are written and read as dates, so this is the one place
+/// the text becomes a timestamp. Anything malformed is `None` rather than a
+/// guessed date.
+pub fn parse_date(text: &str) -> Option<i64> {
+    let text = text.trim();
+    let mut parts = text.split('-');
+    let year: i64 = parts.next()?.parse().ok()?;
+    let month: i64 = parts.next()?.parse().ok()?;
+    let day: i64 = parts.next()?.parse().ok()?;
+    if parts.next().is_some()
+        || !(1500..=3000).contains(&year)
+        || !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+    {
+        return None;
+    }
+    Some(days_from_civil(year, month, day) * 86_400)
+}
+
+/// Step 7 schema: importing, syncing and the persistent review queue.
+///
+/// The games table already carried `platform`, `external_id`, `url` and
+/// `account_id`; what it lacked was a rule that one platform game can only be
+/// stored once. The partial unique index is that rule: a re-sync inserts
+/// nothing, and a game with no URL (a local game) is unaffected.
+const V4: &str = r#"
+CREATE UNIQUE INDEX idx_games_source_url ON games(profile_id, url) WHERE url IS NOT NULL;
+
+-- What the platform said about the game, kept as its own columns because the
+-- review-queue filters must answer the same questions the importer asked:
+-- which time control, which side the linked account played, and whether the
+-- game was rated.
+ALTER TABLE games ADD COLUMN time_class TEXT;
+ALTER TABLE games ADD COLUMN player_colour TEXT;
+ALTER TABLE games ADD COLUMN rated INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE sync_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    account_id INTEGER REFERENCES linked_accounts(id) ON DELETE CASCADE,
+    platform TEXT NOT NULL,
+    started_at INTEGER NOT NULL,
+    finished_at INTEGER,
+    -- running | done | failed | cancelled
+    status TEXT NOT NULL,
+    games_seen INTEGER NOT NULL DEFAULT 0,
+    games_added INTEGER NOT NULL DEFAULT 0,
+    games_skipped INTEGER NOT NULL DEFAULT 0,
+    error TEXT
+);
+CREATE INDEX idx_sync_runs_account ON sync_runs (account_id, started_at);
+
+CREATE TABLE account_ratings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id INTEGER NOT NULL REFERENCES linked_accounts(id) ON DELETE CASCADE,
+    category TEXT NOT NULL,
+    rating INTEGER,
+    recorded_at INTEGER NOT NULL
+);
+
+CREATE TABLE review_queue (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+    -- pending | running | done | failed | skipped
+    state TEXT NOT NULL DEFAULT 'pending',
+    -- Why a game failed, or why it was skipped (e.g. already reviewed).
+    note TEXT,
+    added_at INTEGER NOT NULL,
+    finished_at INTEGER,
+    UNIQUE (profile_id, game_id)
+);
+"#;
+
+/// V5: one linked account per platform per profile.
+///
+/// Earlier versions allowed several usernames on the same platform. The
+/// earliest row is kept, games imported through a duplicate are reattached to
+/// the survivor so they stay accounted for, then the duplicates go and the
+/// rule becomes a unique index the database itself enforces.
+/// V6: indexes for the lists and counts the screens read every frame.
+const V6: &str = r#"
+-- Recent-game lists order by the effective timestamp; without this index
+-- SQLite reads and sorts every PGN row on the profile before applying LIMIT.
+CREATE INDEX IF NOT EXISTS idx_games_profile_effective_time
+    ON games(profile_id, COALESCE(played_at, imported_at) DESC, id DESC);
+-- Unreviewed counts probe the review predicate per game.
+CREATE INDEX IF NOT EXISTS idx_games_profile_effective_time_asc
+    ON games(profile_id, COALESCE(played_at, imported_at), id);
+CREATE INDEX IF NOT EXISTS idx_reviews_game_complete
+    ON reviews(game_id, accuracy_white IS NOT NULL);
+"#;
+
+const V5: &str = r#"
+UPDATE games
+SET account_id = (
+    SELECT MIN(a2.id) FROM linked_accounts a2
+    WHERE a2.profile_id = games.profile_id
+      AND a2.platform = (SELECT a.platform FROM linked_accounts a WHERE a.id = games.account_id)
+)
+WHERE account_id IS NOT NULL
+  AND account_id NOT IN (SELECT MIN(id) FROM linked_accounts GROUP BY profile_id, platform);
+
+DELETE FROM linked_accounts
+WHERE id NOT IN (SELECT MIN(id) FROM linked_accounts GROUP BY profile_id, platform);
+
+CREATE UNIQUE INDEX idx_linked_accounts_platform
+    ON linked_accounts(profile_id, platform);
 "#;
 
 #[cfg(test)]
@@ -1606,181 +1782,3 @@ mod tests {
         }
     }
 }
-
-/// Step 3 schema: per-bot measurement and the player's own calibration anchor.
-///
-/// The measured columns are what a gauntlet observed, kept apart from the
-/// bot's reference rating (the engine setting) so the ladder can show both.
-const V2: &str = r#"
-ALTER TABLE bots ADD COLUMN measured_elo INTEGER;
-ALTER TABLE bots ADD COLUMN measured_games INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE bots ADD COLUMN measured_at INTEGER;
-
-CREATE TABLE calibration_anchors (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
-    stockfish_elo INTEGER NOT NULL,
-    chesscom_elo INTEGER NOT NULL,
-    fide_elo INTEGER NOT NULL,
-    games INTEGER NOT NULL,
-    created_at INTEGER NOT NULL
-);
-"#;
-
-/// Step 6 schema: what a review used, and what it computed per move.
-///
-/// The thresholds and accuracy constants travel as JSON so a stored pass says
-/// exactly how every classification was reached, and the per-move accuracy is
-/// kept beside the win-loss that produced it.
-const V3: &str = r#"
-ALTER TABLE reviews ADD COLUMN thresholds TEXT;
-ALTER TABLE reviews ADD COLUMN accuracy_config TEXT;
-ALTER TABLE review_moves ADD COLUMN accuracy REAL;
-"#;
-
-/// Days since 1970-01-01 for a civil date (Howard Hinnant's algorithm).
-///
-/// Both platforms give dates in text — `2024.03.02` in a PGN header, or a year
-/// and month in a Chess.com archive path — and both importers need the same
-/// conversion, so it lives here rather than being written twice.
-pub fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let y = year - i64::from(month <= 2);
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let mp = (month + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
-/// The inverse of [`days_from_civil`]: year, month and day for a day count.
-pub fn civil_from_days(days: i64) -> (i64, i64, i64) {
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    (if m <= 2 { y + 1 } else { y }, m, d)
-}
-
-/// A Unix timestamp as `YYYY-MM-DD` in UTC.
-pub fn format_date(secs: i64) -> String {
-    let (y, m, d) = civil_from_days(secs.div_euclid(86_400));
-    format!("{y:04}-{m:02}-{d:02}")
-}
-
-/// Parse `YYYY-MM-DD` into the Unix timestamp of that day's midnight, UTC.
-///
-/// The import filters are written and read as dates, so this is the one place
-/// the text becomes a timestamp. Anything malformed is `None` rather than a
-/// guessed date.
-pub fn parse_date(text: &str) -> Option<i64> {
-    let text = text.trim();
-    let mut parts = text.split('-');
-    let year: i64 = parts.next()?.parse().ok()?;
-    let month: i64 = parts.next()?.parse().ok()?;
-    let day: i64 = parts.next()?.parse().ok()?;
-    if parts.next().is_some()
-        || !(1500..=3000).contains(&year)
-        || !(1..=12).contains(&month)
-        || !(1..=31).contains(&day)
-    {
-        return None;
-    }
-    Some(days_from_civil(year, month, day) * 86_400)
-}
-
-/// Step 7 schema: importing, syncing and the persistent review queue.
-///
-/// The games table already carried `platform`, `external_id`, `url` and
-/// `account_id`; what it lacked was a rule that one platform game can only be
-/// stored once. The partial unique index is that rule: a re-sync inserts
-/// nothing, and a game with no URL (a local game) is unaffected.
-const V4: &str = r#"
-CREATE UNIQUE INDEX idx_games_source_url ON games(profile_id, url) WHERE url IS NOT NULL;
-
--- What the platform said about the game, kept as its own columns because the
--- review-queue filters must answer the same questions the importer asked:
--- which time control, which side the linked account played, and whether the
--- game was rated.
-ALTER TABLE games ADD COLUMN time_class TEXT;
-ALTER TABLE games ADD COLUMN player_colour TEXT;
-ALTER TABLE games ADD COLUMN rated INTEGER NOT NULL DEFAULT 0;
-
-CREATE TABLE sync_runs (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
-    account_id INTEGER REFERENCES linked_accounts(id) ON DELETE CASCADE,
-    platform TEXT NOT NULL,
-    started_at INTEGER NOT NULL,
-    finished_at INTEGER,
-    -- running | done | failed | cancelled
-    status TEXT NOT NULL,
-    games_seen INTEGER NOT NULL DEFAULT 0,
-    games_added INTEGER NOT NULL DEFAULT 0,
-    games_skipped INTEGER NOT NULL DEFAULT 0,
-    error TEXT
-);
-CREATE INDEX idx_sync_runs_account ON sync_runs (account_id, started_at);
-
-CREATE TABLE account_ratings (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    account_id INTEGER NOT NULL REFERENCES linked_accounts(id) ON DELETE CASCADE,
-    category TEXT NOT NULL,
-    rating INTEGER,
-    recorded_at INTEGER NOT NULL
-);
-
-CREATE TABLE review_queue (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
-    game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
-    -- pending | running | done | failed | skipped
-    state TEXT NOT NULL DEFAULT 'pending',
-    -- Why a game failed, or why it was skipped (e.g. already reviewed).
-    note TEXT,
-    added_at INTEGER NOT NULL,
-    finished_at INTEGER,
-    UNIQUE (profile_id, game_id)
-);
-"#;
-
-/// V5: one linked account per platform per profile.
-///
-/// Earlier versions allowed several usernames on the same platform. The
-/// earliest row is kept, games imported through a duplicate are reattached to
-/// the survivor so they stay accounted for, then the duplicates go and the
-/// rule becomes a unique index the database itself enforces.
-/// V6: indexes for the lists and counts the screens read every frame.
-const V6: &str = r#"
--- Recent-game lists order by the effective timestamp; without this index
--- SQLite reads and sorts every PGN row on the profile before applying LIMIT.
-CREATE INDEX IF NOT EXISTS idx_games_profile_effective_time
-    ON games(profile_id, COALESCE(played_at, imported_at) DESC, id DESC);
--- Unreviewed counts probe the review predicate per game.
-CREATE INDEX IF NOT EXISTS idx_games_profile_effective_time_asc
-    ON games(profile_id, COALESCE(played_at, imported_at), id);
-CREATE INDEX IF NOT EXISTS idx_reviews_game_complete
-    ON reviews(game_id, accuracy_white IS NOT NULL);
-"#;
-
-const V5: &str = r#"
-UPDATE games
-SET account_id = (
-    SELECT MIN(a2.id) FROM linked_accounts a2
-    WHERE a2.profile_id = games.profile_id
-      AND a2.platform = (SELECT a.platform FROM linked_accounts a WHERE a.id = games.account_id)
-)
-WHERE account_id IS NOT NULL
-  AND account_id NOT IN (SELECT MIN(id) FROM linked_accounts GROUP BY profile_id, platform);
-
-DELETE FROM linked_accounts
-WHERE id NOT IN (SELECT MIN(id) FROM linked_accounts GROUP BY profile_id, platform);
-
-CREATE UNIQUE INDEX idx_linked_accounts_platform
-    ON linked_accounts(profile_id, platform);
-"#;

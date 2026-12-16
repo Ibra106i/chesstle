@@ -99,7 +99,7 @@ pub struct ViewMove {
 
 impl ViewMove {
     pub fn is_white(&self) -> bool {
-        self.ply % 2 == 0
+        self.ply.is_multiple_of(2)
     }
 
     pub fn move_label(&self) -> String {
@@ -313,11 +313,10 @@ impl ReviewView {
     pub fn counts(&self, white: bool) -> [usize; 10] {
         let mut counts = [0usize; 10];
         for mv in self.moves.iter().filter(|m| m.is_white() == white) {
-            if let Some(class) = mv.class {
-                if let Some(i) = Classification::ALL.iter().position(|c| *c == class) {
+            if let Some(class) = mv.class
+                && let Some(i) = Classification::ALL.iter().position(|c| *c == class) {
                     counts[i] += 1;
                 }
-            }
         }
         counts
     }
@@ -579,7 +578,7 @@ pub struct GamesLoaded {
 
 /// What opening a stored game produced on the worker.
 pub enum OpenOutcome {
-    Stored(ReviewView),
+    Stored(Box<ReviewView>),
     Run(Box<ReviewRun>),
 }
 
@@ -760,11 +759,10 @@ impl ReviewScreen {
             app.engine.stop(EngineRole::Coach);
             self.run = None;
         }
-        if let Some(retry) = self.retry.as_mut() {
-            if retry.request.take().is_some() {
+        if let Some(retry) = self.retry.as_mut()
+            && retry.request.take().is_some() {
                 app.engine.stop(EngineRole::Coach);
             }
-        }
         if self.free.request.is_some() {
             app.engine.stop(EngineRole::Coach);
             self.free.request = None;
@@ -809,7 +807,7 @@ impl ReviewScreen {
                 Ok(Some(stored)) if stored.accuracy_white.is_some() => {
                     let rows = db.review_moves(profile, stored.id).unwrap_or_default();
                     return ReviewView::from_stored(&pgn, &stored, &rows)
-                        .map(OpenOutcome::Stored)
+                        .map(|view| OpenOutcome::Stored(Box::new(view)))
                         .map_err(|e| format!("stored review unreadable: {e}"));
                 }
                 Ok(_) => {}
@@ -830,7 +828,7 @@ impl ReviewScreen {
         match result {
             Ok(OpenOutcome::Stored(view)) => {
                 self.ply = view.last_ply();
-                self.view = Some(view);
+                self.view = Some(*view);
             }
             Ok(OpenOutcome::Run(run)) => {
                 match app.engine.engine_info().cloned() {
@@ -886,8 +884,8 @@ impl ReviewScreen {
     pub fn poll_io(&mut self, app: &mut App) {
         loop {
             let mut progressed = false;
-            if let Some(job) = self.config_job.as_mut() {
-                if let Some(result) = job.poll() {
+            if let Some(job) = self.config_job.as_mut()
+                && let Some(result) = job.poll() {
                     self.config_job = None;
                     match result {
                         Ok((profile, config)) if profile == app.active_profile => {
@@ -902,9 +900,8 @@ impl ReviewScreen {
                     }
                     progressed = true;
                 }
-            }
-            if let Some(job) = self.games_job.as_mut() {
-                if let Some(result) = job.poll() {
+            if let Some(job) = self.games_job.as_mut()
+                && let Some(result) = job.poll() {
                     self.games_job = None;
                     self.games_loaded = true;
                     match result {
@@ -922,23 +919,20 @@ impl ReviewScreen {
                     }
                     progressed = true;
                 }
-            }
-            if let Some(job) = self.explorer.sample_job.as_mut() {
-                if let Some(result) = job.poll() {
+            if let Some(job) = self.explorer.sample_job.as_mut()
+                && let Some(result) = job.poll() {
                     self.explorer.sample_job = None;
                     self.apply_explorer_sample(result);
                     progressed = true;
                 }
-            }
-            if let Some(job) = self.open_job.as_mut() {
-                if let Some(result) = job.poll() {
+            if let Some(job) = self.open_job.as_mut()
+                && let Some(result) = job.poll() {
                     self.open_job = None;
                     self.apply_open(app, result);
                     progressed = true;
                 }
-            }
-            if let Some(job) = self.pending_job.as_mut() {
-                if let Some(result) = job.poll() {
+            if let Some(job) = self.pending_job.as_mut()
+                && let Some(result) = job.poll() {
                     self.pending_job = None;
                     match result {
                         Ok(mut run) => {
@@ -954,9 +948,8 @@ impl ReviewScreen {
                     }
                     progressed = true;
                 }
-            }
-            if let Some(job) = self.persist_job.as_mut() {
-                if let Some(result) = job.poll() {
+            if let Some(job) = self.persist_job.as_mut()
+                && let Some(result) = job.poll() {
                     self.persist_job = None;
                     let game_id = self.persisting_for.take();
                     match result {
@@ -974,9 +967,8 @@ impl ReviewScreen {
                     }
                     progressed = true;
                 }
-            }
-            if let Some(job) = self.batch_job.as_mut() {
-                if let Some(result) = job.poll() {
+            if let Some(job) = self.batch_job.as_mut()
+                && let Some(result) = job.poll() {
                     self.batch_job = None;
                     match result {
                         Ok(ids) if !ids.is_empty() => {
@@ -995,16 +987,14 @@ impl ReviewScreen {
                     }
                     progressed = true;
                 }
-            }
-            if let Some(job) = self.free.io_job.as_mut() {
-                if let Some(result) = job.poll() {
+            if let Some(job) = self.free.io_job.as_mut()
+                && let Some(result) = job.poll() {
                     self.free.io_job = None;
                     self.apply_free_parse(result);
                     progressed = true;
                 }
-            }
-            if let Some(job) = self.paste_job.as_mut() {
-                if let Some(outcome) = job.poll() {
+            if let Some(job) = self.paste_job.as_mut()
+                && let Some(outcome) = job.poll() {
                     self.paste_job = None;
                     let navigate = self.apply_paste(outcome);
                     if navigate {
@@ -1013,7 +1003,6 @@ impl ReviewScreen {
                     }
                     progressed = true;
                 }
-            }
             if !progressed {
                 break;
             }
@@ -1109,11 +1098,10 @@ impl ReviewScreen {
                         ..
                     } if Some(*id) == retry.request => {
                         retry.request = None;
-                        if let (Some(view), Some(info)) = (self.view.as_ref(), retry.last.clone()) {
-                            if let Some(result) = judge_attempt(view, retry, &info) {
+                        if let (Some(view), Some(info)) = (self.view.as_ref(), retry.last.clone())
+                            && let Some(result) = judge_attempt(view, retry, &info) {
                                 retry.result = Some(result);
                             }
-                        }
                     }
                     EngineEvent::Crashed {
                         role: EngineRole::Coach,
@@ -1180,16 +1168,14 @@ impl ReviewScreen {
             }
         }
 
-        if issue_request {
-            if let Some(run) = self.run.as_mut() {
-                if let Some(request) = run.next_request() {
+        if issue_request
+            && let Some(run) = self.run.as_mut()
+                && let Some(request) = run.next_request() {
                     match app.engine.analyze(EngineRole::Coach, request) {
                         Some(id) => run.began(id),
                         None => run.fail("the coach engine is not available"),
                     }
                 }
-            }
-        }
 
         // A run built before the handshake waited; start it now.
         self.start_pending(app);
@@ -1200,14 +1186,13 @@ impl ReviewScreen {
         // Kick the first search of a freshly opened pass.
         if let Some(run) = self.run.as_mut() {
             run.settle_decided();
-            if run.state == RunState::Ready && !run.is_waiting() && run.next_request().is_some() {
-                if let Some(request) = run.next_request() {
+            if run.state == RunState::Ready && !run.is_waiting() && run.next_request().is_some()
+                && let Some(request) = run.next_request() {
                     match app.engine.analyze(EngineRole::Coach, request) {
                         Some(id) => run.began(id),
                         None => run.fail("the coach engine is not available"),
                     }
                 }
-            }
         }
 
         if persist {
@@ -1215,14 +1200,13 @@ impl ReviewScreen {
         }
 
         // A failed pass still moves a batch on, with the reason recorded.
-        if let Some(run) = self.run.as_ref() {
-            if matches!(run.state, RunState::Failed | RunState::Cancelled) {
+        if let Some(run) = self.run.as_ref()
+            && matches!(run.state, RunState::Failed | RunState::Cancelled) {
                 if let Some(message) = run.error.clone() {
                     self.error = Some(message);
                 }
                 self.batch_advance(app, false);
             }
-        }
     }
 
     /// Persist a finished pass off the UI thread, then show it and move a
@@ -1404,7 +1388,7 @@ impl ReviewScreen {
         let ply = self.ply;
         self.retry = None;
         self.free.tree = AnalysisTree::from_game(&game);
-        self.free.tree.to_end();
+        self.free.tree.goto_end();
         self.free.eval = None;
         self.free.probed_fen = None;
         self.free.notice = Some(format!(
@@ -1426,7 +1410,7 @@ impl ReviewScreen {
                 if self.free.tree.is_at_start() {
                     false
                 } else {
-                    self.free.tree.to_start();
+                    self.free.tree.goto_start();
                     true
                 }
             }
@@ -1462,21 +1446,15 @@ impl ReviewScreen {
         let Some(view) = self.view.as_ref() else {
             return overlay;
         };
-        if self.overlay_best {
-            if let Some(uci) = view.best_uci_at(self.ply) {
-                if let Some(position) = Game::from_fen(&view.fens[self.ply.min(view.fens.len() - 1)])
-                    .ok()
-                {
-                    if let Some(mv) = chess_core::parse_uci(position.position(), uci) {
-                        if let (Some(from), Some(to)) =
+        if self.overlay_best
+            && let Some(uci) = view.best_uci_at(self.ply)
+                && let Ok(position) = Game::from_fen(&view.fens[self.ply.min(view.fens.len() - 1)])
+                    && let Some(mv) = chess_core::parse_uci(position.position(), uci)
+                        && let (Some(from), Some(to)) =
                             (chess_core::move_from(mv), chess_core::move_to(mv))
                         {
                             overlay.arrow = Some((from, to));
                         }
-                    }
-                }
-            }
-        }
         if let Some(index) = self.focus
             && let Some(mv) = view.moves.get(index)
             && let Some(class) = mv.class
@@ -1737,7 +1715,7 @@ fn nearest_problem_index(view: &ReviewView, ply: usize) -> Option<usize> {
         if !mv.class.is_some_and(Classification::is_problem) {
             continue;
         }
-        if mv.ply + 1 <= ply {
+        if mv.ply < ply {
             ahead = Some(index);
         } else {
             return Some(ahead.unwrap_or(index));
@@ -1831,8 +1809,8 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, queue: bool) {
             }
         } else {
             let unreviewed = screen.unreviewed.unwrap_or_default();
-            if unreviewed > 0 {
-                if widgets::button(
+            if unreviewed > 0
+                && widgets::button(
                     ui,
                     &theme,
                     &format!("Review all {unreviewed}"),
@@ -1842,7 +1820,6 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, queue: bool) {
                 {
                     batch_start = true;
                 }
-            }
         }
         if screen.selected.is_some()
             && widgets::button(ui, &theme, "Games", widgets::ButtonKind::Ghost).clicked()
@@ -2191,19 +2168,17 @@ fn review_body(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, sc
     if let Some(ply) = goto {
         screen.goto(ply);
     }
-    if let Some(index) = retry_start {
-        if let Some(view) = screen.view.as_ref() {
-            if let Some(retry) = RetryState::new(view, index) {
+    if let Some(index) = retry_start
+        && let Some(view) = screen.view.as_ref()
+            && let Some(retry) = RetryState::new(view, index) {
                 let ply = view.moves[index].ply;
                 screen.retry = Some(retry);
                 screen.goto(ply);
                 app.engine.stop(EngineRole::Coach);
                 app.engine.new_game(EngineRole::Coach);
             }
-        }
-    }
-    if retry_again {
-        if let Some(retry) = screen.retry.as_mut() {
+    if retry_again
+        && let Some(retry) = screen.retry.as_mut() {
             retry.game = Game::from_fen(&retry.fen).unwrap_or_else(|_| Game::new());
             retry.attempt = None;
             retry.attempt_san = None;
@@ -2214,15 +2189,14 @@ fn review_body(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, sc
             screen.board.clear();
             app.engine.stop(EngineRole::Coach);
         }
-    }
     if retry_exit {
         screen.retry = None;
         app.engine.stop(EngineRole::Coach);
     }
 
     // An attempted move is evaluated once it is legal in the retry position.
-    if let Some(mv) = retry_move {
-        if let Some(retry) = screen.retry.as_mut() {
+    if let Some(mv) = retry_move
+        && let Some(retry) = screen.retry.as_mut() {
             let uci = chess_core::move_to_uci(mv);
             let san = san_of(retry.game.position(), mv);
             if retry.game.play(mv).is_ok() {
@@ -2240,11 +2214,10 @@ fn review_body(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, sc
                 }
             }
         }
-    }
 }
 
 /// Header, board, navigation and the retry prompt.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)] // review screen card; all arguments are independent view state.
 fn board_card(
     ui: &mut egui::Ui,
     theme: &crate::theme::Theme,
@@ -2362,11 +2335,10 @@ fn board_card(
                 mode,
             );
             if retry_active {
-                if let Some(board::BoardAction::Move { from, to, promotion }) = action {
-                    if let Some(mv) = game.find_move(from, to, promotion) {
+                if let Some(board::BoardAction::Move { from, to, promotion }) = action
+                    && let Some(mv) = game.find_move(from, to, promotion) {
                         *retry_move = Some(mv);
                     }
-                }
             } else if response.clicked() {
                 // Clicking the board in review does not move pieces; it just
                 // dismisses the current move focus.
@@ -2374,8 +2346,8 @@ fn board_card(
             }
         });
         // An underpromotion ask is completed here, with the full picker.
-        if can_play {
-            if let Some((from, to)) = screen.board.pending_promotion {
+        if can_play
+            && let Some((from, to)) = screen.board.pending_promotion {
                 ui.add_space(4.0);
                 let chosen = widgets::card(ui, theme, 8.0, |ui| {
                     ui.horizontal(|ui| {
@@ -2391,7 +2363,6 @@ fn board_card(
                     }
                 }
             }
-        }
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             if widgets::button(ui, theme, "⏮", widgets::ButtonKind::Ghost).clicked() {
@@ -2417,9 +2388,9 @@ fn board_card(
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if !retry_active {
-                    if let Some(mv) = view.moves.get(screen.ply.saturating_sub(1)) {
-                        if mv.class.is_some_and(Classification::is_problem)
+                if !retry_active
+                    && let Some(mv) = view.moves.get(screen.ply.saturating_sub(1))
+                        && mv.class.is_some_and(Classification::is_problem)
                             && widgets::button(
                                 ui,
                                 theme,
@@ -2430,8 +2401,6 @@ fn board_card(
                         {
                             *retry_start = Some(mv.ply);
                         }
-                    }
-                }
             });
         });
         ui.add_space(4.0);
@@ -2695,12 +2664,11 @@ fn graph_card(
                 theme.text.c(),
             );
         }
-        if response.clicked() {
-            if let Some(pos) = response.interact_pointer_pos() {
+        if response.clicked()
+            && let Some(pos) = response.interact_pointer_pos() {
                 let ratio = ((pos.x - inner.left()) / inner.width().max(1.0)).clamp(0.0, 1.0);
                 *goto = Some((ratio * (n - 1) as f32).round() as usize);
             }
-        }
     });
 }
 
@@ -2813,8 +2781,8 @@ fn report_card(
                                 &format!("{} {count}", class.label()),
                                 class_colour(*class),
                             );
-                            if response.clicked() || badge.clicked() {
-                                if let Some(mv) = view
+                            if (response.clicked() || badge.clicked())
+                                && let Some(mv) = view
                                     .moves
                                     .iter()
                                     .find(|m| m.is_white() == white && m.class == Some(*class))
@@ -2822,7 +2790,6 @@ fn report_card(
                                     *focus = Some(mv.ply);
                                     *goto = Some(mv.ply + 1);
                                 }
-                            }
                         }
                     });
                     ui.add_space(3.0);
@@ -3784,15 +3751,12 @@ fn free_board(
                     .eval
                     .as_ref()
                     .and_then(PositionEval::best_uci)
-                {
-                    if let Some(mv) = chess_core::parse_uci(game.position(), uci) {
-                        if let (Some(from), Some(to)) =
+                    && let Some(mv) = chess_core::parse_uci(game.position(), uci)
+                        && let (Some(from), Some(to)) =
                             (chess_core::move_from(mv), chess_core::move_to(mv))
                         {
                             overlay.arrow = Some((from, to));
                         }
-                    }
-                }
                 overlay
             };
             let mode = if busy {
@@ -3854,16 +3818,14 @@ fn free_board(
                         &overlay,
                         mode,
                     );
-                    if let Some(board::BoardAction::Move { from, to, promotion }) = action {
-                        if let Some(mv) = game.find_move(from, to, promotion) {
-                            if free.tree.select_or_play(mv).is_some() {
+                    if let Some(board::BoardAction::Move { from, to, promotion }) = action
+                        && let Some(mv) = game.find_move(from, to, promotion)
+                            && free.tree.select_or_play(mv).is_some() {
                                 free.board.last_move = Some((from, to));
                                 free.eval = None;
                                 free.probed_fen = None;
                                 after_change = true;
                             }
-                        }
-                    }
                 });
                 // A promotion ask is completed below the board.
                 if let Some((from, to)) = screen.free.board.pending_promotion {
@@ -3877,34 +3839,31 @@ fn free_board(
                     });
                     if let Some(role) = chosen {
                         screen.free.board.pending_promotion = None;
-                        if let Some(mv) = game.find_move(from, to, Some(role)) {
-                            if screen.free.tree.select_or_play(mv).is_some() {
+                        if let Some(mv) = game.find_move(from, to, Some(role))
+                            && screen.free.tree.select_or_play(mv).is_some() {
                                 screen.free.board.last_move = Some((from, to));
                                 screen.free.eval = None;
                                 screen.free.probed_fen = None;
                                 after_change = true;
                             }
-                        }
                     }
                 }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     if widgets::button(ui, theme, "⏮", widgets::ButtonKind::Ghost).clicked() {
-                        screen.free.tree.to_start();
+                        screen.free.tree.goto_start();
                         after_change = true;
                     }
-                    if widgets::button(ui, theme, "◀", widgets::ButtonKind::Ghost).clicked() {
-                        if screen.free.tree.back() {
+                    if widgets::button(ui, theme, "◀", widgets::ButtonKind::Ghost).clicked()
+                        && screen.free.tree.back() {
                             after_change = true;
                         }
-                    }
-                    if widgets::button(ui, theme, "▶", widgets::ButtonKind::Ghost).clicked() {
-                        if screen.free.tree.forward() {
+                    if widgets::button(ui, theme, "▶", widgets::ButtonKind::Ghost).clicked()
+                        && screen.free.tree.forward() {
                             after_change = true;
                         }
-                    }
                     if widgets::button(ui, theme, "⏭", widgets::ButtonKind::Ghost).clicked() {
-                        screen.free.tree.to_end();
+                        screen.free.tree.goto_end();
                         after_change = true;
                     }
                     ui.add_space(8.0);
@@ -4002,14 +3961,14 @@ fn free_board(
     screen.free.flip = flip;
     if let Some(action) = free_action {
         let job = match action {
-            FreeIoAction::FEN => {
+            FreeIoAction::Fen => {
                 let fen = screen.free.fen_input.clone();
                 app.io_job(move || match AnalysisTree::from_fen(&fen) {
                     Ok(tree) => FreeParseResult::Fen { tree, fen },
                     Err(e) => FreeParseResult::Error(format!("That FEN did not parse: {e}")),
                 })
             }
-            FreeIoAction::PGN => {
+            FreeIoAction::Pgn => {
                 let pgn = screen.free.pgn_input.clone();
                 app.io_job(move || match AnalysisTree::from_pgn(&pgn) {
                     Ok((tree, warnings)) => FreeParseResult::Pgn { tree, warnings },
@@ -4037,12 +3996,11 @@ fn free_board(
             screen.tablebase_probe();
         }
     }
-    if let Some(job) = screen.free.io_job.as_mut() {
-        if let Some(result) = job.poll() {
+    if let Some(job) = screen.free.io_job.as_mut()
+        && let Some(result) = job.poll() {
             screen.free.io_job = None;
             screen.apply_free_parse(result);
         }
-    }
     if analyse && !busy {
         screen.free_analyze(app);
     }
@@ -4089,13 +4047,12 @@ fn free_lines_tab(
                     }
                 }
             });
-            if let Some(node) = jump {
-                if free.tree.goto(node) {
+            if let Some(node) = jump
+                && free.tree.goto(node) {
                     free.eval = None;
                     free.board.last_move = None;
                     *after_change = true;
                 }
-            }
             if let Some(node) = free.tree.current_node() {
                 if !node.nags.is_empty() {
                     ui.horizontal(|ui| {
@@ -4211,8 +4168,8 @@ fn free_engine_tab(
             .as_ref()
             .and_then(PositionEval::best_uci)
             .map(str::to_string);
-        if let Some(uci) = best {
-            if widgets::button(
+        if let Some(uci) = best
+            && widgets::button(
                 ui,
                 theme,
                 "Play the engine's move",
@@ -4225,7 +4182,6 @@ fn free_engine_tab(
                 free.board.last_move = None;
                 played = true;
             }
-        }
     });
     played
 }
@@ -4314,8 +4270,8 @@ fn free_tables_tab(
 
 /// What the FEN/PGN tab asked the caller to parse off-thread.
 enum FreeIoAction {
-    FEN,
-    PGN,
+    Fen,
+    Pgn,
 }
 
 fn free_io_tab(ui: &mut egui::Ui, theme: &crate::theme::Theme, free: &mut FreeBoard) -> Option<FreeIoAction> {
@@ -4331,7 +4287,7 @@ fn free_io_tab(ui: &mut egui::Ui, theme: &crate::theme::Theme, free: &mut FreeBo
             if widgets::button(ui, theme, fen_label, widgets::ButtonKind::Secondary).clicked()
                 && !parsing
             {
-                action = Some(FreeIoAction::FEN);
+                action = Some(FreeIoAction::Fen);
             }
             if widgets::button(ui, theme, "Fill current FEN", widgets::ButtonKind::Ghost)
                 .clicked()
@@ -4360,7 +4316,7 @@ fn free_io_tab(ui: &mut egui::Ui, theme: &crate::theme::Theme, free: &mut FreeBo
             if widgets::button(ui, theme, pgn_label, widgets::ButtonKind::Secondary).clicked()
                 && !parsing
             {
-                action = Some(FreeIoAction::PGN);
+                action = Some(FreeIoAction::Pgn);
             }
             if widgets::button(ui, theme, "Export tree", widgets::ButtonKind::Ghost).clicked() {
                 let pgn = free
@@ -4409,7 +4365,7 @@ mod tests {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)] // builds one fixture row with independent column values.
     fn row(
         ply: usize,
         san: &str,

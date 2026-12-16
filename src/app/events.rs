@@ -68,7 +68,7 @@ impl EngineEventCoalescer {
             .last_info_flush
             .is_none_or(|last| now.duration_since(last) >= INFO_INTERVAL);
         if due && !self.pending_info.is_empty() {
-            out.extend(self.pending_info.drain(..));
+            out.append(&mut self.pending_info);
             self.last_info_flush = Some(now);
         }
         out

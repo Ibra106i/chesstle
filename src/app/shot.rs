@@ -114,11 +114,10 @@ impl Shotter {
         }
         // `CT_SHOT_ACCOUNT_TEXT=erik` fills the link-a-username box so the
         // typed state of the shared text field can be checked visually.
-        if route == Route::Accounts {
-            if let Ok(text) = std::env::var("CT_SHOT_ACCOUNT_TEXT") {
+        if route == Route::Accounts
+            && let Ok(text) = std::env::var("CT_SHOT_ACCOUNT_TEXT") {
                 app.accounts_ui.username = text;
             }
-        }
 
         // A route that owns a background process needs real time, not just
         // frames: the handshake and the first engine reply must finish first.
@@ -144,37 +143,30 @@ impl Shotter {
         // route, so the panel is checked visually as well as by its tests.
         if route == Route::GameReview
             && std::env::var("CT_SHOT_SETTINGS").is_ok_and(|v| v == "1")
-        {
-            if let Some(mut screen) = app.review.take() {
+            && let Some(mut screen) = app.review.take() {
                 screen.show_settings = true;
                 app.review = Some(screen);
             }
-        }
         // `CT_SHOT_PLY=n` moves the review cursor once the report exists, so a
         // card that only fills in for an early position (the opening explorer)
         // is captured with real data instead of the empty final position.
         if route == Route::GameReview
             && std::env::var("CT_SHOT_SETTINGS").is_err()
-        {
-            if let Ok(ply) = std::env::var("CT_SHOT_PLY") {
-                if let Ok(ply) = ply.parse::<usize>() {
-                    if let Some(mut screen) = app.review.take() {
+            && let Ok(ply) = std::env::var("CT_SHOT_PLY")
+                && let Ok(ply) = ply.parse::<usize>()
+                    && let Some(mut screen) = app.review.take() {
                         if screen.view.as_ref().is_some_and(|v| ply < v.fens.len()) {
                             screen.ply = ply;
                         }
                         app.review = Some(screen);
                     }
-                }
-            }
-        }
         // `CT_SHOT_FREE=1` opens the free analysis board, which is otherwise
         // reached by a tab click the harness cannot make.
-        if route == Route::GameReview && std::env::var("CT_SHOT_FREE").is_ok_and(|v| v == "1") {
-            if let Some(mut screen) = app.review.take() {
+        if route == Route::GameReview && std::env::var("CT_SHOT_FREE").is_ok_and(|v| v == "1")
+            && let Some(mut screen) = app.review.take() {
                 screen.tab = 1;
                 app.review = Some(screen);
             }
-        }
         if self.entered.elapsed() < settle {
             // On-demand repaint would otherwise stall the clock while the
             // engine searches.
@@ -357,11 +349,10 @@ fn open_with_e4(app: &mut crate::app::App) {
     let _ = state.harness_play(Square::E2, Square::E4);
     // `CT_SHOT_TAB=1` or `2` opens the coach rail on the Coach or Lines tab,
     // so a pass can prove those two tabs render as well as Moves.
-    if let Ok(tab) = std::env::var("CT_SHOT_TAB") {
-        if let Ok(tab) = tab.parse::<usize>() {
+    if let Ok(tab) = std::env::var("CT_SHOT_TAB")
+        && let Ok(tab) = tab.parse::<usize>() {
             state.rail_tab = tab.min(2);
         }
-    }
     app.live = Some(state);
 }
 
