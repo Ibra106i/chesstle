@@ -70,7 +70,6 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
 /// drafts live in `docs/TERMS.md` and `docs/PRIVACY.md`.
 fn about(app: &mut App, ui: &mut egui::Ui) {
     let theme = app.theme().clone();
-    let _ = app;
 
     widgets::card(ui, &theme, 20.0, |ui| {
         widgets::section_label(ui, &theme, "About Chesstle");
@@ -94,18 +93,49 @@ fn about(app: &mut App, ui: &mut egui::Ui) {
 
     ui.add_space(widgets::GAP);
 
+    let section_id = egui::Id::unique("about-section");
+    let mut section = ui
+        .ctx()
+        .data_mut(|d| *d.get_temp_mut_or_default::<usize>(section_id));
+    widgets::segmented(
+        ui,
+        &theme,
+        egui::Id::unique("about-tabs"),
+        &["Terms of Use", "Privacy"],
+        &mut section,
+    );
+    ui.ctx().data_mut(|d| d.insert_temp(section_id, section));
+    ui.add_space(widgets::GAP);
+
+    let (title, lines) = if section == 0 {
+        (
+            "Terms of Use",
+            &[
+                "Chesstle is free software under the GNU GPL v3.0. You may use, study, share and modify it under that licence.",
+                "Provided as is, without warranty. The authors are not liable for data loss or other damages to the extent the licence allows.",
+                "Stockfish, the bundled fonts and the chess pieces keep their own licences, listed in THIRD-PARTY.md.",
+                "Chess.com and Lichess are independent services. Chesstle is not affiliated with or endorsed by either. You are responsible for using their interfaces within their terms.",
+                "This summary is a draft for legal review. The full text lives in docs/TERMS.md and the controlling licence is LICENSE.",
+            ][..],
+        )
+    } else {
+        (
+            "Privacy",
+            &[
+                "Chesstle stores your profiles, games, reviews, themes and settings in a local SQLite database on this machine. There is no telemetry, analytics, advertising or crash reporting.",
+                "Network requests happen only when you start a sync for a linked Chess.com or Lichess account, and only to api.chess.com or lichess.org. Nothing is fetched at launch.",
+                "An optional Lichess token is stored in plain text in the local profile settings, never logged, and sent only in the Authorization header to lichess.org.",
+                "Delete a profile to remove its games, reviews and settings. To remove everything, close Chesstle and delete its application data directory, including chess-trainer.sqlite.",
+                "This summary is a draft for legal review. The full text lives in docs/PRIVACY.md.",
+            ][..],
+        )
+    };
     widgets::card(ui, &theme, 20.0, |ui| {
-        widgets::section_label(ui, &theme, "Terms of Use");
+        widgets::section_label(ui, &theme, title);
         ui.add_space(8.0);
-        for line in [
-            "Chesstle is free software under the GNU GPL v3.0. You may use, study, share and modify it under that licence.",
-            "Provided as is, without warranty. The authors are not liable for data loss or other damages to the extent the licence allows.",
-            "Stockfish, the bundled fonts and the chess pieces keep their own licences, listed in THIRD-PARTY.md.",
-            "Chess.com and Lichess are independent services. Chesstle is not affiliated with or endorsed by either. You are responsible for using their interfaces within their terms.",
-            "This summary is a draft for legal review. The full text lives in docs/TERMS.md and the controlling licence is LICENSE.",
-        ] {
+        for line in lines {
             ui.label(
-                RichText::new(line)
+                RichText::new(*line)
                     .font(FontId::proportional(11.5))
                     .color(theme.text_dim.c()),
             );
