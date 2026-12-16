@@ -809,7 +809,6 @@ impl ReviewScreen {
 
     /// Open a stored game at a specific ply, as an insights link does. The
     /// target is clamped to the game's last ply when the review lands.
-    #[allow(dead_code)] // consumed by the Insights screen in WP3; unit tests exercise it now.
     pub fn open_at(&mut self, app: &mut App, id: i64, ply: usize) {
         self.open_inner(app, id, Some(ply));
     }

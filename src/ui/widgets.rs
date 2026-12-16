@@ -158,6 +158,30 @@ pub fn button(ui: &mut Ui, theme: &Theme, label: &str, kind: ButtonKind) -> Resp
     response
 }
 
+/// Button drawn in the disabled state. It is not focusable and not clickable,
+/// so the caller shows the reason beside it.
+pub fn disabled_button(ui: &mut Ui, theme: &Theme, label: &str) -> Response {
+    let font = fonts::heading(13.0);
+    let colour = theme.text_dim.c().gamma_multiply(0.7);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font, colour);
+    let size = galley.size() + vec2(30.0, 18.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    let cr = CornerRadius::same(6);
+    ui.painter()
+        .rect_filled(rect, cr, theme.text.with_alpha(8));
+    ui.painter().rect_stroke(
+        rect,
+        cr,
+        Stroke::new(1.0, theme.glass_border.c()),
+        egui::StrokeKind::Inside,
+    );
+    ui.painter()
+        .galley(rect.center() - galley.size() / 2.0, galley, colour);
+    response
+}
+
 /// Button whose label leads with a theme-tinted icon from the bespoke set.
 pub fn button_with_icon(
     ui: &mut Ui,

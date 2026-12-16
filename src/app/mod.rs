@@ -461,6 +461,10 @@ pub struct App {
     /// Review Queue screen state: cached filters and the one blocking command
     /// in flight (start, stop, enqueue, clear, remove).
     pub queue_ui: crate::ui::screens::queue::QueueUi,
+    /// Insights screen state: filters, cached snapshot and background read.
+    pub insights: crate::ui::screens::insights::InsightsUi,
+    /// Prepared mistake-practice request handed to the Puzzles screen (F31).
+    pub mistake_request: Option<crate::data::analytics::MistakePracticeRequest>,
     /// The database file, so the sync worker can open its own connection.
     pub db_path: PathBuf,
     /// Interface context, used by worker completions to request a repaint.
@@ -589,6 +593,8 @@ impl App {
             queue_io: crate::jobs::WorkerPool::single(),
             queue_epoch: 0,
             queue_ui: crate::ui::screens::queue::QueueUi::default(),
+            insights: crate::ui::screens::insights::InsightsUi::default(),
+            mistake_request: None,
             sync_job: None,
             db_path: db_path.clone(),
             ctx: egui_ctx.clone(),
@@ -1304,6 +1310,9 @@ impl App {
         self.accounts_ui = AccountsUi::default();
         self.catalog_ui = CatalogUi::default();
         self.queue_ui = crate::ui::screens::queue::QueueUi::default();
+        // Insights and any prepared mistake session belong to the old profile.
+        self.insights = crate::ui::screens::insights::InsightsUi::default();
+        self.mistake_request = None;
         // A batch belongs to the profile that built it.
         self.engine.stop(EngineRole::Coach);
         self.queue_reset_epoch();
@@ -1978,6 +1987,8 @@ pub(crate) mod test_support {
             queue_io: crate::jobs::WorkerPool::single(),
             queue_epoch: 0,
             queue_ui: crate::ui::screens::queue::QueueUi::default(),
+            insights: crate::ui::screens::insights::InsightsUi::default(),
+            mistake_request: None,
             sync_job: None,
             db_path: PathBuf::from(":memory:"),
             ctx: egui::Context::default(),

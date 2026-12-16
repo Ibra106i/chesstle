@@ -121,6 +121,7 @@ impl PlatformFilter {
         PlatformFilter::InApp,
     ];
 
+    #[allow(dead_code)] // stable key for saved filters; exercise by unit tests now.
     pub fn key(self) -> &'static str {
         match self {
             PlatformFilter::Combined => "combined",
@@ -139,6 +140,7 @@ impl PlatformFilter {
         }
     }
 
+    #[allow(dead_code)] // paired with key() for saved filters; unit tests exercise it.
     pub fn parse(key: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|f| f.key() == key)
     }
@@ -194,6 +196,7 @@ impl GamePhase {
         GamePhase::Endgame,
     ];
 
+    #[allow(dead_code)] // stable key for stored phase rows; labels are used by the screen.
     pub fn key(self) -> &'static str {
         match self {
             GamePhase::Opening => "opening",
@@ -222,6 +225,7 @@ pub enum EndgameType {
 }
 
 impl EndgameType {
+    #[allow(dead_code)] // complete enum surface used by analytics tests and later training.
     pub const ALL: [EndgameType; 5] = [
         EndgameType::Pawn,
         EndgameType::Rook,

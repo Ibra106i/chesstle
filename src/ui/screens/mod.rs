@@ -4,6 +4,7 @@ pub mod calibration;
 pub mod catalog;
 pub mod game_review;
 pub mod home;
+pub mod insights;
 pub mod ladder;
 pub mod learn;
 pub mod live_game;

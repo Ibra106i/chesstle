@@ -25,8 +25,11 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, route: Route) {
     });
 
     match route {
-        Route::Puzzles => theme_grid(app, ui),
-        Route::Insights => stats(app, ui),
+        Route::Puzzles => {
+            theme_grid(app, ui);
+            ui.add_space(widgets::GAP);
+            practice_session(app, ui);
+        }
         Route::Training => training(app, ui),
         _ => {}
     }
@@ -68,19 +71,6 @@ struct Spec {
 impl Spec {
     fn for_route(route: Route) -> Self {
         match route {
-            Route::Insights => Self {
-                title: "Insights",
-                subtitle: "Statistics, repertoire and weaknesses derived from reviewed games.",
-                status: "needs reviews",
-                feature: "Statistics",
-                step: "F28–F31 arrive in Step 8",
-                detail: "Every figure is a query over stored games and reviews. With an empty database the dashboard shows an empty state.",
-                panels: &[
-                    ("Phase accuracy", "Opening, middlegame and endgame accuracy separately."),
-                    ("Weakness report", "Tactical themes and endgame types costing the most points."),
-                ],
-                action: None,
-            },
             Route::Puzzles => Self {
                 title: "Puzzles",
                 subtitle: "Standard, Rush and Daily from the offline puzzle bank.",
@@ -183,48 +173,89 @@ fn theme_grid(app: &mut App, ui: &mut egui::Ui) {
     });
 }
 
-fn stats(app: &mut App, ui: &mut egui::Ui) {
-    let theme = app.theme().clone();
-    let games = app.db.profile_game_count(app.active_profile).unwrap_or(0);
-    let unreviewed = app.db.unreviewed_count(app.active_profile).unwrap_or(0);
-    let reviewed = (games - unreviewed).max(0);
-
-    widgets::card(ui, &theme, 18.0, |ui| {
-        let width = ui.available_width();
-        ui.horizontal_top(|ui| {
-            ui.allocate_ui_with_layout(
-                vec2(width * 0.38, 0.0),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    widgets::section_label(ui, &theme, "Games");
-                    ui.add_space(4.0);
-                    ui.label(
-                        RichText::new(games.to_string())
-                            .font(fonts::mono(28.0))
-                            .color(theme.text.c()),
-                    );
-                },
-            );
-            ui.add_space(20.0);
-            ui.vertical(|ui| {
-                compact_stat(ui, &theme, "Reviewed", &reviewed.to_string());
-                ui.add_space(10.0);
-                compact_stat(ui, &theme, "Avg accuracy", "not available");
-            });
-        });
-    });
-    let _ = app;
+/// What the Puzzles shell says about the prepared mistake session.
+#[derive(Clone, Debug, PartialEq)]
+struct PracticeState {
+    summary: String,
+    themes: Vec<(crate::review::commentary::Theme, u32)>,
+    explanation: String,
+    stored_reviews_lack_themes: bool,
 }
 
-fn compact_stat(ui: &mut egui::Ui, theme: &crate::theme::Theme, label: &str, value: &str) {
-    ui.horizontal(|ui| {
+fn practice_state(
+    request: Option<&crate::data::analytics::MistakePracticeRequest>,
+) -> PracticeState {
+    match request {
+        None => PracticeState {
+            summary: "No mistake session prepared".into(),
+            themes: Vec::new(),
+            explanation:
+                "Open Insights and use Practice My Mistakes to prepare a session from reviewed problem moves."
+                    .into(),
+            stored_reviews_lack_themes: false,
+        },
+        Some(request) if request.is_empty() => PracticeState {
+            summary: "No reviewed problem moves".into(),
+            themes: Vec::new(),
+            explanation:
+                "Review a game in Game Review to collect problem moves, then prepare a session from Insights."
+                    .into(),
+            stored_reviews_lack_themes: false,
+        },
+        Some(request) => PracticeState {
+            summary: format!(
+                "{} problem moves from {} reviewed games are ready.",
+                request.len(),
+                request.source_games()
+            ),
+            themes: request.theme_counts(),
+            explanation: "Solving this session arrives with Step 11 F54.".into(),
+            stored_reviews_lack_themes: request.items.iter().all(|item| item.theme.is_none()),
+        },
+    }
+}
+
+fn practice_session(app: &mut App, ui: &mut egui::Ui) {
+    let theme = app.theme().clone();
+    let state = practice_state(app.mistake_request.as_ref());
+    widgets::card(ui, &theme, 18.0, |ui| {
+        widgets::section_label(ui, &theme, "Prepared mistake session");
+        ui.add_space(8.0);
         ui.label(
-            RichText::new(label)
-                .font(fonts::heading(11.0))
+            RichText::new(&state.summary)
+                .font(FontId::proportional(12.5))
+                .color(theme.text.c()),
+        );
+        if !state.themes.is_empty() {
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                for (theme_item, count) in &state.themes {
+                    widgets::chip(
+                        ui,
+                        &theme,
+                        &format!("{} {}", theme_item.label(), count),
+                        theme.accent.c(),
+                    );
+                }
+            });
+        } else if state.stored_reviews_lack_themes {
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(
+                    "Stored reviews have no theme tags; the session uses the stored problem moves.",
+                )
+                .font(FontId::proportional(11.5))
+                .color(theme.text_dim.c()),
+            );
+        }
+        ui.add_space(10.0);
+        widgets::disabled_button(ui, &theme, "Start mistake session");
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new(&state.explanation)
+                .font(FontId::proportional(11.5))
                 .color(theme.text_dim.c()),
         );
-        ui.add_space(10.0);
-        ui.label(RichText::new(value).font(fonts::mono(14.0)).color(theme.text.c()));
     });
 }
 
@@ -251,12 +282,13 @@ mod tests {
 
     #[test]
     fn stub_specs_only_describe_routes_still_waiting_on_a_step() {
-        for route in [Route::Insights, Route::Puzzles, Route::Training] {
+        for route in [Route::Puzzles, Route::Training] {
             assert_ne!(Spec::for_route(route).status, "pending");
         }
         // Screens that now have dedicated modules must not fall back to stale
         // "arrives in Step N" copy.
         for route in [
+            Route::Insights,
             Route::BotLadder,
             Route::GameReview,
             Route::ReviewQueue,
@@ -265,5 +297,82 @@ mod tests {
         ] {
             assert_eq!(Spec::for_route(route).status, "pending");
         }
+    }
+
+    #[test]
+    fn puzzles_shell_reports_a_prepared_mistake_session_without_solving_it() {
+        let none = practice_state(None);
+        assert!(none.summary.contains("No mistake session"));
+        assert!(none.explanation.contains("Insights"));
+        assert!(none.themes.is_empty());
+
+        let empty = crate::data::analytics::MistakePracticeRequest::default();
+        let no_moves = practice_state(Some(&empty));
+        assert!(no_moves.summary.contains("No reviewed problem moves"));
+
+        let request = crate::data::analytics::MistakePracticeRequest {
+            profile_id: 1,
+            filter: crate::data::analytics::PlatformFilter::Combined,
+            range: crate::data::analytics::DateRange::all(),
+            items: vec![
+                crate::data::analytics::MistakePracticeItem {
+                    game_id: 4,
+                    ply: 2,
+                    san: "Qh5".into(),
+                    classification: "blunder".into(),
+                    classification_label: "Blunder".into(),
+                    theme: Some(crate::review::commentary::Theme::Fork),
+                    theme_label: Some("Fork".into()),
+                    win_loss: 0.42,
+                },
+                crate::data::analytics::MistakePracticeItem {
+                    game_id: 7,
+                    ply: 5,
+                    san: "Nf6".into(),
+                    classification: "mistake".into(),
+                    classification_label: "Mistake".into(),
+                    theme: Some(crate::review::commentary::Theme::Fork),
+                    theme_label: Some("Fork".into()),
+                    win_loss: 0.21,
+                },
+            ],
+        };
+        let prepared = practice_state(Some(&request));
+        assert_eq!(
+            prepared.summary,
+            "2 problem moves from 2 reviewed games are ready."
+        );
+        assert_eq!(
+            prepared.themes,
+            vec![(crate::review::commentary::Theme::Fork, 2)]
+        );
+        assert!(prepared.explanation.contains("Step 11 F54"));
+        assert!(!prepared.stored_reviews_lack_themes);
+    }
+
+    #[test]
+    fn puzzles_shell_renders_with_and_without_a_prepared_session() {
+        let mut app = crate::app::test_support::test_app();
+        let ctx = app.ctx.clone();
+        let out = ctx.run_ui(Default::default(), |ui| draw(&mut app, ui, Route::Puzzles));
+        out.drop_without_applying_deltas();
+
+        app.mistake_request = Some(crate::data::analytics::MistakePracticeRequest {
+            profile_id: app.active_profile,
+            filter: crate::data::analytics::PlatformFilter::Combined,
+            range: crate::data::analytics::DateRange::all(),
+            items: vec![crate::data::analytics::MistakePracticeItem {
+                game_id: 3,
+                ply: 6,
+                san: "Qh5".into(),
+                classification: "blunder".into(),
+                classification_label: "Blunder".into(),
+                theme: Some(crate::review::commentary::Theme::Fork),
+                theme_label: Some("Fork".into()),
+                win_loss: 0.4,
+            }],
+        });
+        let out = ctx.run_ui(Default::default(), |ui| draw(&mut app, ui, Route::Puzzles));
+        out.drop_without_applying_deltas();
     }
 }

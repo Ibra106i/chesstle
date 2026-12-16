@@ -792,6 +792,7 @@ fn route_content(app: &mut App, ui: &mut egui::Ui) {
         Route::ReviewQueue => crate::ui::screens::queue::draw(app, ui),
         Route::Accounts => crate::ui::screens::accounts::draw(app, ui),
         Route::GameCatalog => crate::ui::screens::catalog::draw(app, ui),
+        Route::Insights => crate::ui::screens::insights::draw(app, ui),
         other => crate::ui::screens::stub::draw(app, ui, other),
     }
 }
