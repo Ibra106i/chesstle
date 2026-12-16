@@ -176,6 +176,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     let _span = tracing::trace_span!("catalog_draw").entered();
     let theme = app.theme().clone().with_board_skin(app.board_skin);
     let profile = app.active_profile;
+    let locale = app.locale;
     let mut state = std::mem::take(&mut app.catalog_ui);
 
     if !state.loaded && state.rows_job.is_none() {
@@ -191,10 +192,11 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     pump_catalog_jobs(app, &mut state);
     if !state.fav_loaded {
         state.fav_loaded = true;
+        let read_error = locale.pick("Could not read favourites", "Could not read favorites");
         state.fav_job = Some(app.db_job(move |db| {
             let text = db
                 .get_setting(profile, FAVOURITES_KEY)
-                .map_err(|e| format!("Could not read favourites: {e}"))?;
+                .map_err(|e| format!("{read_error}: {e}"))?;
             Ok(parse_favourites(text.as_deref()))
         }));
         pump_catalog_jobs(app, &mut state);
@@ -300,7 +302,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         });
     } else {
         state.refresh_view();
-        filters_card(ui, &theme, &mut state, &mut actions);
+        filters_card(ui, &theme, locale, &mut state, &mut actions);
         // A tab, platform, sort or search change inside the card takes effect
         // in the same frame without rebuilding when nothing changed.
         state.refresh_view();
@@ -320,7 +322,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
             error_banner(ui, &theme, &err, &mut actions);
         }
         if state.visible.is_empty() {
-            no_matches_card(ui, &theme, &state, &mut actions);
+            no_matches_card(ui, &theme, locale, &state, &mut actions);
         } else if state.view_grid {
             draw_grid(ui, &theme, &mut state, &mut actions);
         } else {
@@ -432,9 +434,10 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
 
 fn start_favourites_save(app: &mut App, state: &mut CatalogUi, favourites: HashSet<i64>) {
     let profile = app.active_profile;
+    let save_error = app.locale.pick("Could not save favourites", "Could not save favorites");
     state.fav_save_job = Some(app.db_job(move |db| {
         db.set_setting(profile, FAVOURITES_KEY, &encode_favourites(&favourites))
-            .map_err(|e| format!("Could not save favourites: {e}"))
+            .map_err(|e| format!("{save_error}: {e}"))
     }));
 }
 
@@ -530,9 +533,18 @@ fn error_banner(ui: &mut Ui, theme: &Theme, message: &str, actions: &mut Actions
     ui.add_space(widgets::GAP);
 }
 
-fn no_matches_card(ui: &mut Ui, theme: &Theme, state: &CatalogUi, actions: &mut Actions) {
+fn no_matches_card(
+    ui: &mut Ui,
+    theme: &Theme,
+    locale: crate::locale::Locale,
+    state: &CatalogUi,
+    actions: &mut Actions,
+) {
     let message = if state.tab == CatalogTab::Favourites {
-        "No favourites yet. Tap the heart on a game to keep it here."
+        locale.pick(
+            "No favourites yet. Tap the heart on a game to keep it here.",
+            "No favorites yet. Tap the heart on a game to keep it here.",
+        )
     } else {
         "No games match these filters. Try another tab, platform or search."
     };
@@ -553,11 +565,11 @@ fn no_matches_card(ui: &mut Ui, theme: &Theme, state: &CatalogUi, actions: &mut 
     });
 }
 
-fn count_label(tab: CatalogTab, n: usize) -> String {
+fn count_label(tab: CatalogTab, n: usize, locale: crate::locale::Locale) -> String {
     match tab {
         CatalogTab::All => format!("All Games ({n})"),
-        CatalogTab::Favourites => format!("Favorites ({n})"),
-        other => format!("{} Games ({n})", other.label()),
+        CatalogTab::Favourites => format!("{} ({n})", tab.label_in(locale)),
+        other => format!("{} Games ({n})", other.label_in(locale)),
     }
 }
 
@@ -569,13 +581,19 @@ fn queue_label(n: usize) -> String {
     }
 }
 
-fn filters_card(ui: &mut Ui, theme: &Theme, state: &mut CatalogUi, actions: &mut Actions) {
+fn filters_card(
+    ui: &mut Ui,
+    theme: &Theme,
+    locale: crate::locale::Locale,
+    state: &mut CatalogUi,
+    actions: &mut Actions,
+) {
     let counts = state.counts;
     let visible_count = state.visible.len();
     widgets::card(ui, theme, 16.0, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            paint_tabs(ui, theme, &mut state.tab, &counts);
+            paint_tabs(ui, theme, locale, &mut state.tab, &counts);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let w = (ui.available_width() - 10.0).clamp(200.0, 300.0);
                 widgets::text_field_sized(
@@ -620,7 +638,7 @@ fn filters_card(ui: &mut Ui, theme: &Theme, state: &mut CatalogUi, actions: &mut
                 });
             ui.add_space(4.0);
             ui.label(
-                RichText::new(count_label(state.tab, visible_count))
+                RichText::new(count_label(state.tab, visible_count, locale))
                     .font(fonts::heading(13.0))
                     .color(theme.text.c()),
             );
@@ -660,7 +678,13 @@ fn filters_card(ui: &mut Ui, theme: &Theme, state: &mut CatalogUi, actions: &mut
     });
 }
 
-fn paint_tabs(ui: &mut Ui, theme: &Theme, current: &mut CatalogTab, counts: &[usize]) {
+fn paint_tabs(
+    ui: &mut Ui,
+    theme: &Theme,
+    locale: crate::locale::Locale,
+    current: &mut CatalogTab,
+    counts: &[usize],
+) {
     for (i, tab) in CatalogTab::ALL.into_iter().enumerate() {
         let active = *current == tab;
         let text_colour = if active {
@@ -670,7 +694,7 @@ fn paint_tabs(ui: &mut Ui, theme: &Theme, current: &mut CatalogTab, counts: &[us
         };
         let label = ui
             .painter()
-            .layout_no_wrap(tab.label().to_owned(), fonts::heading(13.0), text_colour);
+            .layout_no_wrap(tab.label_in(locale).to_owned(), fonts::heading(13.0), text_colour);
         let count = ui.painter().layout_no_wrap(
             counts.get(i).copied().unwrap_or(0).to_string(),
             fonts::mono(10.5),

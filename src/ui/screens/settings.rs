@@ -60,13 +60,13 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         2 => performance(app, ui),
         3 => appearance(app, ui),
         4 => account(app, ui),
-        _ => keyboard(ui, &theme),
+        _ => keyboard(ui, &theme, app.locale),
     }
 }
 
 /// Read-only list of every shortcut, rendered from the same table the
 /// cheat-sheet uses.
-fn keyboard(ui: &mut egui::Ui, theme: &crate::theme::Theme) {
+fn keyboard(ui: &mut egui::Ui, theme: &crate::theme::Theme, locale: crate::locale::Locale) {
     widgets::card(ui, theme, 20.0, |ui| {
         widgets::section_label(ui, theme, "Keyboard shortcuts");
         ui.add_space(4.0);
@@ -76,7 +76,7 @@ fn keyboard(ui: &mut egui::Ui, theme: &crate::theme::Theme) {
                 .color(theme.text_dim.c()),
         );
         ui.add_space(10.0);
-        crate::shortcuts::render_keyboard_list(ui, theme);
+        crate::shortcuts::render_keyboard_list(ui, theme, locale);
     });
 }
 
@@ -376,6 +376,7 @@ fn performance(app: &mut App, ui: &mut egui::Ui) {
 
 fn appearance(app: &mut App, ui: &mut egui::Ui) {
     let theme = app.theme().clone();
+    let locale = app.locale;
     widgets::card(ui, &theme, 20.0, |ui| {
         widgets::section_label(ui, &theme, "Theme preset");
         ui.add_space(10.0);
@@ -402,7 +403,7 @@ fn appearance(app: &mut App, ui: &mut egui::Ui) {
     ui.add_space(widgets::GAP);
 
     widgets::card(ui, &theme, 20.0, |ui| {
-        widgets::section_label(ui, &theme, "Board colours");
+        widgets::section_label(ui, &theme, locale.pick("Board colours", "Board colors"));
         ui.add_space(6.0);
         let mut index = crate::theme::BoardSkin::ALL
             .iter()
@@ -555,13 +556,15 @@ fn appearance(app: &mut App, ui: &mut egui::Ui) {
     widgets::card(ui, &theme, 20.0, |ui| {
         widgets::section_label(ui, &theme, "Language");
         ui.add_space(6.0);
-        let mut index = 0;
-        if widgets::segmented(ui, &theme, egui::Id::unique("language"), &["English"], &mut index) {
-            app.persist_setting(app.active_profile, "ui.language", "en");
+        let labels: Vec<&str> = crate::locale::Locale::ALL.iter().map(|l| l.label()).collect();
+        let mut index = app.locale.index();
+        if widgets::segmented(ui, &theme, egui::Id::unique("language"), &labels, &mut index) {
+            app.locale = crate::locale::Locale::ALL[index];
+            app.persist_setting(app.active_profile, "ui.language", app.locale.key());
         }
         ui.label(
             RichText::new(
-                "English is the only authored interface at this stage; the preference is stored per profile so a translated catalogue can be selected without a schema change.",
+                "English (UK) uses British spelling across the interface; English (US) uses American spelling. The choice is saved per profile and applied at startup and on profile switch.",
             )
             .font(FontId::proportional(11.0))
             .color(theme.text_dim.c()),

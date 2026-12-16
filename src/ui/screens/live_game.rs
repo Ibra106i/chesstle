@@ -1618,7 +1618,7 @@ fn coach_tab(
     if notes.is_empty() {
         ui.label(
             RichText::new(if state.coach.analysing {
-                "Analysing this position…"
+                app.locale.pick("Analysing this position…", "Analyzing this position…")
             } else {
                 "Nothing to flag yet."
             })
@@ -1694,7 +1694,10 @@ fn lines_tab(app: &App, ui: &mut egui::Ui, theme: &crate::theme::Theme, analysin
     let Some(eval) = state.coach.eval_at(state.game.ply()) else {
         ui.label(
             RichText::new(if analysing {
-                "The coach engine is analysing this position…"
+                app.locale.pick(
+                    "The coach engine is analysing this position…",
+                    "The coach engine is analyzing this position…",
+                )
             } else {
                 "No evaluation for this position yet."
             })

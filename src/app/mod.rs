@@ -336,6 +336,7 @@ impl GameSetup {
 
 /// Per-profile state loaded off the interface thread during a switch.
 pub struct ProfileSwitchData {
+    pub locale: crate::locale::Locale,
     pub perf: PerfConfig,
     pub bot_think_delay: crate::engine::ThinkDelay,
     pub themes: ThemeStore,
@@ -392,6 +393,8 @@ pub struct App {
     pub delete_confirm: Option<i64>,
 
     pub route: Route,
+    /// Interface locale: British or American English spelling.
+    pub locale: crate::locale::Locale,
     pub themes: ThemeStore,
     pub perf: PerfConfig,
     /// Artificial pause before the bot searches: Off / Natural / Slow.
@@ -527,6 +530,7 @@ impl App {
             warn!("could not seed the bot ladder: {e}");
         }
 
+        let locale = crate::locale::load(&db, active_profile);
         let themes = load_themes(&db, active_profile);
         let perf = PerfConfig::from_settings(&db, active_profile);
         let bot_think_delay = load_think_delay(&db, active_profile);
@@ -551,6 +555,7 @@ impl App {
             rename_seeded: false,
             delete_confirm: None,
             route,
+            locale,
             themes,
             perf,
             bot_think_delay,
@@ -1248,6 +1253,7 @@ impl App {
     /// Apply the loaded per-profile state after the worker finishes.
     fn apply_profile_switch(&mut self, id: i64, data: ProfileSwitchData, ctx: &egui::Context) {
         self.active_profile = id;
+        self.locale = data.locale;
         self.perf = data.perf;
         self.bot_think_delay = data.bot_think_delay;
         self.themes = data.themes;
@@ -1684,6 +1690,7 @@ fn prepare_profile_switch(
         .find(|p| p.id == id)
         .map(|p| p.name)
         .unwrap_or_else(|| "Player".into());
+    let locale = crate::locale::load(db, id);
     let perf = PerfConfig::from_settings(db, id);
     let bot_think_delay = load_think_delay(db, id);
     let themes = load_themes(db, id);
@@ -1699,6 +1706,7 @@ fn prepare_profile_switch(
     Ok((
         name,
         ProfileSwitchData {
+            locale,
             perf,
             bot_think_delay,
             themes,
@@ -1913,6 +1921,7 @@ pub(crate) mod test_support {
             rename_seeded: false,
             delete_confirm: None,
             route: Route::Home,
+            locale: crate::locale::Locale::default(),
             themes: ThemeStore::new(),
             perf: PerfConfig::default(),
             bot_think_delay: crate::engine::ThinkDelay::default(),

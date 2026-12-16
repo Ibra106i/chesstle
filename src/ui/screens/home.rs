@@ -62,6 +62,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
 
 fn hero(app: &mut App, ui: &mut egui::Ui) {
     let theme = app.theme().clone();
+    let locale = app.locale;
     widgets::card_sized(ui, &theme, 24.0, Some(232.0), |ui| {
         // Oversized watermark knight, as in the reference.
         let rect = ui.max_rect();
@@ -93,7 +94,7 @@ fn hero(app: &mut App, ui: &mut egui::Ui) {
             if widgets::button(ui, &theme, "Start game", ButtonKind::Primary).clicked() {
                 app.navigate(Route::LiveGame, ui.ctx());
             }
-            if widgets::button(ui, &theme, "Analyse a game", ButtonKind::Secondary).clicked() {
+            if widgets::button(ui, &theme, locale.pick("Analyse a game", "Analyze a game"), ButtonKind::Secondary).clicked() {
                 app.navigate(Route::GameReview, ui.ctx());
             }
         });

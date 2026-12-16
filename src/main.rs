@@ -8,6 +8,7 @@ mod engine;
 mod import;
 mod jobs;
 mod learn;
+mod locale;
 mod perf;
 mod review;
 mod session;

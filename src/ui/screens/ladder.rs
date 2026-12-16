@@ -25,6 +25,7 @@ const TARGET_CARD: f32 = 252.0;
 
 pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     let theme = app.theme().clone();
+    let locale = app.locale;
     // Cloned so the body can mutate `app` when a game is launched.
     let ladder = app.db.ladder().unwrap_or_else(|_| Vec::new());
     let played: HashMap<i64, (u32, u32, u32)> = app
@@ -113,7 +114,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(widgets::GAP + 6.0);
     }
 
-    foot_note(&theme, ui, measured, calibrated);
+    foot_note(&theme, ui, measured, calibrated, locale);
 }
 
 fn columns_for(width: f32) -> usize {
@@ -335,13 +336,16 @@ fn mechanism(bot: &Bot, range: Option<(i64, i64)>) -> String {
     plan.mechanism()
 }
 
-fn foot_note(theme: &crate::theme::Theme, ui: &mut egui::Ui, measured: usize, calibrated: usize) {
+fn foot_note(theme: &crate::theme::Theme, ui: &mut egui::Ui, measured: usize, calibrated: usize, locale: crate::locale::Locale) {
     widgets::card(ui, theme, 16.0, |ui| {
         widgets::section_label(ui, theme, "How to read these numbers");
         ui.add_space(6.0);
         for line in [
             "Stockfish is the internal key: it configures the engine and nothing on the ladder invents a fourth rating.",
-            "Chess.com and FIDE come from this profile's rating map, which ships as a provisional estimate and is labelled as such.",
+            locale.pick(
+                "Chess.com and FIDE come from this profile's rating map, which ships as a provisional estimate and is labelled as such.",
+                "Chess.com and FIDE come from this profile's rating map, which ships as a provisional estimate and is labeled as such.",
+            ),
             "A bot marked measured has been tested in a gauntlet; the calibrated chip on the map means the same thing for that rating point.",
         ] {
             ui.label(

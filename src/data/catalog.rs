@@ -490,10 +490,10 @@ impl CatalogTab {
         CatalogTab::Daily,
     ];
 
-    pub fn label(self) -> &'static str {
+    pub fn label_in(self, locale: crate::locale::Locale) -> &'static str {
         match self {
             CatalogTab::All => "All",
-            CatalogTab::Favourites => "Favorites",
+            CatalogTab::Favourites => locale.pick("Favourites", "Favorites"),
             CatalogTab::Bullet => "Bullet",
             CatalogTab::Blitz => "Blitz",
             CatalogTab::Rapid => "Rapid",

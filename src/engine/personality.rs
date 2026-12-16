@@ -69,13 +69,22 @@ impl OpeningStyle {
         }
     }
 
-    pub fn blurb(self) -> &'static str {
+    pub fn blurb_in(self, locale: crate::locale::Locale) -> &'static str {
         match self {
-            OpeningStyle::Balanced => "No opening programme; the engine's own choice every move.",
+            OpeningStyle::Balanced => locale.pick(
+                "No opening programme; the engine's own choice every move.",
+                "No opening program; the engine's own choice every move.",
+            ),
             OpeningStyle::E4Attacker => "Open games, quick development, the bishop on c4.",
             OpeningStyle::GambitLover => "Offers a pawn early for activity and lines.",
-            OpeningStyle::SolidD4 => "Closed centres, careful structure, slow squeeze.",
-            OpeningStyle::Hypermodern => "Fianchettoes first and attacks the centre from a distance.",
+            OpeningStyle::SolidD4 => locale.pick(
+                "Closed centres, careful structure, slow squeeze.",
+                "Closed centers, careful structure, slow squeeze.",
+            ),
+            OpeningStyle::Hypermodern => locale.pick(
+                "Fianchettoes first and attacks the centre from a distance.",
+                "Fianchettoes first and attacks the center from a distance.",
+            ),
         }
     }
 

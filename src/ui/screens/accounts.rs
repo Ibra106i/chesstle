@@ -730,6 +730,7 @@ fn filters_card(
     state: &mut AccountsUi,
 ) {
     let mut changed = false;
+    let locale = app.locale;
     widgets::card(ui, theme, 18.0, |ui| {
         ui.horizontal(|ui| {
             widgets::section_label(ui, theme, "Importers");
@@ -833,7 +834,7 @@ fn filters_card(
         ui.add_space(8.0);
         // Stacked rather than side by side: two segmented controls in one row
         // want the full column width each, and together they overflow it.
-        field_label(ui, theme, "Colour");
+        field_label(ui, theme, locale.pick("Colour", "Color"));
         let mut colour = match state.filters.colour {
             Some(shakmaty::Color::White) => 1,
             Some(shakmaty::Color::Black) => 2,

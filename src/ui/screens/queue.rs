@@ -167,6 +167,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     let mut edit_filters = false;
 
     let remaining = counts.pending + counts.running;
+    let locale = app.locale;
     let subtitle = match phase {
         Phase::Running => {
             let detail = app
@@ -174,7 +175,8 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                 .current_title()
                 .map(|title| format!(" · {title}"))
                 .unwrap_or_default();
-            format!("Analysing {remaining} queued game(s){detail}")
+            let verb = locale.pick("Analysing", "Analyzing");
+            format!("{verb} {remaining} queued game(s){detail}")
         }
         Phase::Paused => format!(
             "Paused with {remaining} game(s) still waiting. The current game resumes where it stopped."
@@ -550,7 +552,10 @@ fn current_card(app: &App, ui: &mut egui::Ui, theme: &crate::theme::Theme) {
             }
             (None, Phase::Idle) => {
                 ui.label(
-                    RichText::new("Nothing is being analysed.")
+                    RichText::new(app.locale.pick(
+                        "Nothing is being analysed.",
+                        "Nothing is being analyzed.",
+                    ))
                         .font(FontId::proportional(12.0))
                         .color(theme.text_dim.c()),
                 );

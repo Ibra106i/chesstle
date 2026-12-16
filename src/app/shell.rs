@@ -99,6 +99,7 @@ fn draw_game_setup(app: &mut App, ctx: &egui::Context) {
         return;
     }
     let theme = app.theme().clone();
+    let locale = app.locale;
     let mut start = false;
     let mut cancel = false;
 
@@ -138,7 +139,7 @@ fn draw_game_setup(app: &mut App, ctx: &egui::Context) {
             );
             ui.add_space(12.0);
 
-            widgets::section_label(ui, &theme, "Colour");
+            widgets::section_label(ui, &theme, locale.pick("Colour", "Color"));
             ui.add_space(4.0);
             let mut colour = match setup.colour {
                 ColourChoice::White => 0,

@@ -346,7 +346,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                 if let Some(state) = app.builder.as_mut() {
                     details(state, ui, &theme, &curve, &mut action, &mut recrop);
                     ui.add_space(14.0);
-                    personality(state, ui, &theme, &mut action);
+                    personality(state, ui, &theme, &mut action, app.locale);
                 }
             },
         );
@@ -910,6 +910,7 @@ fn personality(
     ui: &mut egui::Ui,
     theme: &crate::theme::Theme,
     action: &mut Option<Action>,
+    locale: crate::locale::Locale,
 ) {
     widgets::card(ui, theme, 20.0, |ui| {
         widgets::section_label(ui, theme, "Opening style");
@@ -928,7 +929,7 @@ fn personality(
         });
         ui.add_space(6.0);
         ui.label(
-            RichText::new(state.draft.personality.opening_style.blurb())
+            RichText::new(state.draft.personality.opening_style.blurb_in(locale))
                 .font(fonts::prose(11.5))
                 .color(theme.text_dim.c()),
         );
@@ -972,7 +973,7 @@ fn personality(
         ui.add_space(14.0);
         widgets::divider(ui, theme);
         ui.add_space(10.0);
-        widgets::section_label(ui, theme, "Behaviour");
+        widgets::section_label(ui, theme, locale.pick("Behaviour", "Behavior"));
         ui.add_space(8.0);
 
         trait_slider(

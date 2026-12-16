@@ -1727,6 +1727,7 @@ fn nearest_problem_index(view: &ReviewView, ply: usize) -> Option<usize> {
 pub fn draw(app: &mut App, ui: &mut egui::Ui, queue: bool) {
     let _span = tracing::trace_span!("review_screen").entered();
     let theme = app.theme().clone().with_board_skin(app.board_skin);
+    let locale = app.locale;
     let mut screen = app.review.take().unwrap_or_default();
     screen.sync_pieces(app);
     screen.poll_io(app);
@@ -1778,8 +1779,9 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, queue: bool) {
         (None, Some(run)) => {
             let percent = (run.progress() * 100.0).round() as u32;
             format!(
-                "{} · analysing position {} of {} · {percent}%",
+                "{} · {} position {} of {} · {percent}%",
                 run.title,
+                locale.pick("analysing", "analyzing"),
                 run.next.min(run.positions()),
                 run.positions()
             )
@@ -2123,11 +2125,12 @@ fn review_body(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, sc
         ui.add_space(widgets::GAP);
         ui.vertical(|ui| {
             ui.set_width(rail_w);
+            let locale = app.locale;
             egui::ScrollArea::vertical()
                 .id_salt("review-rail")
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    report_card(ui, theme, screen, &mut focus, &mut goto, &mut open_free);
+                    report_card(ui, theme, screen, locale, &mut focus, &mut goto, &mut open_free);
                     ui.add_space(widgets::GAP);
                     moment_card(ui, theme, screen, &mut focus, &mut goto, &mut retry_start);
                     ui.add_space(widgets::GAP);
@@ -2728,6 +2731,7 @@ fn report_card(
     ui: &mut egui::Ui,
     theme: &crate::theme::Theme,
     screen: &ReviewScreen,
+    locale: crate::locale::Locale,
     focus: &mut Option<usize>,
     goto: &mut Option<usize>,
     open_free: &mut Option<Game>,
@@ -2739,7 +2743,12 @@ fn report_card(
         ui.horizontal(|ui| {
             widgets::section_label(ui, theme, "Accuracy");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if widgets::button(ui, theme, "Analyse freely", widgets::ButtonKind::Ghost)
+                if widgets::button(
+                    ui,
+                    theme,
+                    locale.pick("Analyse freely", "Analyze freely"),
+                    widgets::ButtonKind::Ghost,
+                )
                     .clicked()
                 {
                     *open_free = Some(view.position_at(view.moves.len()));
@@ -3726,6 +3735,7 @@ fn free_board(
     let body_h = (ui.available_height() - 8.0).max(420.0);
     let side = (left_w.min(body_h - 200.0)).clamp(220.0, 660.0);
 
+    let locale = app.locale;
     let mut after_change = false;
     let mut analyse = false;
     let mut load_tables = false;
@@ -3791,7 +3801,11 @@ fn free_board(
                         {
                             flip = !flip;
                         }
-                        let label = if screen.free.analysing { "Analysing…" } else { "Analyse" };
+                        let label = if screen.free.analysing {
+                            locale.pick("Analysing…", "Analyzing…")
+                        } else {
+                            locale.pick("Analyse", "Analyze")
+                        };
                         if widgets::button(ui, theme, label, widgets::ButtonKind::Secondary)
                             .clicked()
                         {
@@ -3942,7 +3956,7 @@ fn free_board(
                     ui.add_space(widgets::GAP);
                     match screen.free.tab {
                         1 => {
-                            if free_engine_tab(ui, theme, &mut screen.free) {
+                            if free_engine_tab(ui, theme, &mut screen.free, locale) {
                                 after_change = true;
                             }
                         }
@@ -4113,6 +4127,7 @@ fn free_engine_tab(
     ui: &mut egui::Ui,
     theme: &crate::theme::Theme,
     free: &mut FreeBoard,
+    locale: crate::locale::Locale,
 ) -> bool {
     let mut played = false;
     widgets::card(ui, theme, 12.0, |ui| {
@@ -4131,7 +4146,10 @@ fn free_engine_tab(
         }
         let Some(eval) = free.eval.as_ref() else {
             ui.label(
-                RichText::new("No analysis yet. Press Analyse under the board.")
+                RichText::new(format!(
+                    "No analysis yet. Press {} under the board.",
+                    locale.pick("Analyse", "Analyze")
+                ))
                     .font(FontId::proportional(11.5))
                     .color(theme.text_dim.c()),
             );

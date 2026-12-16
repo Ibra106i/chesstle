@@ -55,6 +55,7 @@ fn core_tokens() -> Vec<TokenAccessor> {
 
 pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     let theme = app.theme().clone();
+    let locale = app.locale;
     let mut state = app
         .take_editor_state();
     pump_editor_jobs(app, &mut state, ui.ctx());
@@ -63,7 +64,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         ui,
         &theme,
         "Appearance",
-        "Every colour, glass and geometry token in one place. Changes apply live.",
+        locale.pick("Every colour, glass and geometry token in one place. Changes apply live.", "Every color, glass and geometry token in one place. Changes apply live."),
         |ui| {
             widgets::chip(ui, &theme, if theme.builtin { "preset" } else { "custom" }, theme.accent.c());
         },
@@ -96,9 +97,10 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
             if widgets::button(ui, &theme, "Export JSON", ButtonKind::Ghost).clicked() {
                 let current = app.themes.current().clone();
                 state.busy = Some("Exporting theme JSON…");
+                let failed = locale.pick("serialisation failed", "serialization failed");
                 state.export_job = Some(app.io_job(move || {
                     serde_json::to_string_pretty(&current)
-                        .map_err(|e| format!("serialisation failed: {e}"))
+                        .map_err(|e| format!("{failed}: {e}"))
                 }));
                 pump_editor_jobs(app, &mut state, ui.ctx());
             }
@@ -154,7 +156,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         ui.vertical(|ui| {
             ui.set_width(grid_w);
             widgets::card(ui, &theme, 18.0, |ui| {
-                widgets::section_label(ui, &theme, "Colour tokens");
+                widgets::section_label(ui, &theme, locale.pick("Colour tokens", "Color tokens"));
                 ui.add_space(10.0);
                 egui::Grid::new("token-grid")
                     .num_columns(2)
@@ -189,7 +191,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                     });
 
                 ui.add_space(10.0);
-                widgets::section_label(ui, &theme, "Move classification colours");
+                widgets::section_label(ui, &theme, locale.pick("Move classification colours", "Move classification colors"));
                 ui.add_space(8.0);
                 egui::Grid::new("class-grid")
                     .num_columns(2)

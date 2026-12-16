@@ -789,7 +789,7 @@ pub fn draw_sheet(app: &mut App, ctx: &Context) {
                 .max_height(480.0)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    render_keyboard_list(ui, &theme);
+                    render_keyboard_list(ui, &theme, app.locale);
                 });
             ui.add_space(6.0);
             widgets::divider(ui, &theme);
@@ -803,8 +803,23 @@ pub fn draw_sheet(app: &mut App, ctx: &Context) {
     }
 }
 
+/// Localized action text for the one shortcut whose wording differs by locale.
+fn action_text(locale: crate::locale::Locale, action: &'static str) -> &'static str {
+    match action {
+        "Analyse this position on the free board" => locale.pick(
+            "Analyse this position on the free board",
+            "Analyze this position on the free board",
+        ),
+        other => other,
+    }
+}
+
 /// The read-only shortcut list, shared by the cheat-sheet and Settings.
-pub fn render_keyboard_list(ui: &mut egui::Ui, theme: &crate::theme::Theme) {
+pub fn render_keyboard_list(
+    ui: &mut egui::Ui,
+    theme: &crate::theme::Theme,
+    locale: crate::locale::Locale,
+) {
     for (si, section) in SHORTCUTS.iter().enumerate() {
         if si > 0 {
             ui.add_space(8.0);
@@ -820,7 +835,7 @@ pub fn render_keyboard_list(ui: &mut egui::Ui, theme: &crate::theme::Theme) {
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
-                        RichText::new(*action)
+                        RichText::new(action_text(locale, action))
                             .font(FontId::proportional(11.0))
                             .color(theme.text.c()),
                     );
