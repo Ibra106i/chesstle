@@ -371,6 +371,70 @@ impl ThemeStore {
 
 #[cfg(test)]
 mod tests {
+    fn luminance(c: [u8; 3]) -> f32 {
+        fn linear(v: u8) -> f32 {
+            let s = v as f32 / 255.0;
+            if s <= 0.04045 {
+                s / 12.92
+            } else {
+                ((s + 0.055) / 1.055).powf(2.4)
+            }
+        }
+        0.2126 * linear(c[0]) + 0.7152 * linear(c[1]) + 0.0722 * linear(c[2])
+    }
+
+    fn contrast(a: [u8; 3], b: [u8; 3]) -> f32 {
+        let (la, lb) = (luminance(a), luminance(b));
+        (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+    }
+
+    #[test]
+    fn every_preset_passes_validation_and_design_limits() {
+        let store = super::ThemeStore::new();
+        assert_eq!(store.themes.len(), 2);
+        for t in &store.themes {
+            t.validate().unwrap_or_else(|e| panic!("{} failed validation: {e}", t.name));
+            assert!(!t.bg.is_near_white(), "{} has a near-white background", t.name);
+            assert!(!t.surface.is_near_white(), "{} has a near-white surface", t.name);
+            assert!((0.0..=8.0).contains(&t.radius), "{} radius outside scale", t.name);
+            let mut tokens: Vec<(&str, super::Rgba)> = vec![
+                ("bg", t.bg),
+                ("surface", t.surface),
+                ("glass_tint", t.glass_tint),
+                ("glass_border", t.glass_border),
+                ("accent", t.accent),
+                ("accent_highlight", t.accent_highlight),
+                ("accent_deep", t.accent_deep),
+                ("text", t.text),
+                ("text_dim", t.text_dim),
+                ("board_light", t.board_light),
+                ("board_dark", t.board_dark),
+                ("highlight", t.highlight),
+                ("good", t.good),
+                ("warn", t.warn),
+                ("bad", t.bad),
+            ];
+            for (idx, c) in t.class.iter().enumerate() {
+                tokens.push((super::Class::ALL[idx].label(), *c));
+            }
+            for (label, c) in tokens {
+                let [r, g, b, _] = c.0;
+                let max = r.max(g).max(b) as f32 / 255.0;
+                let min = r.min(g).min(b) as f32 / 255.0;
+                let sat = if max > 0.0 { (max - min) / max } else { 0.0 };
+                assert!(
+                    !(sat >= 0.80 && max >= 0.85),
+                    "{} token {label} is neon (sat {sat:.3}, val {max:.3})",
+                    t.name
+                );
+            }
+            let mistake = crate::review::Classification::Mistake.rgb();
+            assert!(contrast(mistake, t.bg.0[..3].try_into().unwrap()) >= 4.5);
+            assert!(contrast(mistake, t.surface.0[..3].try_into().unwrap()) >= 4.5);
+            assert!(contrast(mistake, [12, 12, 12]) >= 4.5);
+        }
+    }
+
     #[test]
     fn theme_apply_disables_egui_animations() {
         let ctx = egui::Context::default();

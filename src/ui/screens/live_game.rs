@@ -1042,8 +1042,6 @@ fn board_card(
             let status = status_line(state);
             let colour = if state.error.is_some() {
                 theme.bad.c()
-            } else if state.session.is_some() || state.game.is_check() {
-                theme.text.c()
             } else {
                 theme.text.c()
             };

@@ -257,7 +257,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                 compact_stat(ui, &theme, "Reviewed", &counts.done.to_string());
                 ui.add_space(7.0);
                 compact_stat(ui, &theme, "Failed", &counts.failed.to_string());
-                if failures.first().is_some() {
+                if !failures.is_empty() {
                     ui.label(
                         RichText::new("see report below")
                             .font(FontId::proportional(10.5))

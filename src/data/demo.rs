@@ -70,7 +70,17 @@ fn seed_demo(db: &mut Db) -> Result<i64> {
         },
     )?;
 
-    let other_games: [(&str, &str, Option<i64>, Option<i64>, &str, &str, &str, &str); 4] = [
+    type DemoGame<'a> = (
+        &'a str,
+        &'a str,
+        Option<i64>,
+        Option<i64>,
+        &'a str,
+        &'a str,
+        &'a str,
+        &'a str,
+    );
+    let other_games: [DemoGame; 4] = [
         (
             "Demo player",
             "Royal Black Bot 1200",

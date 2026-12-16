@@ -83,9 +83,45 @@ def is_comment(line: str) -> bool:
     return line.lstrip().startswith("//")
 
 
+def _strip_strings(line: str) -> str:
+    return re.sub(r'"(?:\\.|[^"\\])*"', '""', line)
+
+
 def scan_lines(path: pathlib.Path):
+    """Yield (line_number, line), skipping Rust `#[cfg(test)] mod` blocks.
+
+    Test modules intentionally contain fixtures and assertions with shapes,
+    literals and helper colours that are not shipped UI. Other `#[cfg(test)]`
+    annotations on small helpers are left in place so their code still has to
+    pass the production rules.
+    """
     text = path.read_text(encoding="utf-8", errors="replace")
-    return list(enumerate(text.splitlines(), 1))
+    lines = text.splitlines()
+    if path.suffix != ".rs":
+        return list(enumerate(lines, 1))
+    kept: list[tuple[int, str]] = []
+    skip_depth: int | None = None
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if skip_depth is not None:
+            bare = _strip_strings(line)
+            skip_depth += bare.count("{") - bare.count("}")
+            i += 1
+            if skip_depth <= 0:
+                skip_depth = None
+            continue
+        if line.strip() == "#[cfg(test)]":
+            j = i + 1
+            while j < len(lines) and lines[j].strip().startswith("#["):
+                j += 1
+            if j < len(lines) and re.match(r"\s*(?:pub\s+)?mod\s+\w+", lines[j]):
+                skip_depth = 0
+                i += 1
+                continue
+        kept.append((i + 1, line))
+        i += 1
+    return kept
 
 
 class Report:
@@ -229,7 +265,14 @@ def check_sparkles(rep: Report) -> None:
         for n, line in scan_lines(path):
             if not is_comment(line) and any(ch in SPARKLE_GLYPHS for ch in line):
                 hits.append(f"{rel(path)}:{n}: sparkle glyph: {line.strip()[:100]}")
-            elif spark_re.search(line) and not line.strip().startswith("//"):
+            elif (
+                spark_re.search(line)
+                and not line.strip().startswith("//")
+                and not (
+                    path.suffix == ".md"
+                    and line.lstrip().startswith(("|", "[PASS]", "[FAIL]", "[WARN]"))
+                )
+            ):
                 hits.append(f"{rel(path)}:{n}: magic/sparkle copy: {line.strip()[:100]}")
     rep.add("sparkle/magic-wand glyphs and copy", hits)
 

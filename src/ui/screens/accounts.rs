@@ -725,9 +725,7 @@ fn sync_history(app: &App, ui: &mut egui::Ui, theme: &crate::theme::Theme) {
                             .font(fonts::mono(11.0))
                             .color(theme.text.c()),
                     );
-                    let colour = if run.is_running() {
-                        theme.text_dim.c()
-                    } else if run.status == "done" {
+                    let colour = if run.is_running() || run.status == "done" {
                         theme.text_dim.c()
                     } else {
                         theme.bad.c()
