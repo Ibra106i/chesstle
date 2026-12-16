@@ -363,6 +363,19 @@ impl ThemeStore {
         ctx.all_styles_mut(|style| {
             style.spacing.item_spacing = egui::vec2(8.0, 8.0);
             style.spacing.button_padding = egui::vec2(12.0, 8.0);
+            // Hover, focus and press changes are instant colour or border swaps.
+            style.animation_time = 0.0;
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn theme_apply_disables_egui_animations() {
+        let ctx = egui::Context::default();
+        super::ThemeStore::new().apply(&ctx);
+        assert_eq!(ctx.style_of(egui::Theme::Dark).animation_time, 0.0);
+        assert_eq!(ctx.style_of(egui::Theme::Light).animation_time, 0.0);
     }
 }
