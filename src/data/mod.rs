@@ -677,6 +677,16 @@ impl Db {
         })
     }
 
+    /// Every stored game with its id, newest first.
+    ///
+    /// The review picker uses this rather than a fixed recent window: an
+    /// imported account can have hundreds of games and the player must be able
+    /// to reach all of them. The list is virtualised by the screen, so length
+    /// affects memory only by one small header per game.
+    pub fn all_game_ids(&self, profile_id: i64) -> Result<Vec<GameSummary>> {
+        self.recent_game_ids(profile_id, u32::MAX)
+    }
+
     /// Games still waiting for a full review.
     ///
     /// A live coach pass stores classifications but no accuracy, so it does not
@@ -1553,6 +1563,23 @@ mod tests {
         let db = db();
         assert!(db.create_profile("   ", "").is_err());
         assert!(db.create_profile("Player", "").is_ok());
+    }
+
+    #[test]
+    fn all_game_ids_lists_every_stored_game_beyond_the_recent_cap() {
+        let db = db();
+        let owner = db.create_profile("Player", "").unwrap();
+        for _ in 0..40 {
+            save_one_game(&db, owner);
+        }
+        // The old review picker asked for a fixed 30 rows and hid the rest of
+        // an imported library; the uncapped list must reach every game.
+        assert_eq!(db.recent_game_ids(owner, 30).unwrap().len(), 30);
+        let all = db.all_game_ids(owner).unwrap();
+        assert_eq!(all.len(), 40);
+        // Other profiles still see none of them.
+        let other = db.create_profile("Guest", "").unwrap();
+        assert!(db.all_game_ids(other).unwrap().is_empty());
     }
 
     fn save_one_game(db: &Db, profile: i64) -> i64 {

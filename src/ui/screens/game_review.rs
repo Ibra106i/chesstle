@@ -558,6 +558,10 @@ pub struct ReviewScreen {
     pub free: FreeBoard,
     /// Worker jobs and loading state for every blocking operation.
     pub games_job: Option<Job<Result<GamesLoaded, String>>>,
+    /// A reload was requested while `games_job` was still running (for
+    /// example an import finished mid-read); once that result lands the list
+    /// is marked unloaded again so the next frame reads the newer rows.
+    pub games_reload_after_job: bool,
     pub unreviewed: Option<i64>,
     pub open_job: Option<Job<Result<OpenOutcome, String>>>,
     pub opening: bool,
@@ -628,6 +632,7 @@ impl Default for ReviewScreen {
             pieces_rev: None,
             free: FreeBoard::default(),
             games_job: None,
+            games_reload_after_job: false,
             unreviewed: None,
             open_job: None,
             opening: false,
@@ -661,7 +666,7 @@ impl ReviewScreen {
         let profile = app.active_profile;
         let job = app.db_job(move |db| {
             let games = db
-                .recent_game_ids(profile, 30)
+                .all_game_ids(profile)
                 .map_err(|e| format!("could not list stored games: {e}"))?;
             let mut rows = Vec::with_capacity(games.len());
             for game in games {
@@ -673,6 +678,20 @@ impl ReviewScreen {
         });
         self.games_job = Some(job);
         app.ctx.request_repaint();
+    }
+
+    /// Mark the stored-games list stale (entering the route again, or an
+    /// import finishing). An open game stays open; the picker and the explorer
+    /// sample read the new rows on the next frame.
+    pub fn invalidate_games(&mut self) {
+        self.games_loaded = false;
+        if self.games_job.is_some() {
+            self.games_reload_after_job = true;
+        }
+        self.explorer.loaded = false;
+        if self.selected.is_none() {
+            self.auto_selected = false;
+        }
     }
 
     /// Load the explorer's sample once, from this profile's own games.
@@ -903,7 +922,8 @@ impl ReviewScreen {
             if let Some(job) = self.games_job.as_mut()
                 && let Some(result) = job.poll() {
                     self.games_job = None;
-                    self.games_loaded = true;
+                    let reload_again = std::mem::take(&mut self.games_reload_after_job);
+                    self.games_loaded = !reload_again;
                     match result {
                         Ok(loaded) => {
                             self.games = loaded.rows.iter().map(|(g, _)| g.clone()).collect();
@@ -4362,6 +4382,34 @@ mod tests {
     // be checked against the rules rather than trusted from the stored rows.
     const PGN: &str = "[White \"Player\"]\n[Black \"Pawn Sprout\"]\n[Result \"0-1\"]\n\n\
         1. f3 e5 2. g4 Qh4# 0-1";
+
+    #[test]
+    fn invalidating_games_marks_the_list_and_explorer_stale() {
+        let mut screen = ReviewScreen {
+            games_loaded: true,
+            auto_selected: true,
+            ..Default::default()
+        };
+        screen.explorer.loaded = true;
+        screen.invalidate_games();
+        assert!(!screen.games_loaded);
+        assert!(!screen.explorer.loaded);
+        assert!(!screen.auto_selected);
+        assert!(!screen.games_reload_after_job);
+
+        // While a read is in flight the invalidation is remembered so its
+        // result is not accepted as current; an open game stays open.
+        let (_tx, rx) = std::sync::mpsc::channel();
+        screen.games_loaded = true;
+        screen.selected = Some(7);
+        screen.auto_selected = true;
+        screen.games_job = Some(Job::pending(rx));
+        screen.invalidate_games();
+        assert!(screen.games_reload_after_job);
+        assert!(!screen.games_loaded);
+        assert_eq!(screen.selected, Some(7));
+        assert!(screen.auto_selected);
+    }
 
     fn stored() -> StoredReview {
         StoredReview {

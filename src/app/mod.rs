@@ -1221,6 +1221,14 @@ impl App {
         if route == Route::GameCatalog && self.route != Route::GameCatalog {
             self.catalog_ui.loaded = false;
         }
+        // The review picker reloads on the way back in, so games imported or
+        // reviewed elsewhere are visible without restarting.
+        if route == Route::GameReview
+            && self.route != Route::GameReview
+            && let Some(screen) = self.review.as_mut()
+        {
+            screen.invalidate_games();
+        }
         let changed = route != self.route;
         self.route = route;
         self.yield_engine_to(route);
@@ -1519,6 +1527,13 @@ impl App {
         // The worker has reported, so its thread has already returned; joining
         // it here costs nothing.
         self.sync_job = None;
+        // Even a cancelled or failed run may have stored games before it
+        // stopped; either way the derived screens must not keep showing the
+        // pre-import listing.
+        self.catalog_ui.loaded = false;
+        if let Some(screen) = self.review.as_mut() {
+            screen.invalidate_games();
+        }
         match result {
             Ok(outcome) => {
                 // One line from the outcome itself, so the toast cannot drift
