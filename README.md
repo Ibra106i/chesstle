@@ -4,6 +4,18 @@ A desktop chess trainer built with Rust, egui and Stockfish: live games with a
 coach, game review with move classification, a custom bot builder, review
 queue, calibration and an opening explorer.
 
+![Home dashboard in Royal Black](docs/media/home.png)
+
+| | |
+|---|---|
+| ![Live Game](docs/media/live-game.png) | ![Game Review](docs/media/game-review.png) |
+| ![Theme Editor](docs/media/theme-editor.png) | ![Insights](docs/media/insights.png) |
+
+Screenshots use the harness-only **Demo profile (sample data)** seeded by
+`src/data/demo.rs`, so every figure shown is reproducible and no sample data
+ships with the app. The see the deterministic walkthrough and recording
+instructions, read [`docs/media/RECORDING.md`](docs/media/RECORDING.md).
+
 ## Running
 
 Use the release build for normal play. It enables optimisations, thin LTO and

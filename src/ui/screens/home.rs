@@ -26,7 +26,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         "Your salon is ready. Play, review, and train from one place.",
         |ui| {
             if widgets::button_with_icon(ui, &theme, "play", "New game", ButtonKind::Primary).clicked() {
-                app.navigate(Route::BotLadder, ui.ctx());
+                app.navigate(Route::LiveGame, ui.ctx());
             }
             if widgets::button_with_icon(ui, &theme, "sync", "Sync games", ButtonKind::Secondary).clicked() {
                 app.navigate(Route::Accounts, ui.ctx());

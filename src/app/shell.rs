@@ -472,7 +472,7 @@ fn nav_item(app: &mut App, ui: &mut egui::Ui, route: Route, compact: bool) {    
             Align2::RIGHT_CENTER,
             "new",
             FontId::proportional(9.5),
-            theme.accent.with_alpha(140),
+            theme.text_dim.c(),
         );
     }
 
