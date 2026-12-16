@@ -15,6 +15,8 @@ use rusqlite::{params, Connection, OptionalExtension};
 pub mod bots;
 pub mod calibration;
 pub mod catalog;
+pub(crate) mod demo;
+pub(crate) use demo::prepare_harness;
 pub mod ladder;
 pub mod library;
 pub mod ratings;

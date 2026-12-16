@@ -511,7 +511,12 @@ impl App {
     pub fn build(egui_ctx: &egui::Context) -> Result<Self> {
         let db_path = data_dir().join("chess-trainer.sqlite");
         info!("database at {}", db_path.display());
-        let db = Db::open(&db_path)?;
+        let mut db = Db::open(&db_path)?;
+        if std::env::var_os("CT_SHOT_DIR").is_some()
+            && let Err(e) = crate::data::prepare_harness(&mut db)
+        {
+            warn!("could not prepare screenshot profile: {e}");
+        }
 
         let profiles = db.profiles()?;
         let active_profile = profiles

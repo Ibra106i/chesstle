@@ -1,0 +1,245 @@
+[FAIL] emoji and pictographs: 60
+    src/app/shell.rs:319: U+265B '♛' BLACK CHESS QUEEN
+    src/app/shell.rs:371: U+25B6 '▶' BLACK RIGHT-POINTING TRIANGLE
+    src/app/shell.rs:415: U+21C5 '⇅' UPWARDS ARROW LEFTWARDS OF DOWNWARDS ARROW
+    src/app/shell.rs:534: U+25D0 '◐' CIRCLE WITH LEFT HALF BLACK
+    src/perf/mod.rs:256: U+2192 '→' RIGHTWARDS ARROW
+    src/review/mod.rs:306: U+2605 '★' BLACK STAR
+    src/review/mod.rs:307: U+2713 '✓' CHECK MARK
+    src/review/mod.rs:309: U+265F '♟' BLACK CHESS PAWN
+    src/shortcuts.rs:43: U+2190 '←' LEFTWARDS ARROW
+    src/shortcuts.rs:44: U+2191 '↑' UPWARDS ARROW
+    src/shortcuts.rs:45: U+2193 '↓' DOWNWARDS ARROW
+    src/shortcuts.rs:46: U+2190 '←' LEFTWARDS ARROW
+    src/shortcuts.rs:48: U+2190 '←' LEFTWARDS ARROW
+    src/shortcuts.rs:49: U+2191 '↑' UPWARDS ARROW
+    src/shortcuts.rs:66: U+2190 '←' LEFTWARDS ARROW
+    src/shortcuts.rs:912: U+2190 '←' LEFTWARDS ARROW
+    src/shortcuts.rs:913: U+2193 '↓' DOWNWARDS ARROW
+    src/ui/screens/calibration.rs:1195: U+2192 '→' RIGHTWARDS ARROW
+    src/ui/screens/game_review.rs:2391: U+23EE '⏮' BLACK LEFT-POINTING DOUBLE TRIANGLE WITH VERTICAL BAR
+    src/ui/screens/game_review.rs:2394: U+25C0 '◀' BLACK LEFT-POINTING TRIANGLE
+    src/ui/screens/game_review.rs:2397: U+25B6 '▶' BLACK RIGHT-POINTING TRIANGLE
+    src/ui/screens/game_review.rs:2400: U+23ED '⏭' BLACK RIGHT-POINTING DOUBLE TRIANGLE WITH VERTICAL BAR
+    src/ui/screens/game_review.rs:3883: U+23EE '⏮' BLACK LEFT-POINTING DOUBLE TRIANGLE WITH VERTICAL BAR
+    src/ui/screens/game_review.rs:3887: U+25C0 '◀' BLACK LEFT-POINTING TRIANGLE
+    src/ui/screens/game_review.rs:3891: U+25B6 '▶' BLACK RIGHT-POINTING TRIANGLE
+    src/ui/screens/game_review.rs:3895: U+23ED '⏭' BLACK RIGHT-POINTING DOUBLE TRIANGLE WITH VERTICAL BAR
+    src/ui/screens/home.rs:31: U+21C4 '⇄' RIGHTWARDS ARROW OVER LEFTWARDS ARROW
+    src/ui/screens/home.rs:72: U+265E '♞' BLACK CHESS KNIGHT
+    src/ui/screens/home.rs:208: U+2192 '→' RIGHTWARDS ARROW
+    src/ui/screens/home.rs:275: U+2192 '→' RIGHTWARDS ARROW
+    src/ui/screens/live_game.rs:972: U+21C5 '⇅' UPWARDS ARROW LEFTWARDS OF DOWNWARDS ARROW
+    src/ui/screens/live_game.rs:1539: U+2192 '→' RIGHTWARDS ARROW
+    docs/AUDIT.md:49: U+2192 '→' RIGHTWARDS ARROW
+    docs/AUDIT.md:50: U+2192 '→' RIGHTWARDS ARROW
+    docs/AUDIT.md:61: U+2190 '←' LEFTWARDS ARROW
+    docs/AUDIT.md:262: U+2192 '→' RIGHTWARDS ARROW
+    docs/AUDIT.md:418: U+2192 '→' RIGHTWARDS ARROW
+    docs/AUDIT.md:437: U+2192 '→' RIGHTWARDS ARROW
+    docs/AUDIT.md:438: U+2192 '→' RIGHTWARDS ARROW
+    docs/AUDIT.md:439: U+2192 '→' RIGHTWARDS ARROW
+    docs/AUDIT.md:440: U+2192 '→' RIGHTWARDS ARROW
+    docs/AUDIT.md:441: U+2192 '→' RIGHTWARDS ARROW
+    docs/AUDIT.md:442: U+2192 '→' RIGHTWARDS ARROW
+    docs/AUDIT.md:443: U+2192 '→' RIGHTWARDS ARROW
+    docs/AUDIT.md:508: U+2192 '→' RIGHTWARDS ARROW
+    docs/AUDIT.md:520: U+2192 '→' RIGHTWARDS ARROW
+    docs/AUDIT.md:604: U+2192 '→' RIGHTWARDS ARROW
+    docs/AUDIT.md:617: U+2192 '→' RIGHTWARDS ARROW
+    docs/DECISIONS.md:37: U+2191 '↑' UPWARDS ARROW
+    docs/DECISIONS.md:67: U+2192 '→' RIGHTWARDS ARROW
+    docs/DECISIONS.md:69: U+2192 '→' RIGHTWARDS ARROW
+    docs/PERF.md:49: U+2192 '→' RIGHTWARDS ARROW
+    docs/PERF.md:118: U+2192 '→' RIGHTWARDS ARROW
+    docs/PERF.md:129: U+2192 '→' RIGHTWARDS ARROW
+    docs/PERF.md:130: U+2192 '→' RIGHTWARDS ARROW
+    docs/PERF.md:131: U+2192 '→' RIGHTWARDS ARROW
+    docs/PERF.md:132: U+2192 '→' RIGHTWARDS ARROW
+    docs/PERF.md:133: U+2192 '→' RIGHTWARDS ARROW
+    docs/PERF.md:134: U+2192 '→' RIGHTWARDS ARROW
+    docs/PERF.md:135: U+2192 '→' RIGHTWARDS ARROW
+[FAIL] U+2014 em dash: 114
+    src/app/mod.rs:938: /// the player browses. Two screens own the coach engine — the live game and
+    src/app/mod.rs:939: /// the game review — and the queue yields to both instead of competing for
+    src/app/mod.rs:1518: /// say what happened — the games are already in the database by then.
+    src/chess_core/mod.rs:5: //! module adds the things a game session needs on top of a bare position —
+    src/chess_core/mod.rs:6: //! an ordered history, threefold repetition, the fifty-move claim, PGN — and
+    src/data/catalog.rs:4: //! The query joins what the rest of the app already stores — the account the
+    src/data/catalog.rs:5: //! game came through, the latest completed review, the queue row — so the
+    src/data/catalog.rs:100: (None, None) => "—".into(),
+    src/data/catalog.rs:443: // A document with no tags and no moves is not a game — the reader accepts
+    src/data/library.rs:196: /// decided which games an import stored — there is no second filter
+    src/data/library.rs:268: /// refused rather than stored — the unique index on
+    src/data/library.rs:634: /// left out — the same predicate the unreviewed badge counts. Filters are
+    src/data/mod.rs:257: /// the user first — this is destructive.
+    src/data/mod.rs:1231: /// Both platforms give dates in text — `2024.03.02` in a PGN header, or a year
+    src/data/mod.rs:1232: /// and month in a Chess.com archive path — and both importers need the same
+    src/engine/strength.rs:6: //! - **Beginner** — the reference is below the engine's minimum `UCI_Elo`.
+    src/engine/strength.rs:9: //! - **Calibrated** — inside the range. The engine's own strength limiter
+    src/engine/strength.rs:11: //! - **Max** — above the range. Full strength, a larger transposition table
+    src/engine/strength.rs:42: /// floor and the band is `Beginner` below it and `Max` at or above it —
+    src/import/chesscom.rs:4: //! player's current ratings. A month is streamed element by element — see
+    src/import/chesscom.rs:5: //! [`crate::import::json`] — so an archive never has to fit in memory.
+    src/import/chesscom.rs:274: /// token — checkmated, resigned, timeout, abandoned — is a loss for that side.
+    src/import/http.rs:4: //! response. That is what lets the whole import path — including rate-limit
+    src/import/http.rs:5: //! handling and streaming — run in tests with no network at all, and it is why
+    src/import/json.rs:9: //! Only what is needed is implemented — locating an array by key and slicing
+    src/import/json.rs:10: //! its top-level elements — and the scanner is string-aware, so a brace inside
+    src/import/json.rs:324: // bracket is then an error — never a silently short list.
+    src/import/mod.rs:5: //! transport, and — because the importers stream — over an account far larger
+    src/import/mod.rs:286: PlayerResult::Unknown => "—",
+    src/import/sync.rs:5: //! happened. It never holds a month or an account in memory — Chess.com's
+    src/import/sync.rs:7: //! by line — so a large account costs one game's worth of memory.
+    src/learn/options.rs:8: //! The explorer reports what the player's own stored games did in a position —
+    src/main.rs:1: //! Chess Trainer — native desktop application entry point.
+    src/review/accuracy.rs:19: //! weights, so they are constants here — harmonic-weighted, because a single
+    src/review/commentary.rs:4: //! analysis — never from a language model and never from invented data. The
+    src/review/pipeline.rs:513: /// `bestmove (none)` — no principal variation at all — so asking it would
+    src/review/queue.rs:10: //! [`QueueAction`] saying what the screen should do next — issue this search, or
+    src/session.rs:7: //! events by design — the rules of chess have no concept of them.
+    src/session.rs:214: return "—".to_string();
+    src/session.rs:563: assert_eq!(clock.display(Color::White), "—");
+    src/sound.rs:6: //! the temporary directory, and handed to the player as a file — so the toggle
+    src/ui/board.rs:36: /// then — which is the only honest way to handle a queued move.
+    src/ui/screens/accounts.rs:1: //! Screen 5 — Accounts & Import.
+    src/ui/screens/accounts.rs:5: //! is real state — an account row exists because a row exists in
+    src/ui/screens/accounts.rs:520: "{} is linked as {}. One account per platform is allowed — remove it above to switch usernames. Your imported 
+    src/ui/screens/bot_builder.rs:1: //! Screen 8 — Custom Bot Builder.
+    src/ui/screens/calibration.rs:1: //! Additional interface — Calibration Tool.
+    src/ui/screens/calibration.rs:836: .unwrap_or_else(|| "—".into()),
+    src/ui/screens/calibration.rs:845: .unwrap_or_else(|| "—".into()),
+    src/ui/screens/calibration.rs:1067: "{games} finished games against {bots} {} — {MIN_GAMES_FOR_MEASUREMENT} are \
+    src/ui/screens/catalog.rs:1: //! Game Catalog — every Chess.com and Lichess game imported into this profile.
+    src/ui/screens/catalog.rs:4: //! result, the opening, the termination and — once a review exists — the
+    src/ui/screens/catalog.rs:1517: let shown = if text == "*" { "—" } else { text };
+    src/ui/screens/game_review.rs:6: //! screen reads it back and never asks the engine to grade that game again —
+    src/ui/screens/game_review.rs:2735: "—",
+    src/ui/screens/game_review.rs:3124: /// Every number is a real result from a stored game — the sample size is shown
+    src/ui/screens/home.rs:1: //! Screen 1 — Home dashboard.
+    src/ui/screens/ladder.rs:1: //! Screen 2 — Bot Ladder.
+    src/ui/screens/ladder.rs:6: //! the range the engine advertised — so a card can never claim a strength the
+    src/ui/screens/ladder.rs:143: None => "—".into(),
+    src/ui/screens/live_game.rs:1: //! Screen 3 and Screen 11 — Live Game, in the active theme.
+    src/ui/screens/live_game.rs:854: app.toast("Premove discarded — it is not legal in the new position", false);
+    src/ui/screens/live_game.rs:894: "{name} declines the draw — its last search evaluated the position at {:+.2}",
+    src/ui/screens/queue.rs:1: //! Interface 18 — Review Queue Manager (F24/F25).
+    src/ui/screens/queue.rs:11: //! sends commands (start, pause, resume, stop, add, remove) — it never advances
+    src/ui/screens/queue.rs:602: .unwrap_or_else(|| "—".into());
+    src/ui/screens/queue.rs:606: .unwrap_or_else(|| "—".into());
+    src/ui/screens/queue.rs:835: "The queue is empty. Import games, then queue the unreviewed ones — or open a game in Game Review.",
+    src/ui/screens/settings.rs:1: //! Screen 10 — Settings.
+    src/ui/screens/settings.rs:340: "These are whole-system figures from the OS, sampled once a second — not the app's private working set.",
+    src/ui/screens/stub.rs:132: ("Export", "No absolute asset paths — archives open on any platform."),
+    src/ui/screens/stub.rs:194: widgets::stat_card(&mut cols[2], &theme, "Avg accuracy", "—", None);
+    src/ui/screens/theme_editor.rs:1: //! Screen 12 — Theme Editor.
+    src/ui/screens/theme_editor.rs:118: app.toast("Shipped presets cannot be renamed — duplicate first", true);
+    src/ui/widgets.rs:5: //! and `Frame` — layered rounded rects and gradient-free fills — rather than a
+    README.md:42: - [`docs/AUDIT.md`](docs/AUDIT.md) — QA and performance audit, fixes, and
+    README.md:44: - [`docs/PERF.md`](docs/PERF.md) — frame-time harness, BEFORE/AFTER tables and
+    README.md:46: - [`docs/DECISIONS.md`](docs/DECISIONS.md) — numbered design and audit
+    README.md:48: - `review_config.toml` — classification thresholds and sacrifice constants.
+    docs/AUDIT.md:1: # Audited QA & performance report — steps 1–7 (F1–F27)
+    ... and 34 more
+[WARN] en dash flag (warning): 55
+    src/app/mod.rs:1458 (range/compound): format!("{} · Elo {min}–{max}", info.name)
+    src/import/mod.rs:90 (range/compound): "{} usernames are {min}–{max} characters long.",
+    src/ui/screens/ladder.rs:58 (range/compound): widgets::chip(ui, &theme, &format!("UCI_Elo {min}–{max}"), theme.accent.c())
+    src/ui/screens/ladder.rs:142 (range/compound): Some((min, max)) => format!("{min}–{max}"),
+    src/ui/screens/ladder.rs:151 (range/compound): &format!("{weakest}–{strongest} Stockfish"),
+    src/ui/screens/ladder.rs:197 (range/compound): RichText::new(format!("{lo}–{hi}"))
+    src/ui/screens/settings.rs:297 (range/compound): "One shared engine, 16–32 MB hash, depth cap, no animations, on-demand repaint, smaller opening tree
+    src/ui/screens/stub.rs:76 (range/compound): step: "F28–F31 arrive in Step 8",
+    src/ui/screens/stub.rs:102 (range/compound): step: "F39–F41 and F34/F45 arrive in Steps 9–10",
+    src/ui/screens/stub.rs:115 (range/compound): step: "F51–F55 arrive in Step 11",
+    src/ui/screens/stub.rs:141 (range/compound): step: "F42 arrives in Steps 9–10",
+    README.md:43 (range/compound): measured evidence for steps 1–7 (F1–F27).
+    docs/AUDIT.md:1 (range/compound): # Audited QA & performance report — steps 1–7 (F1–F27)
+    docs/AUDIT.md:3 (range/compound): Date: 2026-12-15 (updated 2026-12-16 for adversarial suite and hygiene). Scope: the pre-existing Che
+    docs/AUDIT.md:4 (range/compound): F1–F27) audited as hostile QA/performance engineering, with proven fixes for
+    docs/AUDIT.md:5 (range/compound): P0/P1 defects, cheap P2s, and a documented P3 backlog. Step 8 (F28–F31), all
+    docs/AUDIT.md:6 (range/compound): Learn features (F32–F55), and RAM/CPU/thread/hash tuning were out of scope and
+    docs/AUDIT.md:14 (range/compound): Feature tags follow the bundle: F2, F4–F27 are labelled in the bundle; F1
+    docs/AUDIT.md:33 (range/compound): Byrne–Fischer 1956 and the Morphy Opera Game.
+    docs/AUDIT.md:36 (range/compound): - Decisions taken during the audit are recorded as D1–D58 in
+    docs/AUDIT.md:39 (range/compound): ## Feature audit F1–F27
+    docs/AUDIT.md:50 (range/compound): | F4 Performance foundation (Step 1G) | **PARTIAL**: no p99 target measurement or F3 overlay; 30 ms/
+    docs/AUDIT.md:61 (range/compound): | F15 Game Review (Step 6E) | **PARTIAL/BROKEN**: per-ply position replay + explorer scan each frame
+    docs/AUDIT.md:75 (range/compound): ## Acceptance criteria (Steps 1–7)
+    docs/AUDIT.md:80 (range/compound): | 1 | All 12 supplied screens have routes and reference-aligned layouts | PARTIAL (intentional) | Ro
+    docs/AUDIT.md:260 (range/compound): | Byrne–Fischer 1956, 17...Be6 (ply 33) | Great | **Great**, sacrifice=false | cp_before 314, win_be
+    docs/AUDIT.md:261 (range/compound): | Byrne–Fischer 1956, 5...d5 (ply 9) | Best | **Best**, sacrifice=false | cp_before −12, loss 0.0000
+    docs/AUDIT.md:271 (range/compound): two database games 1 and 592 plus Byrne–Fischer and the Opera Game), printed
+    docs/AUDIT.md:296 (range/compound): A full live re-review at 700 ms/move costs 90–120 s per game (~16–20 h for
+    docs/AUDIT.md:382 (range/compound): 1–4 threads), a single-thread ordered pool used for settings writes and as
+    docs/AUDIT.md:415 (range/compound): - D32 is superseded by D38–D41; the README now documents
+    docs/AUDIT.md:427 (range/compound): wait, not physical monitor light-up (D42–D43).
+    docs/AUDIT.md:501 (range/compound): frame (D46–D47).
+    docs/AUDIT.md:530 (range/compound): | 15 | `ten_thousand_streamed_games_import_with_flat_memory` | FAIL (measurement) | Same-process RSS
+    docs/AUDIT.md:570 (range/compound): D1–D59 are committed (D51 unused); D33 is marked superseded by D54, D34
+    docs/AUDIT.md:571 (range/compound): records the measured 4-game distribution and its coverage limit, D56–D58
+    docs/AUDIT.md:587 (range/compound): would take ~16–20 h. No 10-random-Brilliant sample exists from current
+    docs/AUDIT.md:599 (range/compound): which are out of this audit's F1–F27 scope by instruction.
+    docs/AUDIT.md:600 (range/compound): 5. **Out of scope by brief**: Step 8 F28–F31, Learn F32–F55, engine
+    docs/AUDIT.md:614 (range/compound): | `589386a` + this docs commit | `docs/PERF.md`, `docs/AUDIT.md`, decisions D1–D34. |
+    docs/AUDIT.md:615 (range/compound): | `536afae`, `f171504` | Item 1: peak-deficit sacrifice rule, alpha-beta quiescence fix, 34 fixtures
+    docs/AUDIT.md:616 (range/compound): | `45cc7f9` | Item 3: remaining UI-thread I/O moved to workers behind the debug UI-thread guard (D38
+    docs/AUDIT.md:617 (range/compound): | `f85b8ae` | Item 4: input→presented latency probe, 10k catalog fixture, lazy catalog rows/batched 
+    docs/AUDIT.md:618 (range/compound): | `5bc1413`, `ae9afd9`, `c56c3dd`, `c8c35d2`, `c3b640b` | Item 5 fixes: premove survival/discard fee
+    docs/DECISIONS.md:3 (range/compound): This session audited the existing Chesstle implementation (spec F1–F27) as a
+    docs/DECISIONS.md:12 (range/compound): (sections 4, 5, 6, 7.1–7.5, 11 and F1–F27) plus `CHECKLIST-STEPS-1-5.md`.
+    docs/DECISIONS.md:40 (range/compound): | D17 | SQLite trace callback bumps a process-wide `DB_MUTATIONS` generation on mutating statements 
+    docs/DECISIONS.md:42 (range/compound): | D19 | The opening explorer sample is mined once on a background thread into `ExplorerIndex`; UI lo
+    docs/DECISIONS.md:45 (range/compound): | D22 | `BoardState` animates a moved piece over 135 ms with cubic ease-out, keyed by `(last_move, p
+    docs/DECISIONS.md:57 (range/compound): | D34 | The real-engine classification audit reports the measured distribution and famous-game outco
+    docs/DECISIONS.md:59 (range/compound): | D36 | Sacrifice rule (brief 1c): peak mover material deficit along the played move's PV (≤16 plies
+    docs/DECISIONS.md:74 (range/compound): | D49 | **Premove survival (adversarial test 1–2).** `BoardState::note_move` clears the queued premo
+    docs/DECISIONS.md:79 (range/compound): | D55 | **10k import memory measurement (adversarial test 15).** The workload runs in a fresh child 
+    docs/PERF.md:81 (range/compound): scans; review open/scroll 1–2 ms UI.
+    docs/PERF.md:120 (range/compound): Instrumentation: `src/perf/latency.rs` (D42–D43). Start = input batch reaches
+[FAIL] pure white surface/text (#FFFFFF): 1
+    src/ui/board.rs:676: Color32::WHITE,
+[FAIL] gradients/glow/sheen helpers: 9
+    src/ui/widgets.rs:47: gradient helper `glow` is not allow-listed
+    src/ui/widgets.rs:82: gradient helper `gradient_mesh` is not allow-listed
+    src/ui/widgets.rs:113: gradient helper `build_gradient_mesh` is not allow-listed
+    src/ui/widgets.rs:120: custom gradient mesh: let mut mesh = egui::Mesh::default();
+    src/ui/widgets.rs:173: gradient helper `paint_glass_gradient` is not allow-listed
+    src/ui/widgets.rs:192: custom gradient mesh: painter.add(egui::Shape::Mesh(mesh));
+    src/ui/widgets.rs:195: gradient helper `paint_button_gradient` is not allow-listed
+    src/ui/widgets.rs:204: custom gradient mesh: painter.add(egui::Shape::Mesh(mesh));
+    src/ui/widgets.rs:874: gradient helper `glass_gradient_meshes_are_cached_by_geometry_and_colours` is not allow-listed
+[PASS] drop-shadow helpers: 0
+[FAIL] tick/check glyph bullets: 1
+    src/review/mod.rs:307: Classification::Excellent => "✓",
+[PASS] sparkle/magic-wand glyphs and copy: 0
+[PASS] hover tween calls: 0
+[FAIL] native window clear_color: 1
+    src/app/mod.rs: eframe::App has no clear_color override
+[FAIL] neon tokens (HSV sat>=0.80 & val>=0.85): 2
+    src/theme/mod.rs:238: RGB(242,140,40) sat=0.835 val=0.949
+    src/review/mod.rs:294: RGB(242,140,40) sat=0.835 val=0.949
+[FAIL] corner radius scale 0/2/4/6/8: 21
+    src/app/shell.rs:88: CornerRadius::same(12) outside scale 0/2/4/6/8
+    src/app/shell.rs:116: CornerRadius::same(12) outside scale 0/2/4/6/8
+    src/app/shell.rs:309: CornerRadius::same(10) outside scale 0/2/4/6/8
+    src/app/shell.rs:312: CornerRadius::same(10) outside scale 0/2/4/6/8
+    src/app/shell.rs:382: CornerRadius::same(10) outside scale 0/2/4/6/8
+    src/app/shell.rs:385: CornerRadius::same(10) outside scale 0/2/4/6/8
+    src/app/shell.rs:444: CornerRadius::same(9) outside scale 0/2/4/6/8
+    src/app/shell.rs:449: CornerRadius::same(9) outside scale 0/2/4/6/8
+    src/app/shell.rs:489: CornerRadius::same(9) outside scale 0/2/4/6/8
+    src/app/shell.rs:637: CornerRadius::same(12) outside scale 0/2/4/6/8
+    src/app/shell.rs:962: CornerRadius::same(1) outside scale 0/2/4/6/8
+    src/app/shell.rs:1044: CornerRadius::same(1) outside scale 0/2/4/6/8
+    src/shortcuts.rs:780: CornerRadius::same(12) outside scale 0/2/4/6/8
+    src/theme/mod.rs:243: theme radius token 12.0 outside scale 0/2/4/6/8
+    src/ui/screens/bot_builder.rs:758: CornerRadius::same(18) outside scale 0/2/4/6/8
+    src/ui/screens/bot_builder.rs:1124: CornerRadius::same(16) outside scale 0/2/4/6/8
+    src/ui/screens/catalog.rs:716: CornerRadius::same(7) outside scale 0/2/4/6/8
+    src/ui/screens/catalog.rs:824: CornerRadius::same(7) outside scale 0/2/4/6/8
+    src/ui/screens/catalog.rs:847: CornerRadius::same(1) outside scale 0/2/4/6/8
+    src/ui/screens/learn.rs:199: CornerRadius::same(3) outside scale 0/2/4/6/8
+    src/ui/widgets.rs:516: CornerRadius::same(11) outside scale 0/2/4/6/8
+
+TOTAL FAILURES: 209
