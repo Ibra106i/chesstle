@@ -20,7 +20,9 @@ use crate::data::analytics::{
     PlatformFilter, RepertoireLine, WeaknessBucket,
 };
 use crate::data::format_date;
+use crate::data::puzzles::ThemeStats;
 use crate::jobs::Job;
+use crate::learn::pathway::PlayerProfileSnapshot;
 use crate::theme::Theme;
 use crate::ui::screens::game_review::ReviewScreen;
 use crate::ui::widgets::{self, ButtonKind};
@@ -131,6 +133,18 @@ pub struct InsightsUi {
     job: Option<Job<Result<AnalyticsData, String>>>,
     job_rev: u64,
     data_rev: u64,
+    // F43/F51: per-theme puzzle accuracy and the stored player profile.
+    theme_stats: Vec<ThemeStats>,
+    player_profile: Option<PlayerProfileSnapshot>,
+    player_recompute_count: i64,
+    extra_job: Option<Job<Result<InsightsExtra, String>>>,
+    extra_key: Option<(u64, i64)>,
+}
+
+struct InsightsExtra {
+    theme_stats: Vec<ThemeStats>,
+    player_profile: Option<PlayerProfileSnapshot>,
+    player_recompute_count: i64,
 }
 
 impl Default for InsightsUi {
@@ -151,6 +165,11 @@ impl Default for InsightsUi {
             job: None,
             job_rev: 0,
             data_rev: 0,
+            theme_stats: Vec::new(),
+            player_profile: None,
+            player_recompute_count: 0,
+            extra_job: None,
+            extra_key: None,
         }
     }
 }
@@ -219,6 +238,52 @@ impl InsightsUi {
         self.loaded = false;
         self.snapshot = None;
         self.snapshot_key = None;
+        self.extra_key = None;
+    }
+
+    /// Load per-theme puzzle accuracy and the stored player profile on a
+    /// worker whenever stored data or the profile changes.
+    pub fn ensure_extra(&mut self, app: &mut App) {
+        if self.extra_job.is_some() {
+            return;
+        }
+        let rev = crate::data::mutation_generation();
+        let key = (rev, app.active_profile);
+        if self.extra_key == Some(key) {
+            return;
+        }
+        self.extra_key = Some(key);
+        let profile = app.active_profile;
+        let job = app.db_job(move |db| {
+            let theme_stats = db
+                .puzzle_theme_stats(profile)
+                .map_err(|e| format!("Could not read puzzle theme accuracy: {e}"))?;
+            let player_profile = db
+                .player_profile_snapshot(profile)
+                .map_err(|e| format!("Could not read the player profile: {e}"))?;
+            let player_recompute_count = db.player_profile_recompute_count(profile).unwrap_or(0);
+            Ok(InsightsExtra {
+                theme_stats,
+                player_profile,
+                player_recompute_count,
+            })
+        });
+        self.extra_job = Some(job);
+    }
+
+    pub fn poll_extra(&mut self) {
+        let Some(job) = self.extra_job.as_mut() else {
+            return;
+        };
+        let Some(result) = job.poll() else {
+            return;
+        };
+        self.extra_job = None;
+        if let Ok(extra) = result {
+            self.theme_stats = extra.theme_stats;
+            self.player_profile = extra.player_profile;
+            self.player_recompute_count = extra.player_recompute_count;
+        }
     }
 
     pub fn current_range(&self, now: i64) -> Result<crate::data::analytics::DateRange, String> {
@@ -297,7 +362,11 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     state.poll_io();
     state.ensure_loaded(app);
     state.poll_io();
+    state.poll_extra();
+    state.ensure_extra(app);
+    state.poll_extra();
 
+    let mut reprofile = false;
     page_header(
         ui,
         &theme,
@@ -310,6 +379,9 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                 &format!("Profile: {profile_name}"),
                 theme.text_dim.c(),
             );
+            if widgets::button(ui, &theme, "Re-profile", ButtonKind::Secondary).clicked() {
+                reprofile = true;
+            }
         },
     );
 
@@ -359,9 +431,25 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     } else if let Some(snapshot) = state.snapshot.as_ref() {
         if snapshot.games_total == 0 {
             draw_empty_state(ui, &theme, &state);
+            ui.add_space(widgets::GAP);
+            draw_player_profile_card(
+                ui,
+                &theme,
+                state.player_profile.as_ref(),
+                state.player_recompute_count,
+            );
+            ui.add_space(widgets::GAP);
+            draw_puzzle_theme_card(ui, &theme, &state.theme_stats);
         } else {
             let mut side_white = state.repertoire_white;
             draw_practice_card(ui, &theme, snapshot, &mut practice_request);
+            ui.add_space(widgets::GAP);
+            draw_player_profile_card(
+                ui,
+                &theme,
+                state.player_profile.as_ref(),
+                state.player_recompute_count,
+            );
             ui.add_space(widgets::GAP);
             draw_overview(ui, &theme, snapshot);
             ui.add_space(widgets::GAP);
@@ -375,6 +463,8 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
             ui.add_space(widgets::GAP);
             draw_phase_accuracy(ui, &theme, snapshot);
             ui.add_space(widgets::GAP);
+            draw_puzzle_theme_card(ui, &theme, &state.theme_stats);
+            ui.add_space(widgets::GAP);
             draw_weakness_report(ui, &theme, snapshot, &mut open_review);
             ui.add_space(widgets::GAP);
             draw_repertoire(ui, &theme, snapshot, &mut side_white, &mut open_review);
@@ -387,12 +477,208 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         app.insights.retry();
         app.ctx.request_repaint();
     }
+    if reprofile {
+        app.schedule_profile_recompute(true);
+        app.toast("Re-profiling your games and pathway.", false);
+    }
     if let Some((game_id, ply)) = open_review {
         open_source(app, ui.ctx(), game_id, ply);
     }
     if let Some(request) = practice_request {
         start_mistake_practice(app, ui.ctx(), request);
     }
+}
+
+/// F51 player profile snapshot card: rating band, openings and the stored
+/// time-trouble and first-mistake summary.
+fn draw_player_profile_card(
+    ui: &mut Ui,
+    theme: &Theme,
+    profile: Option<&PlayerProfileSnapshot>,
+    recompute_count: i64,
+) {
+    widgets::card(ui, theme, 18.0, |ui| {
+        widgets::section_label(ui, theme, "Player profile");
+        ui.add_space(6.0);
+        let Some(profile) = profile else {
+            ui.label(
+                RichText::new(
+                    "No player profile yet. Review a game, then press Re-profile to build your snapshot and pathway.",
+                )
+                .font(FontId::proportional(12.5))
+                .color(theme.text_dim.c()),
+            );
+            return;
+        };
+        ui.horizontal_wrapped(|ui| {
+            widgets::chip(
+                ui,
+                theme,
+                &format!("Band {}", profile.rating_band),
+                theme.accent.c(),
+            );
+            widgets::chip(
+                ui,
+                theme,
+                &format!("{} reviewed games", profile.reviewed_games),
+                theme.text_dim.c(),
+            );
+            if recompute_count > 0 {
+                widgets::chip(
+                    ui,
+                    theme,
+                    &format!("{} rebuilds", recompute_count),
+                    theme.text_dim.c(),
+                );
+            }
+        });
+        ui.add_space(8.0);
+        let theory = profile
+            .first_theory_exit
+            .clone()
+            .unwrap_or_else(|| "No move left theory yet.".into());
+        let drop = profile
+            .first_big_drop
+            .clone()
+            .unwrap_or_else(|| "No big evaluation drop recorded yet.".into());
+        ui.label(
+            RichText::new(format!("First move out of theory: {theory}"))
+                .font(FontId::proportional(12.0))
+                .color(theme.text.c()),
+        );
+        ui.label(
+            RichText::new(format!("First big evaluation drop: {drop}"))
+                .font(FontId::proportional(12.0))
+                .color(theme.text.c()),
+        );
+        let tt = &profile.time_trouble;
+        let time_text = if tt.timeout_games == 0 && tt.theme_moves == 0 {
+            "No time-trouble moments recorded in reviewed games.".to_string()
+        } else {
+            format!(
+                "Time trouble: {} moves under pressure, {} timeouts in {} games, {} lost, average {:.2} win loss, score {}.",
+                tt.theme_moves,
+                tt.timeout_games,
+                tt.timeout_losses.max(tt.timeout_games),
+                tt.timeout_losses,
+                tt.average_win_loss,
+                tt.score_percent
+                    .map(|s| format!("{s:.0}%"))
+                    .unwrap_or_else(|| "not recorded".into()),
+            )
+        };
+        ui.label(
+            RichText::new(time_text)
+                .font(FontId::proportional(12.0))
+                .color(theme.text_dim.c()),
+        );
+        ui.add_space(6.0);
+        let mut phases = Vec::new();
+        if let Some(a) = profile.accuracy_opening {
+            phases.push(format!("opening {a:.1}%"));
+        }
+        if let Some(a) = profile.accuracy_middlegame {
+            phases.push(format!("middlegame {a:.1}%"));
+        }
+        if let Some(a) = profile.accuracy_endgame {
+            phases.push(format!("endgame {a:.1}%"));
+        }
+        if !phases.is_empty() {
+            ui.label(
+                RichText::new(format!("Accuracy by phase: {}", phases.join(", ")))
+                    .font(fonts::mono(11.0))
+                    .color(theme.text_dim.c()),
+            );
+        }
+        if !profile.openings_white.is_empty() || !profile.openings_black.is_empty() {
+            ui.add_space(6.0);
+            let mut lines = Vec::new();
+            for side in [
+                ("White", &profile.openings_white),
+                ("Black", &profile.openings_black),
+            ] {
+                for row in side.1 {
+                    lines.push(format!(
+                        "{} {}: {} games, score {}, accuracy {}, theory exit {}, evaluation drop {}",
+                        side.0,
+                        row.opening,
+                        row.games,
+                        row.score_percent
+                            .map(|s| format!("{s:.0}%"))
+                            .unwrap_or_else(|| "not recorded".into()),
+                        row.accuracy
+                            .map(|s| format!("{s:.1}%"))
+                            .unwrap_or_else(|| "not recorded".into()),
+                        row.theory_exit.as_deref().unwrap_or("none"),
+                        row.evaluation_fall.as_deref().unwrap_or("none"),
+                    ));
+                }
+            }
+            for line in lines.into_iter().take(4) {
+                ui.label(
+                    RichText::new(line)
+                        .font(fonts::mono(10.5))
+                        .color(theme.text_dim.c()),
+                );
+            }
+        }
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new(
+                "The profile rebuilds after each sync and every 10 newly reviewed games. Re-profile rebuilds it now; pinned and skipped pathway steps survive.",
+            )
+            .font(FontId::proportional(11.0))
+            .color(theme.text_dim.c()),
+        );
+    });
+}
+
+/// F43 theme accuracy card shared with the Puzzles screen.
+fn draw_puzzle_theme_card(ui: &mut Ui, theme: &Theme, rows: &[ThemeStats]) {
+    widgets::card(ui, theme, 18.0, |ui| {
+        widgets::section_label(ui, theme, "Puzzle accuracy by theme");
+        ui.add_space(6.0);
+        if rows.is_empty() {
+            ui.label(
+                RichText::new(
+                    "No puzzle attempts yet. Solve puzzles in Puzzles to build theme accuracy, which feeds weakness scoring.",
+                )
+                .font(FontId::proportional(12.0))
+                .color(theme.text_dim.c()),
+            );
+            return;
+        }
+        let shown = rows.len().min(16);
+        egui::Grid::new("insights-puzzle-theme-table")
+            .num_columns(4)
+            .spacing([16.0, 6.0])
+            .show(ui, |ui| {
+                table_header(ui, theme, "Theme");
+                table_header(ui, theme, "Attempts");
+                table_header(ui, theme, "Solved");
+                table_header(ui, theme, "Accuracy");
+                ui.end_row();
+                for row in &rows[..shown] {
+                    table_cell(ui, theme, &row.theme);
+                    table_cell(ui, theme, &row.attempts.to_string());
+                    table_cell(ui, theme, &row.solved.to_string());
+                    table_cell(ui, theme, &accuracy_label(row.accuracy()));
+                    ui.end_row();
+                }
+            });
+        if rows.len() > shown {
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(format!(
+                    "Showing the {} most attempted of {} themes.",
+                    shown,
+                    rows.len()
+                ))
+                .font(FontId::proportional(11.0))
+                .color(theme.text_dim.c()),
+            );
+        }
+    });
 }
 
 fn draw_empty_state(ui: &mut Ui, theme: &Theme, state: &InsightsUi) {
@@ -1757,6 +2043,7 @@ mod tests {
                 best_move: Some("e2e4"),
                 comment: None,
                 themes: None,
+                alternatives: None,
             },
             ReviewMoveInput {
                 ply: 1,
@@ -1769,6 +2056,7 @@ mod tests {
                 best_move: Some("e7e5"),
                 comment: None,
                 themes: None,
+                alternatives: None,
             },
             ReviewMoveInput {
                 ply: 2,
@@ -1781,6 +2069,7 @@ mod tests {
                 best_move: Some("e2e4"),
                 comment: Some("Weak king"),
                 themes: Some("weak_king"),
+                alternatives: None,
             },
             ReviewMoveInput {
                 ply: 3,
@@ -1793,6 +2082,7 @@ mod tests {
                 best_move: Some("d8h4"),
                 comment: None,
                 themes: None,
+                alternatives: None,
             },
         ];
         let input = ReviewInput {
