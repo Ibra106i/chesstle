@@ -13,6 +13,7 @@ use anyhow::{Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 
 pub mod analytics;
+pub mod puzzles;
 pub mod bots;
 pub mod calibration;
 pub mod catalog;

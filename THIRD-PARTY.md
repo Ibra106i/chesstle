@@ -33,6 +33,23 @@ directory, so they ship with every source release and installer.
 - The SVGs are embedded in the binary with `include_str!` and rasterised at
   runtime by resvg; no artwork is fetched at run time.
 
+## Puzzle data
+
+No puzzle rows are bundled with the application. The Puzzles screen imports a
+puzzle CSV that the user supplies, using the column format of the Lichess puzzle
+database (PuzzleId, FEN, Moves, Rating, RatingDeviation, Popularity, NbPlays,
+Themes, GameUrl, OpeningTags).
+
+- Source: Lichess open puzzle database, https://database.lichess.org/#puzzles
+- Licence: CC0 1.0 public domain dedication (the export is published as CC0)
+- Date checked: 2026-12-17
+- Build script: none, because nothing is downloaded or committed at build time.
+  The importer parses whatever file the user opens and stores it in the local
+  database; no data leaves the machine.
+
+Demo screenshots and tests use three clearly labelled sample rows generated in
+`src/data/demo.rs` and inline CSV fixtures, not Lichess content.
+
 ## Rust crates
 
 Every crate compiled into the binary is declared in `Cargo.toml` with its

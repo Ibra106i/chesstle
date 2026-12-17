@@ -652,6 +652,24 @@ Honest limits:
 - Steps 9 to 12 (F32 to F55) were not included in `PROMPT-BUNDLE.txt` and were
   not implemented or guessed.
 
+## Phase 3 status: Steps 9 to 12 (F32–F55)
+
+Started 2026-12-17 under the Phase 3 rules recorded as D86. The feature text for
+Steps 9 to 12 is not present anywhere in the workspace, so no F32 to F55
+behavior, scoring rule or screen layout has been implemented or inferred.
+`docs/STEPS.md` records the missing-input marker and the per-step ledger.
+
+| Package | Status | Evidence |
+|---|---|---|
+| WP5 puzzle bank and attempt storage | DONE | `src/data/puzzles.rs`, 7 unit tests, D87 |
+| WP6 to WP9 puzzle trainer, training, courses, pathway | NOT STARTED | Blocked on the missing specification text |
+
+WP5 added the first Phase 3 code: parsing the published puzzle CSV, writing the
+existing `puzzles` table in bounded transactions, reading puzzles back through
+the rating and theme indexes, and recording per-profile attempts and theme
+totals with isolation tests. It introduces no UI, no rating algorithm and no new
+table, so nothing beyond the schema contract is claimed.
+
 ## Fix commits (baseline `82b6de9` to HEAD)
 
 | Commit | Change |

@@ -1,6 +1,7 @@
 # Chesstle implementation plan: remaining phases
 
-Status: Step 8 complete. Baseline commit `e6cd06b` had 420 tests passing;
+Status: Step 8 complete; Phase 3 started (WP5 puzzle bank only, feature text for
+Steps 9 to 12 still absent). Baseline commit `e6cd06b` had 420 tests passing;
 at the WP4 verification commit `cargo test --bin chess-trainer` reports 441
 passed, 0 failed, 0 ignored, `cargo clippy --all-targets -- -D warnings` is
 clean, `python3 scripts/design_lint.py` exits 0 with total failures 0, and the
@@ -25,7 +26,7 @@ This document is the single plan for the remaining work. It covers Step 8/12
 | Game Catalog addendum | catalog, one account per platform | Complete |
 | Design pass | patterns 1 to 20, lint gate, Terms, Privacy | Complete |
 | Step 8/12 | F28 to F31, Screen 6 | Complete (D81 to D85), 441 tests passing |
-| Steps 9 to 12 | F32 to F55 (puzzles, training, courses, pathway, mistake puzzles) | Blocked on missing spec text |
+| Steps 9 to 12 | F32 to F55 (puzzles, training, courses, pathway, mistake puzzles) | WP5 puzzle bank done; feature text missing |
 
 `PROMPT-BUNDLE.txt` ends at the Step 8 acceptance criteria and explicitly notes
 that Steps 9 to 12 were not supplied. The route shells for Puzzles, Training,
@@ -286,16 +287,29 @@ and its honest limits.
 | Accessibility and keyboard | WP3 standard widgets, chart summaries and tables | Focus/keyboard tests where headless egui supports them; manual note |
 | Design gate and docs | all packages plus WP4 | design_lint exit 0, clippy clean, 441 tests passing, D81 to D85 |
 
-## 6. Phase 3 reserve: Steps 9 to 12 (F32 to F55)
+## 6. Phase 3: Steps 9 to 12 (F32 to F55)
 
-Not planned in detail because the specification text is missing from
-`PROMPT-BUNDLE.txt`. Known anchors only: Puzzles shell references F32, F33,
-F43 in Steps 10 and 12; Training shell references F39 to F41, F34, F45 in
-Steps 9 and 10; Pathway Map references F51 to F55 in Step 11, with F54 as the
-personalised mistake-puzzle consumer of the F31 request. When the owner
-supplies Steps 9 to 12, append a full work package breakdown here before any
-implementation begins. The interfaces from section 2.6 are the only Phase 3
-contract created ahead of that text.
+Status: started. `PROMPT-BUNDLE.txt` still ends at the Step 8 acceptance
+criteria, so the feature text for Steps 9 to 12 is not available; `docs/STEPS.md`
+records the exact missing-input marker. Phase 3 work is therefore limited to
+what the existing schema and route copy already fix, and no scoring rule,
+screen layout or acceptance criterion for F32 to F55 is invented.
+
+Work packages:
+
+| WP | Scope | Status |
+| --- | --- | --- |
+| WP5 Puzzle bank and attempt storage | `src/data/puzzles.rs`: parse the published puzzle CSV, write the existing `puzzles` table in bounded batches, read back by id and by rating/theme index without loading the bank, record per-profile `puzzle_attempts` and fold them into `puzzle_stats` per theme, with profile isolation tests. No rating algorithm and no UI. | Done (D87) |
+| WP6 Puzzle trainer interface (F32, F33) | Solving flow, board interaction, theme practice, per-profile ratings and streaks. | Blocked: needs the Step 9 or 10 text that defines what counts as solved, the scoring rule and the screen layout |
+| WP7 Training (F34 to F41) | Repertoire drill, line trainer, tablebase endgame exercises using `repertoires`, `repertoire_lines`. | Blocked: same |
+| WP8 Courses (F42, F47) | `.course` archive format, lesson playback and progress using `courses`, `lessons`, `lesson_progress`. | Blocked: same |
+| WP9 Pathway and mistake puzzles (F51 to F55) | Dependency graph over `pathway_nodes`, `pathway_edges`; F54 consumes the Step 8 `MistakePracticeRequest`. | Blocked: same |
+
+WP5 is the only package that can be built without inventing behavior: every
+column it writes already exists in schema V1, the puzzle format is the published
+Lichess format with its own semantics, and the route copy already states that
+the set is imported into the `puzzles` table. It lands with tests and without
+touching any screen.
 
 ## 7. Risks and honest limits
 
