@@ -11,6 +11,10 @@ path = "tools/build_opening_pack.rs"
 name = "verify_endgames"
 path = "tools/verify_endgames.rs"
 
+[[bin]]
+name = "build_puzzle_pack"
+path = "tools/build_puzzle_pack.rs"
+
 [dependencies]
 anyhow = "1.0.105"
 directories = "6.0.0"

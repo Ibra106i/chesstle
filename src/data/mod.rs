@@ -19,16 +19,95 @@ pub mod catalog;
 pub mod courses;
 pub(crate) mod demo;
 pub mod openings;
+pub mod pathway;
 pub mod puzzles;
 pub(crate) use demo::prepare_harness;
 pub mod ladder;
 pub mod library;
+pub mod mistakes;
 pub mod ratings;
 
 pub use ratings::RatingCurve;
 
 /// Schema version applied by [`Db::migrate`]. Bump alongside a new step.
-pub const SCHEMA_VERSION: i64 = 10;
+pub const SCHEMA_VERSION: i64 = 11;
+
+/// Step 11 schema: puzzle pack metadata, personal puzzle rating and band
+/// mastery, personalised mistake puzzles with SRS state, MultiPV alternatives
+/// on review moves, and stable pathway node identity.
+///
+/// Every user-owned table carries `profile_id`; `pathway_edges` is isolated
+/// through its parent and child rows in `pathway_nodes`.
+const V11: &str = r#"
+ALTER TABLE puzzles ADD COLUMN rating_deviation INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE puzzles ADD COLUMN opening_tags TEXT NOT NULL DEFAULT '';
+
+ALTER TABLE puzzle_attempts ADD COLUMN attempted_move TEXT;
+ALTER TABLE puzzle_attempts ADD COLUMN source TEXT NOT NULL DEFAULT 'standard';
+CREATE INDEX IF NOT EXISTS idx_attempts_profile_puzzle
+    ON puzzle_attempts (profile_id, puzzle_id, attempted_at);
+
+ALTER TABLE review_moves ADD COLUMN alternatives TEXT;
+
+CREATE TABLE IF NOT EXISTS puzzle_profile (
+    profile_id INTEGER PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+    rating INTEGER NOT NULL DEFAULT 1500,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    solved INTEGER NOT NULL DEFAULT 0,
+    streak INTEGER NOT NULL DEFAULT 0,
+    best_streak INTEGER NOT NULL DEFAULT 0,
+    theme_accuracy_json TEXT NOT NULL DEFAULT '{}',
+    updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS puzzle_band_mastery (
+    profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    theme TEXT NOT NULL,
+    band INTEGER NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    solved INTEGER NOT NULL DEFAULT 0,
+    recent_json TEXT NOT NULL DEFAULT '[]',
+    mastered INTEGER NOT NULL DEFAULT 0,
+    mastered_at INTEGER,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (profile_id, theme, band)
+);
+
+CREATE TABLE IF NOT EXISTS mistake_puzzles (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    source_game_id INTEGER NOT NULL,
+    source_ply INTEGER NOT NULL,
+    source_date INTEGER,
+    fen TEXT NOT NULL,
+    solution_move TEXT NOT NULL,
+    accepted_json TEXT NOT NULL DEFAULT '[]',
+    rating INTEGER NOT NULL DEFAULT 1500,
+    themes TEXT NOT NULL DEFAULT '',
+    position_hash TEXT NOT NULL,
+    ease REAL NOT NULL DEFAULT 2.5,
+    interval_days INTEGER NOT NULL DEFAULT 0,
+    due_at INTEGER,
+    state TEXT NOT NULL DEFAULT 'new',
+    reviews INTEGER NOT NULL DEFAULT 0,
+    lapses INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    UNIQUE (profile_id, position_hash)
+);
+CREATE INDEX IF NOT EXISTS idx_mistake_puzzles_profile_due
+    ON mistake_puzzles (profile_id, due_at);
+
+ALTER TABLE pathway_nodes ADD COLUMN source_key TEXT NOT NULL DEFAULT '';
+ALTER TABLE pathway_nodes ADD COLUMN layer INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE pathway_nodes ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_pathway_nodes_source
+    ON pathway_nodes (profile_id, source_key) WHERE source_key <> '';
+CREATE INDEX IF NOT EXISTS idx_pathway_edges_child ON pathway_edges (child);
+
+ALTER TABLE player_profile ADD COLUMN reviewed_games INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE player_profile ADD COLUMN recompute_count INTEGER NOT NULL DEFAULT 0;
+"#;
 
 /// Step 9 schema: opening library, offline tree pack, repertoire SRS state
 /// and the coach's cached opening evaluations.
@@ -319,6 +398,9 @@ impl Db {
         }
         if version < 10 {
             tx.execute_batch(V10)?;
+        }
+        if version < 11 {
+            tx.execute_batch(V11)?;
         }
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;
@@ -630,8 +712,8 @@ impl Db {
             let mut stmt = tx.prepare(
                 "INSERT INTO review_moves
                     (review_id, ply, san, classification, cp_before, cp_after,
-                     win_loss, accuracy, best_move, comment, themes)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                     win_loss, accuracy, best_move, comment, themes, alternatives)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             )?;
             for m in &review.moves {
                 stmt.execute(params![
@@ -646,6 +728,7 @@ impl Db {
                     m.best_move,
                     m.comment,
                     m.themes,
+                    m.alternatives,
                 ])?;
             }
         }
@@ -658,7 +741,8 @@ impl Db {
     pub fn review_moves(&self, profile_id: i64, review_id: i64) -> Result<Vec<StoredReviewMove>> {
         let mut stmt = self.conn.prepare(
             "SELECT m.ply, m.san, m.classification, m.cp_before, m.cp_after,
-                    m.win_loss, m.accuracy, m.best_move, m.comment, m.themes
+                    m.win_loss, m.accuracy, m.best_move, m.comment, m.themes,
+                    m.alternatives
              FROM review_moves m
              JOIN reviews r ON r.id = m.review_id
              JOIN games g ON g.id = r.game_id
@@ -668,6 +752,7 @@ impl Db {
         let rows = stmt
             .query_map(params![profile_id, review_id], |r| {
                 let stored_themes: Option<String> = r.get(9)?;
+                let stored_alternatives: Option<String> = r.get(10)?;
                 Ok(StoredReviewMove {
                     ply: r.get::<_, i64>(0)? as usize,
                     san: r.get(1)?,
@@ -679,6 +764,7 @@ impl Db {
                     best_move: r.get(7)?,
                     comment: r.get(8)?,
                     themes: parse_themes(stored_themes.as_deref()),
+                    alternatives: parse_alternatives(stored_alternatives.as_deref()),
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -920,6 +1006,31 @@ impl GameRow {
     }
 }
 
+/// One MultiPV alternative stored on a reviewed move: the move in UCI and
+/// the expected score for the mover before the move, 0.0–1.0.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ReviewAlternative {
+    pub uci: String,
+    pub win: f64,
+}
+
+/// Serialize alternatives for the `review_moves.alternatives` column.
+pub fn encode_alternatives(alternatives: &[ReviewAlternative]) -> Option<String> {
+    if alternatives.is_empty() {
+        return None;
+    }
+    serde_json::to_string(alternatives).ok()
+}
+
+/// Parse the stored alternatives JSON. Invalid or absent values yield an
+/// empty list so old rows fall back to the best move alone.
+pub fn parse_alternatives(raw: Option<&str>) -> Vec<ReviewAlternative> {
+    let Some(raw) = raw.map(str::trim).filter(|r| !r.is_empty()) else {
+        return Vec::new();
+    };
+    serde_json::from_str(raw).unwrap_or_default()
+}
+
 /// A game about to be written to the database.
 /// One move as a review stores it.
 #[derive(Clone, Debug, PartialEq)]
@@ -938,6 +1049,9 @@ pub struct StoredReviewMove {
     /// Structured themes the coach detected when this move was graded.
     /// Empty for reviews stored before schema V7, which had no themes column.
     pub themes: Vec<crate::review::commentary::Theme>,
+    /// MultiPV alternatives stored when this move was graded. Empty for
+    /// reviews stored before schema V11.
+    pub alternatives: Vec<ReviewAlternative>,
 }
 
 /// Parse the comma-separated theme keys stored on a review move.
@@ -995,6 +1109,8 @@ pub struct ReviewMoveInput<'a> {
     pub comment: Option<&'a str>,
     /// Comma-separated theme keys from the coach's structured observations.
     pub themes: Option<&'a str>,
+    /// JSON list of MultiPV alternatives (`ReviewAlternative`).
+    pub alternatives: Option<&'a str>,
 }
 
 /// A complete pass over one game: the identity of the analysis plus its moves.
@@ -1784,6 +1900,7 @@ mod tests {
                 best_move: Some("Stockfish played e4"),
                 comment: Some("White played e4."),
                 themes: Some("hanging_piece,fork"),
+                alternatives: None,
             },
             ReviewMoveInput {
                 ply: 1,
@@ -1796,6 +1913,7 @@ mod tests {
                 best_move: None,
                 comment: None,
                 themes: None,
+                alternatives: None,
             },
         ]);
         let review = db.save_review(profile, game, &pass).unwrap();
@@ -1838,6 +1956,7 @@ mod tests {
             best_move: None,
             comment: None,
             themes: Some("weak_king"),
+            alternatives: None,
         }]);
         let first = db.save_review(profile, game, &one).unwrap();
         assert_eq!(
@@ -1857,6 +1976,7 @@ mod tests {
                 best_move: None,
                 comment: None,
                 themes: Some("fork"),
+                alternatives: None,
             },
             ReviewMoveInput {
                 ply: 1,
@@ -1869,6 +1989,7 @@ mod tests {
                 best_move: None,
                 comment: None,
                 themes: None,
+                alternatives: None,
             },
         ]);
         two.depth = Some(21);
@@ -2030,6 +2151,7 @@ mod tests {
             best_move: None,
             comment: None,
             themes: Some("pin,skewer,unknown_theme"),
+            alternatives: None,
         }]);
         let id = db.save_review(1, game, &review).unwrap();
         let stored = db.review_moves(1, id).unwrap();
