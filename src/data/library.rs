@@ -1406,6 +1406,14 @@ mod tests {
                  DROP TABLE opening_pack_positions;
                  DROP TABLE opening_pack_moves;
                  DROP TABLE opening_eval_cache;
+                 DROP TABLE course_drafts;
+                 DROP INDEX idx_lessons_course_key;
+                 ALTER TABLE courses DROP COLUMN language;
+                 ALTER TABLE courses DROP COLUMN created;
+                 ALTER TABLE courses DROP COLUMN description;
+                 ALTER TABLE courses DROP COLUMN content_hash;
+                 ALTER TABLE lessons DROP COLUMN lesson_key;
+                 ALTER TABLE lesson_progress DROP COLUMN resume_step;
                  ALTER TABLE lesson_progress DROP COLUMN ease;
                  ALTER TABLE lesson_progress DROP COLUMN interval_days;
                  ALTER TABLE lesson_progress DROP COLUMN due_at;

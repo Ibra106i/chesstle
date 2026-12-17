@@ -16,6 +16,7 @@ pub mod analytics;
 pub mod bots;
 pub mod calibration;
 pub mod catalog;
+pub mod courses;
 pub(crate) mod demo;
 pub mod openings;
 pub mod puzzles;
@@ -27,7 +28,7 @@ pub mod ratings;
 pub use ratings::RatingCurve;
 
 /// Schema version applied by [`Db::migrate`]. Bump alongside a new step.
-pub const SCHEMA_VERSION: i64 = 8;
+pub const SCHEMA_VERSION: i64 = 10;
 
 /// Step 9 schema: opening library, offline tree pack, repertoire SRS state
 /// and the coach's cached opening evaluations.
@@ -36,6 +37,32 @@ pub const SCHEMA_VERSION: i64 = 8;
 /// `opening_eval_cache`) hold no user data. The user-owned SRS columns live on
 /// `lesson_progress` and `repertoire_lines`, whose rows already cascade from a
 /// profile through their parent tables.
+/// Step 10 schema: lesson identity for version upgrades, course metadata
+/// and author drafts. Progress still lives in `lesson_progress` and joins a
+/// lesson id, so updating a lesson in place keeps what the learner finished.
+const V10: &str = r#"
+ALTER TABLE lesson_progress ADD COLUMN resume_step INTEGER NOT NULL DEFAULT 0;
+"#;
+
+const V9: &str = r#"
+ALTER TABLE courses ADD COLUMN language TEXT NOT NULL DEFAULT 'en';
+ALTER TABLE courses ADD COLUMN created TEXT NOT NULL DEFAULT '';
+ALTER TABLE courses ADD COLUMN description TEXT NOT NULL DEFAULT '';
+ALTER TABLE courses ADD COLUMN content_hash TEXT NOT NULL DEFAULT '';
+
+ALTER TABLE lessons ADD COLUMN lesson_key TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS idx_lessons_course_key ON lessons(course_id, lesson_key);
+
+CREATE TABLE IF NOT EXISTS course_drafts (
+    profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    slug TEXT NOT NULL,
+    title TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    payload_json TEXT NOT NULL,
+    PRIMARY KEY (profile_id, slug)
+);
+"#;
+
 const V8: &str = r#"
 ALTER TABLE lesson_progress ADD COLUMN ease REAL NOT NULL DEFAULT 2.5;
 ALTER TABLE lesson_progress ADD COLUMN interval_days INTEGER NOT NULL DEFAULT 0;
@@ -286,6 +313,12 @@ impl Db {
         }
         if version < 8 {
             tx.execute_batch(V8)?;
+        }
+        if version < 9 {
+            tx.execute_batch(V9)?;
+        }
+        if version < 10 {
+            tx.execute_batch(V10)?;
         }
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;
@@ -826,19 +859,6 @@ impl Db {
                 "SELECT COUNT(*) FROM courses WHERE profile_id = ?1",
                 params![profile_id],
                 |r| r.get(0),
-            )?)
-        })
-    }
-
-    /// (total nodes, completed nodes) for the pathway summary.
-    pub fn pathway_counts(&self, profile_id: i64) -> Result<(i64, i64)> {
-        self.cached(("pathway_counts", profile_id, 0), |conn| {
-            Ok(conn.query_row(
-                "SELECT COUNT(*),
-                        COALESCE(SUM(CASE WHEN state = 'completed' THEN 1 ELSE 0 END), 0)
-                 FROM pathway_nodes WHERE profile_id = ?1",
-                params![profile_id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
             )?)
         })
     }
