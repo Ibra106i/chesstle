@@ -1303,6 +1303,7 @@ fn profiles_cannot_read_each_others_reviews_ratings_or_queue() {
                     best_move: Some("e2e4"),
                     comment: Some("ok"),
                     themes: None,
+                    alternatives: None,
                 }],
             },
         )
@@ -1450,4 +1451,582 @@ fn ten_thousand_streamed_games_import_with_flat_memory() {
     for suffix in ["", "-wal", "-shm"] {
         let _ = std::fs::remove_file(format!("{}{suffix}", base.display()));
     }
+}
+
+// ---------------------------------------------------------------------------
+// 16. Step 11: puzzle packs, mistake puzzles and pathway regeneration
+// ---------------------------------------------------------------------------
+
+fn adv_step11_path(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("chesstle-adv-step11-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("create scratch dir");
+    dir.join(name)
+}
+
+fn write_pack_fixture(path: &std::path::Path, label: &str, rows: &[(&str, &str, &str, i64, &str)]) {
+    let _ = std::fs::remove_file(path);
+    let conn = rusqlite::Connection::open(path).expect("open pack fixture");
+    conn.execute_batch(
+        "CREATE TABLE puzzles (
+            id TEXT PRIMARY KEY,
+            fen TEXT NOT NULL,
+            moves TEXT NOT NULL,
+            rating INTEGER NOT NULL,
+            themes TEXT NOT NULL,
+            game_url TEXT,
+            popularity INTEGER,
+            rating_deviation INTEGER NOT NULL DEFAULT 0,
+            opening_tags TEXT NOT NULL DEFAULT ''
+        );
+        CREATE TABLE puzzle_pack_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
+    )
+    .expect("pack schema");
+    for (id, fen, moves, rating, themes) in rows {
+        conn.execute(
+            "INSERT OR REPLACE INTO puzzles
+                (id, fen, moves, rating, themes, game_url, popularity, rating_deviation, opening_tags)
+             VALUES (?1, ?2, ?3, ?4, ?5, NULL, 90, 60, '')",
+            rusqlite::params![id, fen, moves, rating, themes],
+        )
+        .expect("insert pack row");
+    }
+    let meta = [
+        ("version", "1".to_string()),
+        ("label", label.to_string()),
+        ("source", "adversarial.csv".to_string()),
+        ("built_at", "2026-12-17".to_string()),
+        ("rows", rows.len().to_string()),
+        ("matched", rows.len().to_string()),
+        ("limit", rows.len().to_string()),
+        ("min_popularity", "80".to_string()),
+        ("min_plays", "100".to_string()),
+        ("max_deviation", "90".to_string()),
+        ("strategy", "test".to_string()),
+    ];
+    for (key, value) in meta {
+        conn.execute(
+            "INSERT INTO puzzle_pack_meta (key, value) VALUES (?1, ?2)",
+            rusqlite::params![key, value],
+        )
+        .expect("insert pack meta");
+    }
+}
+
+#[test]
+fn puzzle_pack_import_rejects_hostile_files_and_scopes_attempts() {
+    use crate::data::puzzles::{MasteryConfig, PuzzleQuery, import_pack_into, read_pack_meta};
+
+    let db = Db::open_in_memory().unwrap();
+    let profile_a = db.create_profile("Pack A", "").unwrap();
+    let profile_b = db.create_profile("Pack B", "").unwrap();
+
+    let missing = adv_step11_path("missing.sqlite");
+    let _ = std::fs::remove_file(&missing);
+    let garbage = adv_step11_path("garbage.sqlite");
+    std::fs::write(&garbage, b"this is not a sqlite database").unwrap();
+    let schema_only = adv_step11_path("no-meta.sqlite");
+    let _ = std::fs::remove_file(&schema_only);
+    {
+        let conn = rusqlite::Connection::open(&schema_only).unwrap();
+        conn.execute_batch("CREATE TABLE puzzles (id TEXT PRIMARY KEY);")
+            .unwrap();
+    }
+    let valid = adv_step11_path("valid.sqlite");
+    let fen = "4k3/8/8/8/8/8/4P3/4K3 w - - 0 1";
+    write_pack_fixture(
+        &valid,
+        "SAMPLE adversarial.csv",
+        &[
+            ("packA", fen, "e2e4 e8e7 e4e5", 1500, "fork mate"),
+            ("packB", fen, "e2e4 e8e7 e4e5", 1500, "pin"),
+        ],
+    );
+    let valid_bytes = std::fs::read(&valid).unwrap();
+    let truncated = adv_step11_path("truncated.sqlite");
+    std::fs::write(&truncated, &valid_bytes[..100]).unwrap();
+
+    let _guard = crate::ui_thread::suspend_ui_thread();
+    for bad in [&missing, &garbage, &schema_only, &truncated] {
+        assert!(
+            read_pack_meta(bad).is_err(),
+            "hostile file must not parse as a pack: {}",
+            bad.display()
+        );
+        let before = db.puzzle_count().unwrap();
+        assert!(
+            import_pack_into(&db, bad, |_, _| {}).is_err(),
+            "hostile pack must be rejected: {}",
+            bad.display()
+        );
+        assert_eq!(
+            db.puzzle_count().unwrap(),
+            before,
+            "a rejected pack changed the bank: {}",
+            bad.display()
+        );
+    }
+    assert_eq!(db.puzzle_count().unwrap(), 0);
+
+    let meta = read_pack_meta(&valid).unwrap();
+    assert!(meta.is_sample());
+    assert_eq!(meta.rows, 2);
+    let first = import_pack_into(&db, &valid, |_, _| {}).unwrap();
+    assert!(!first.already_present);
+    assert_eq!(first.imported, 2);
+    assert_eq!(db.puzzle_count().unwrap(), 2);
+    let again = import_pack_into(&db, &valid, |_, _| {}).unwrap();
+    assert!(again.already_present);
+    assert_eq!(again.imported, 0);
+    assert_eq!(db.puzzle_count().unwrap(), 2);
+
+    // Attempts and the 30-day repeat window belong to one profile only.
+    let now = 1_800_000_000;
+    let query = PuzzleQuery {
+        theme: Some("fork".into()),
+        ..Default::default()
+    };
+    let picked_a = db
+        .select_puzzle(profile_a, &query, now)
+        .unwrap()
+        .expect("profile A gets the fork puzzle");
+    assert_eq!(picked_a.id, "packA");
+    db.record_puzzle_result(
+        profile_a,
+        &picked_a.id,
+        false,
+        Some("e2e4"),
+        Some(1200),
+        now,
+        MasteryConfig::default(),
+    )
+    .unwrap();
+    assert!(
+        db.select_puzzle(profile_a, &query, now + 60)
+            .unwrap()
+            .is_none(),
+        "profile A must not repeat the puzzle inside 30 days"
+    );
+    let picked_b = db
+        .select_puzzle(profile_b, &query, now + 60)
+        .unwrap()
+        .expect("profile B is unaffected by A's attempt");
+    assert_eq!(picked_b.id, "packA");
+    assert_eq!(db.puzzle_profile(profile_a).unwrap().attempts, 1);
+    assert_eq!(db.puzzle_profile(profile_b).unwrap().attempts, 0);
+    assert!(
+        db.puzzle_theme_stats(profile_b)
+            .unwrap()
+            .iter()
+            .all(|s| s.attempts == 0),
+        "profile B must not see A's theme totals"
+    );
+
+    for file in [&garbage, &schema_only, &valid, &truncated] {
+        let _ = std::fs::remove_file(file);
+    }
+}
+
+const PATHWAY_PGN: &str = "[Event \"Test\"]\n[White \"Me\"]\n[Black \"Them\"]\n\
+                           [Result \"1-0\"]\n[TimeControl \"600\"]\n\n\
+                           1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 1-0";
+
+fn review_with_blunder(db: &mut Db, profile: i64, game_id: i64) {
+    let plain = |ply, san, class, best| ReviewMoveInput {
+        ply,
+        san,
+        classification: class,
+        cp_before: Some(20),
+        cp_after: Some(-20),
+        win_loss: Some(0.0),
+        accuracy: Some(100.0),
+        best_move: Some(best),
+        comment: None,
+        themes: None,
+        alternatives: None,
+    };
+    db.save_review(
+        profile,
+        game_id,
+        &ReviewInput {
+            engine_name: "Stockfish",
+            engine_version: "19",
+            nnue: None,
+            settings_hash: "adversarial-step11",
+            accuracy_white: Some(80.0),
+            accuracy_black: Some(70.0),
+            depth: Some(18),
+            thresholds: None,
+            accuracy_config: None,
+            moves: vec![
+                plain(0, "e4", "book", "e2e4"),
+                plain(1, "e5", "book", "e7e5"),
+                plain(2, "Nf3", "best", "g1f3"),
+                plain(3, "Nc6", "best", "b8c6"),
+                ReviewMoveInput {
+                    ply: 4,
+                    san: "Bc4",
+                    classification: "blunder",
+                    cp_before: Some(30),
+                    cp_after: Some(-200),
+                    win_loss: Some(0.35),
+                    accuracy: Some(20.0),
+                    best_move: Some("d2d4"),
+                    comment: Some("missed d4"),
+                    themes: Some("fork"),
+                    alternatives: Some(
+                        r#"[{"uci":"d2d4","win":0.53},{"uci":"b1c3","win":0.51},{"uci":"d2d3","win":0.20}]"#,
+                    ),
+                },
+                plain(5, "Bc5", "best", "f8c5"),
+            ],
+        },
+    )
+    .unwrap();
+}
+
+fn pathway_node_snapshot(
+    graph: &crate::data::pathway::PathwayGraph,
+) -> Vec<(String, String, String, String, u32, u32, f64)> {
+    let mut rows: Vec<_> = graph
+        .nodes
+        .iter()
+        .map(|n| {
+            (
+                n.source_key.clone(),
+                n.kind.clone(),
+                n.title.clone(),
+                n.state.clone(),
+                n.layer,
+                n.sort_order,
+                n.weakness,
+            )
+        })
+        .collect();
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    rows
+}
+
+fn pathway_edge_snapshot(graph: &crate::data::pathway::PathwayGraph) -> Vec<(String, String)> {
+    let keys: std::collections::HashMap<i64, String> = graph
+        .nodes
+        .iter()
+        .map(|n| (n.id, n.source_key.clone()))
+        .collect();
+    let mut rows: Vec<_> = graph
+        .edges
+        .iter()
+        .filter_map(|(p, c)| Some((keys.get(p)?.clone(), keys.get(c)?.clone())))
+        .collect();
+    rows.sort();
+    rows
+}
+
+#[test]
+fn pathway_recompute_is_deterministic_scoped_and_keeps_pins() {
+    use crate::learn::pathway::DEFAULT_TOP_N;
+
+    let mut db = Db::open_in_memory().unwrap();
+    let profile_a = db.create_profile("Path A", "").unwrap();
+    let profile_b = db.create_profile("Path B", "").unwrap();
+    let account_a = db.link_account(profile_a, Platform::Lichess, "Me").unwrap();
+    let mut game_ids = Vec::new();
+    for suffix in ["g1", "g2"] {
+        let url = format!("https://lichess.org/adversarialpath{suffix}");
+        let id = match db
+            .insert_imported_game(
+                profile_a,
+                account_a,
+                Platform::Lichess,
+                &imported_game(&url, PATHWAY_PGN),
+            )
+            .unwrap()
+        {
+            InsertOutcome::Added(id) => id,
+            other => panic!("expected a new game, got {other:?}"),
+        };
+        review_with_blunder(&mut db, profile_a, id);
+        game_ids.push(id);
+    }
+    let now = 1_800_000_000;
+    let _guard = crate::ui_thread::suspend_ui_thread();
+
+    let first = db
+        .recompute_profile_and_pathway(profile_a, now, DEFAULT_TOP_N, false, 10)
+        .unwrap();
+    assert!(first.recomputed);
+    assert_eq!(first.reviewed_games, 2);
+    assert_eq!(
+        first.mistake_puzzles, 1,
+        "duplicate positions must collapse into one mistake puzzle"
+    );
+    assert!(
+        first.pathway_nodes >= 4,
+        "expected tactic, mistake and opening nodes"
+    );
+    let snapshot = first.snapshot.clone().unwrap();
+    assert_eq!(snapshot.reviewed_games, 2);
+    assert_eq!(snapshot.tactics_missed.len(), 1);
+    assert_eq!(snapshot.tactics_missed[0].theme, "fork");
+    assert_eq!(snapshot.tactics_missed[0].count, 2);
+    assert!(snapshot.tactics_missed[0].average_win_loss >= 0.34);
+    assert!(
+        snapshot
+            .first_big_drop
+            .as_deref()
+            .is_some_and(|text| text.contains("Bc4")),
+        "the first big drop should name the blunder: {:?}",
+        snapshot.first_big_drop
+    );
+
+    let mistakes = db.mistake_puzzles(profile_a).unwrap();
+    assert_eq!(mistakes.len(), 1);
+    assert_eq!(
+        mistakes[0].source_game_id, game_ids[0],
+        "the first game in review order owns the duplicate position"
+    );
+    assert_eq!(mistakes[0].source_ply, 4);
+    assert_eq!(mistakes[0].solution_move, "d2d4");
+    assert_eq!(
+        mistakes[0].accepted_moves(),
+        vec!["d2d4".to_string(), "b1c3".to_string()],
+        "alternatives within 3 win% are accepted, the far one is not"
+    );
+    assert!(mistakes[0].themes.contains(&"fork".to_string()));
+    assert!(
+        mistakes[0].fen.starts_with("r1bqkbnr/pppp1ppp/2n5/4p3"),
+        "puzzle FEN must be the position before the mistake: {}",
+        mistakes[0].fen
+    );
+
+    let graph = db.pathway_graph(profile_a).unwrap();
+    let lesson = graph
+        .nodes
+        .iter()
+        .find(|n| n.source_key == "tactic:fork:band:0:lesson")
+        .expect("tactic lesson node");
+    let puzzles_node = graph
+        .nodes
+        .iter()
+        .find(|n| n.source_key == "tactic:fork:band:0:puzzles")
+        .expect("tactic puzzles node");
+    assert_eq!(lesson.state, "available");
+    assert_eq!(puzzles_node.state, "locked");
+    assert!(graph.nodes.iter().any(|n| n.source_key == "mistake:fork"));
+    assert!(graph.edges.contains(&(lesson.id, puzzles_node.id)));
+
+    // Staleness gate: fewer than min_new_reviews and no force does nothing.
+    let skipped = db
+        .recompute_profile_and_pathway(profile_a, now + 1, DEFAULT_TOP_N, false, 10)
+        .unwrap();
+    assert!(!skipped.recomputed);
+    assert_eq!(skipped.reviewed_games, 2);
+    assert_eq!(db.player_profile_recompute_count(profile_a).unwrap(), 1);
+
+    // Forced recompute with the same inputs produces the same graph.
+    let forced = db
+        .recompute_profile_and_pathway(profile_a, now, DEFAULT_TOP_N, true, 10)
+        .unwrap();
+    assert!(forced.recomputed);
+    assert_eq!(db.player_profile_recompute_count(profile_a).unwrap(), 2);
+    let regenerated = db.pathway_graph(profile_a).unwrap();
+    assert_eq!(
+        pathway_node_snapshot(&regenerated),
+        pathway_node_snapshot(&graph),
+        "same snapshot inputs must produce the same nodes"
+    );
+    assert_eq!(
+        pathway_edge_snapshot(&regenerated),
+        pathway_edge_snapshot(&graph),
+        "same snapshot inputs must produce the same edges"
+    );
+
+    // Pins and skips survive regeneration, even when the node falls out of a
+    // narrower top N plan.
+    assert!(db.set_pathway_pin(profile_a, "mistake:fork", true).unwrap());
+    assert!(
+        db.set_pathway_skip(profile_a, "tactic:fork:band:0:lesson", true)
+            .unwrap()
+    );
+    assert!(!db.set_pathway_pin(profile_a, "no-such-node", true).unwrap());
+    db.recompute_profile_and_pathway(profile_a, now + 6, 1, true, 10)
+        .unwrap();
+    let narrowed = db.pathway_graph(profile_a).unwrap();
+    assert!(
+        narrowed
+            .nodes
+            .iter()
+            .any(|n| n.source_key == "mistake:fork" && n.pinned),
+        "pinned node must survive a narrower regeneration"
+    );
+    assert!(
+        narrowed
+            .nodes
+            .iter()
+            .any(|n| n.source_key == "tactic:fork:band:0:lesson" && n.skipped),
+        "skipped node must survive a narrower regeneration"
+    );
+    assert!(
+        narrowed
+            .nodes
+            .iter()
+            .all(|n| n.source_key != "tactic:fork:band:0:puzzles"),
+        "neither pinned nor skipped nodes may be dropped"
+    );
+
+    // SRS state on a mistake puzzle survives the conflict update in recompute.
+    let mistake_id = mistakes[0].id;
+    let card = db
+        .review_mistake_puzzle(profile_a, mistake_id, true, now + 10)
+        .unwrap()
+        .expect("solved review updates the card");
+    assert_eq!(card.reviews, 1);
+    assert!(card.interval_days >= 1);
+    assert!(card.due_at.unwrap() > now + 10);
+    assert!(
+        db.due_mistake_puzzles(profile_a, now + 10)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        db.due_mistake_puzzles(profile_a, now + 10 + 86_400)
+            .unwrap()
+            .len(),
+        1
+    );
+    db.recompute_profile_and_pathway(profile_a, now + 20, DEFAULT_TOP_N, true, 10)
+        .unwrap();
+    let kept = db
+        .mistake_puzzle(profile_a, mistake_id)
+        .unwrap()
+        .expect("the mistake row is updated in place");
+    assert_eq!(kept.id, mistake_id);
+    assert_eq!(kept.card.reviews, 1, "re-profile must keep SRS reviews");
+    assert_eq!(kept.card.interval_days, card.interval_days);
+    assert_eq!(kept.card.due_at, card.due_at);
+    assert_eq!(kept.card.ease, card.ease);
+    assert_eq!(kept.updated_at, now + 20);
+    assert_eq!(db.mistake_puzzle_count(profile_a).unwrap(), 1);
+
+    // Profile B cannot read or mutate any of A's rows, and its own recompute
+    // starts from an empty account.
+    assert!(db.player_profile_snapshot(profile_b).unwrap().is_none());
+    assert!(db.pathway_graph(profile_b).unwrap().nodes.is_empty());
+    assert_eq!(db.mistake_puzzle_count(profile_b).unwrap(), 0);
+    assert!(db.mistake_puzzle(profile_b, mistake_id).unwrap().is_none());
+    assert!(
+        db.review_mistake_puzzle(profile_b, mistake_id, true, now)
+            .unwrap()
+            .is_none()
+    );
+    assert!(!db.set_pathway_pin(profile_b, "mistake:fork", true).unwrap());
+    let empty = db
+        .recompute_profile_and_pathway(profile_b, now, DEFAULT_TOP_N, true, 10)
+        .unwrap();
+    assert!(empty.recomputed);
+    assert_eq!(empty.reviewed_games, 0);
+    assert_eq!(empty.mistake_puzzles, 0);
+    assert_eq!(empty.pathway_nodes, 0);
+    assert!(db.pathway_graph(profile_b).unwrap().nodes.is_empty());
+    assert_eq!(
+        db.player_profile_snapshot(profile_a)
+            .unwrap()
+            .unwrap()
+            .reviewed_games,
+        2
+    );
+}
+
+#[test]
+fn mistake_puzzle_upsert_keeps_srs_state_and_never_crosses_profiles() {
+    let db = Db::open_in_memory().unwrap();
+    let profile_a = db.create_profile("Mistake A", "").unwrap();
+    let profile_b = db.create_profile("Mistake B", "").unwrap();
+    let draft = crate::learn::mistakes::MistakeDraft {
+        source_game_id: 42,
+        source_ply: 6,
+        source_date: Some(1_700_000_000),
+        move_number: 4,
+        opponent: "Them".into(),
+        played_san: "Qh5".into(),
+        played_move: "d1h5".into(),
+        win_loss: 0.33,
+        win_before: 0.55,
+        fen: "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2".into(),
+        solution_move: "g1f3".into(),
+        accepted: vec!["g1f3".into(), "b1c3".into()],
+        themes: vec!["fork".into(), "hangingPiece".into()],
+        position_hash: "adv-step11-hash".into(),
+    };
+    let now = 1_800_000_000;
+    db.upsert_mistake_puzzles(profile_a, &[draft.clone(), draft.clone()], now)
+        .unwrap();
+    assert_eq!(
+        db.mistake_puzzle_count(profile_a).unwrap(),
+        1,
+        "duplicate hashes collapse to one row"
+    );
+    let mut rows = db.mistake_puzzles(profile_a).unwrap();
+    let row = rows.remove(0);
+    assert_eq!(db.mistake_puzzles(profile_b).unwrap().len(), 0);
+
+    let card = db
+        .review_mistake_puzzle(profile_a, row.id, true, now + 1)
+        .unwrap()
+        .expect("review solves the card");
+    assert_eq!(card.reviews, 1);
+    assert!(
+        db.due_mistake_puzzles(profile_a, now + 10)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        db.due_mistake_puzzles(profile_a, now + 1 + 86_400 + 5)
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // Re-inserting the same position with different move data updates the
+    // puzzle fields but keeps the SRS card columns.
+    let mut changed = draft.clone();
+    changed.source_ply = 8;
+    changed.source_game_id = 43;
+    changed.solution_move = "b1c3".into();
+    db.upsert_mistake_puzzles(profile_a, &[changed.clone()], now + 50)
+        .unwrap();
+    let updated = db.mistake_puzzle(profile_a, row.id).unwrap().unwrap();
+    assert_eq!(updated.id, row.id);
+    assert_eq!(updated.source_game_id, 43);
+    assert_eq!(updated.source_ply, 8);
+    assert_eq!(updated.solution_move, "b1c3");
+    assert_eq!(updated.updated_at, now + 50);
+    assert_eq!(updated.card.reviews, 1, "SRS reviews survived the upsert");
+    assert_eq!(updated.card.interval_days, card.interval_days);
+    assert_eq!(updated.card.due_at, card.due_at);
+    assert_eq!(updated.card.state, card.state);
+    assert_eq!(db.mistake_puzzle_count(profile_a).unwrap(), 1);
+
+    // The same position can exist for profile B, but ids and reviews stay
+    // isolated.
+    db.upsert_mistake_puzzles(profile_b, &[changed.clone()], now + 60)
+        .unwrap();
+    let mut b_rows = db.mistake_puzzles(profile_b).unwrap();
+    assert_eq!(b_rows.len(), 1);
+    assert_ne!(b_rows[0].id, row.id);
+    assert_eq!(b_rows[0].card.reviews, 0);
+    assert!(
+        db.review_mistake_puzzle(profile_b, row.id, true, now + 70)
+            .unwrap()
+            .is_none(),
+        "profile B cannot review a profile A id"
+    );
+    let b_id = b_rows.remove(0).id;
+    let b_card = db
+        .review_mistake_puzzle(profile_b, b_id, false, now + 80)
+        .unwrap()
+        .unwrap();
+    assert_eq!(b_card.lapses, 1);
+    let a_after = db.mistake_puzzle(profile_a, row.id).unwrap().unwrap();
+    assert_eq!(a_after.card.reviews, 1);
+    assert_eq!(a_after.card.lapses, 0);
 }

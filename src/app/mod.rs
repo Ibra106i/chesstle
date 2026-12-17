@@ -466,6 +466,21 @@ pub struct App {
     pub insights: crate::ui::screens::insights::InsightsUi,
     /// Prepared mistake-practice request handed to the Puzzles screen (F31).
     pub mistake_request: Option<crate::data::analytics::MistakePracticeRequest>,
+    /// Background F51/F52/F55 re-profile job.
+    pub recompute_job:
+        Option<crate::jobs::Job<Result<crate::data::pathway::RecomputeOutcome, String>>>,
+    /// A forced re-profile asked for while one was already running.
+    recompute_force_pending: bool,
+    /// Bumped whenever the profile snapshot or pathway graph changes.
+    pub pathway_revision: u64,
+    /// Puzzles screen state (F32/F54).
+    pub puzzles_ui: crate::ui::screens::puzzles::PuzzlesUi,
+    /// Pathway Map screen state (F53).
+    pub pathway_ui: crate::ui::screens::pathway::PathwayUi,
+    /// One-time import of the bundled offline puzzle pack.
+    pub puzzle_import_job: Option<crate::ui::screens::puzzles::PuzzleImportJob>,
+    /// Whether the pack check has been started for this profile.
+    puzzle_pack_started: bool,
     /// Opening and endgame training screen state, built on first visit.
     pub training: Option<crate::ui::screens::training::TrainingUi>,
     /// Coach engine events routed to the training screen while it is shown.
@@ -615,6 +630,13 @@ impl App {
             queue_ui: crate::ui::screens::queue::QueueUi::default(),
             insights: crate::ui::screens::insights::InsightsUi::default(),
             mistake_request: None,
+            recompute_job: None,
+            recompute_force_pending: false,
+            pathway_revision: 0,
+            puzzles_ui: crate::ui::screens::puzzles::PuzzlesUi::default(),
+            pathway_ui: crate::ui::screens::pathway::PathwayUi::default(),
+            puzzle_import_job: None,
+            puzzle_pack_started: false,
             training: None,
             training_events: Vec::new(),
             learn_ui: crate::ui::screens::learn::LearnUi::default(),
@@ -1023,9 +1045,13 @@ impl App {
         // suspended inside App::db_job/queue_db_job).
         if self.db_path == std::path::Path::new(":memory:") {
             let events = std::mem::take(&mut self.queue_events);
+            let last_before = self.queue.last.clone();
             let action = self
                 .queue
                 .tick(&mut self.db, self.active_profile, Some(&info), &events);
+            if self.queue.last != last_before {
+                self.schedule_profile_recompute(false);
+            }
             if let QueueAction::Analyze(request) = action {
                 match self.engine.analyze(EngineRole::Coach, request) {
                     Some(id) => self.queue.began(id),
@@ -1181,11 +1207,15 @@ impl App {
         match result {
             Ok((epoch, _)) if epoch != self.queue_epoch => {}
             Ok((_, QueueJobDone::Persisted(done))) => {
+                let reviewed = done.last.is_some();
                 if let Some(last) = done.last {
                     self.queue.last = Some(last);
                 }
                 if let Some(error) = done.error {
                     self.queue.error = Some(error);
+                }
+                if reviewed {
+                    self.schedule_profile_recompute(false);
                 }
             }
             Ok((_, QueueJobDone::Failed(reason))) => {
@@ -1371,6 +1401,15 @@ impl App {
         // Insights and any prepared mistake session belong to the old profile.
         self.insights = crate::ui::screens::insights::InsightsUi::default();
         self.mistake_request = None;
+        // A re-profile in flight belongs to the old profile.
+        self.recompute_job = None;
+        self.recompute_force_pending = false;
+        self.pathway_revision = self.pathway_revision.wrapping_add(1);
+        // Puzzle attempts and any open puzzle session belong to the old profile.
+        self.puzzles_ui = crate::ui::screens::puzzles::PuzzlesUi::default();
+        self.pathway_ui = crate::ui::screens::pathway::PathwayUi::default();
+        self.puzzle_import_job = None;
+        self.puzzle_pack_started = false;
         // Repertoire progress and the builder draft belong to the old profile.
         self.training = None;
         self.training_events.clear();
@@ -1604,6 +1643,131 @@ impl App {
     /// The worker reports progress continuously and one final outcome. The
     /// screen draws from `app.sync_job`, so this only has to notice the end and
     /// say what happened; the games are already in the database by then.
+    /// Queue the F51/F52/F55 worker pass. `force` recomputes even when fewer
+    /// than ten new games were reviewed; otherwise the worker checks the
+    /// stored reviewed-game count first.
+    pub fn schedule_profile_recompute(&mut self, force: bool) {
+        if self.recompute_job.is_some() {
+            if force {
+                self.recompute_force_pending = true;
+            }
+            return;
+        }
+        let profile = self.active_profile;
+        let now = crate::data::now();
+        let min_new = if force {
+            0
+        } else {
+            crate::learn::pathway::RECOMPUTE_EVERY_REVIEWS
+        };
+        let job = self.db_job(move |db| {
+            db.recompute_profile_and_pathway(
+                profile,
+                now,
+                crate::learn::pathway::DEFAULT_TOP_N,
+                force,
+                min_new,
+            )
+            .map_err(|e| format!("could not update the pathway: {e}"))
+        });
+        self.recompute_job = Some(job);
+    }
+
+    /// Drain the re-profile job once per frame.
+    pub fn poll_profile_recompute(&mut self) {
+        let Some(job) = self.recompute_job.as_mut() else {
+            return;
+        };
+        let Some(result) = job.poll() else {
+            return;
+        };
+        self.recompute_job = None;
+        match result {
+            Ok(outcome) => {
+                if outcome.recomputed {
+                    self.pathway_revision = self.pathway_revision.wrapping_add(1);
+                    self.pathway_ui.invalidate();
+                    self.insights.loaded = false;
+                    self.ctx.request_repaint();
+                }
+            }
+            Err(e) => warn!("pathway recompute failed: {e}"),
+        }
+        if self.recompute_force_pending {
+            self.recompute_force_pending = false;
+            self.schedule_profile_recompute(true);
+        }
+    }
+
+    /// Start the one-time import of the bundled offline puzzle pack.
+    ///
+    /// The file lookup, metadata read and row copy all run on a worker
+    /// connection. In-memory test apps and screenshot runs skip the real pack
+    /// so they never copy the 300,000-row sample.
+    pub fn ensure_puzzle_pack(&mut self) {
+        if self.puzzle_pack_started || self.puzzle_import_job.is_some() {
+            return;
+        }
+        self.puzzle_pack_started = true;
+        if self.db_path == std::path::Path::new(":memory:") || self.shot.is_some() {
+            return;
+        }
+        let profile = self.active_profile;
+        let job = self.db_job(move |db| {
+            let Some(path) = crate::data::puzzles::find_bundled_pack() else {
+                return Ok(None);
+            };
+            let meta = crate::data::puzzles::read_pack_meta(&path)
+                .map_err(|e| format!("could not read the puzzle pack: {e}"))?;
+            let existing = db
+                .puzzle_count()
+                .map_err(|e| format!("could not count puzzles: {e}"))?;
+            if existing >= meta.rows as i64 {
+                let _ = db.set_setting(profile, "puzzles.pack_label", &meta.label);
+                let _ = db.set_setting(
+                    profile,
+                    "puzzles.pack_sample",
+                    if meta.is_sample() { "1" } else { "0" },
+                );
+                return Ok(None);
+            }
+            let outcome = crate::data::puzzles::import_pack_into(db, &path, |_, _| {})
+                .map_err(|e| format!("could not import the puzzle pack: {e}"))?;
+            let _ = db.set_setting(profile, "puzzles.pack_label", &outcome.meta.label);
+            let _ = db.set_setting(
+                profile,
+                "puzzles.pack_sample",
+                if outcome.meta.is_sample() { "1" } else { "0" },
+            );
+            Ok(Some(outcome))
+        });
+        self.puzzle_import_job = Some(job);
+    }
+
+    /// Drain the pack import job once per frame.
+    pub fn poll_puzzle_import(&mut self) {
+        let Some(job) = self.puzzle_import_job.as_mut() else {
+            return;
+        };
+        let Some(result) = job.poll() else {
+            return;
+        };
+        self.puzzle_import_job = None;
+        self.puzzles_ui.invalidate();
+        match result {
+            Ok(Some(outcome)) => {
+                let message = if outcome.meta.is_sample() {
+                    format!("Imported {} sample puzzles", outcome.imported)
+                } else {
+                    format!("Imported {} puzzles", outcome.imported)
+                };
+                self.toast(message, false);
+            }
+            Ok(None) => {}
+            Err(e) => self.toast(e, true),
+        }
+    }
+
     fn poll_sync(&mut self) {
         let Some(job) = self.sync_job.as_mut() else {
             return;
@@ -1619,6 +1783,9 @@ impl App {
         // stopped; either way the derived screens must not keep showing the
         // pre-import listing.
         self.catalog_ui.loaded = false;
+        // New games were imported, so the profile snapshot and path may be out
+        // of date even if none of the new games is reviewed yet.
+        self.schedule_profile_recompute(true);
         if let Some(screen) = self.review.as_mut() {
             screen.invalidate_games();
         }
@@ -1680,6 +1847,8 @@ impl App {
         self.pump_settings_job();
         self.pump_setup_job();
         self.pump_profile_job(&ctx);
+        self.poll_profile_recompute();
+        self.poll_puzzle_import();
 
         // Developer screenshot pass: renders each route, saves it, then quits.
         if let Some(mut shotter) = self.shot.take() {
@@ -2067,6 +2236,13 @@ pub(crate) mod test_support {
             queue_ui: crate::ui::screens::queue::QueueUi::default(),
             insights: crate::ui::screens::insights::InsightsUi::default(),
             mistake_request: None,
+            recompute_job: None,
+            recompute_force_pending: false,
+            pathway_revision: 0,
+            puzzles_ui: crate::ui::screens::puzzles::PuzzlesUi::default(),
+            pathway_ui: crate::ui::screens::pathway::PathwayUi::default(),
+            puzzle_import_job: None,
+            puzzle_pack_started: false,
             training: None,
             training_events: Vec::new(),
             learn_ui: crate::ui::screens::learn::LearnUi::default(),

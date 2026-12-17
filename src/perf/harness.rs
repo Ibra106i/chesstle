@@ -37,6 +37,9 @@ const DEFAULT_SCENARIOS: &[&str] = &[
     "scroll_catalog",
     "scroll_moves",
     "training_explore",
+    "puzzles_open",
+    "pathway_open_300",
+    "pathway_pan_zoom",
 ];
 
 /// Run the harness if `CT_PERF_OUT` is set. Returns true when the process
@@ -91,6 +94,11 @@ fn run(out_path: std::ffi::OsString) -> anyhow::Result<()> {
             "learn_home" => scenario_learn_home(&ctx, &mut app, frames),
             "lesson_player" => scenario_lesson_player(&ctx, &mut app, frames),
             "endgames_tab" => scenario_endgames_tab(&ctx, &mut app, frames),
+            "puzzles_open" => scenario_puzzles_open(&ctx, &mut app, frames),
+            "pathway_open_300" => scenario_pathway_open(&ctx, &mut app, frames),
+            "pathway_pan_zoom" => scenario_pathway_pan_zoom(&ctx, &mut app, frames),
+            "latency_puzzles_action" => scenario_latency_puzzles_action(&ctx, &mut app),
+            "latency_pathway_command" => scenario_latency_pathway_command(&ctx, &mut app),
             "latency_arrow_step" => scenario_latency_arrow(&ctx, &mut app),
             "latency_training_step" => scenario_latency_training_step(&ctx, &mut app),
             "latency_lesson_step" => scenario_latency_lesson_step(&ctx, &mut app),
@@ -198,6 +206,8 @@ fn latency_kinds_for(scenario: &str) -> &'static [Kind] {
         "latency_bot_reply" => &[Kind::BotReply, Kind::BotReplyDraw],
         "latency_sidebar_click" => &[Kind::SidebarClick],
         "latency_window_resize" => &[Kind::WindowResize],
+        "latency_puzzles_action" => &[Kind::PuzzleAction],
+        "latency_pathway_command" => &[Kind::PathwayCommand],
         _ => &[],
     }
 }
@@ -932,6 +942,240 @@ fn scenario_endgames_tab(
     reset_tracker(app);
     for _ in 0..=frames {
         frame(ctx, app, advance_clock(start), Vec::new());
+    }
+    Ok(measure(app))
+}
+
+/// Seed a deterministic 300-node, 25-layer pathway graph directly through the
+/// real persistence path so the Pathway Map scenarios measure drawing a large
+/// graph rather than a small profile-derived plan. Every node carries a
+/// placeholder middlegame payload so an accidental Enter only sets the notice.
+fn ensure_perf_pathway(app: &mut App) -> anyhow::Result<usize> {
+    use crate::learn::pathway::{NodeKind, PathwayPlan, PlannedEdge, PlannedNode};
+    let profile = app.active_profile;
+    let _guard = crate::ui_thread::suspend_ui_thread();
+    let existing = app.db.pathway_graph(profile)?.nodes.len();
+    if existing >= 300 {
+        return Ok(existing);
+    }
+    const PER_LAYER: usize = 12;
+    let mut plan = PathwayPlan::default();
+    for i in 0..300usize {
+        let kind = match i % 5 {
+            0 => NodeKind::Tactic,
+            1 => NodeKind::Mistake,
+            2 => NodeKind::Opening,
+            3 => NodeKind::Endgame,
+            _ => NodeKind::Middlegame,
+        };
+        let state = match i % 4 {
+            0 => "available",
+            1 => "locked",
+            2 => "mastered",
+            _ => "in_progress",
+        };
+        plan.nodes.push(PlannedNode {
+            source_key: format!("perf:node:{i}"),
+            kind,
+            title: format!("Performance step {}", i + 1),
+            payload_json: r#"{"role":"middlegame","placeholder":true,"reason":"perf fixture"}"#
+                .into(),
+            state: state.into(),
+            weakness: 1.0 - i as f64 / 400.0,
+            layer: (i / PER_LAYER) as u32,
+            sort_order: (i % PER_LAYER) as u32,
+        });
+    }
+    for i in 0..300usize {
+        if (i + 1) % PER_LAYER != 0 && i + 1 < 300 {
+            plan.edges.push(PlannedEdge {
+                parent_key: format!("perf:node:{i}"),
+                child_key: format!("perf:node:{}", i + 1),
+            });
+        }
+    }
+    let now = crate::data::now();
+    app.db
+        .save_pathway_plan(profile, &plan, now)
+        .map_err(|e| anyhow::anyhow!("could not seed the perf pathway: {e}"))
+}
+
+/// Drive Puzzles frames until the bundled pack import (first run on a fresh
+/// fixture), the bank totals and the first puzzle have settled. The pack
+/// import only runs once per fixture, so later runs return quickly.
+fn wait_puzzles_ready(ctx: &egui::Context, app: &mut App, start: Instant) -> anyhow::Result<()> {
+    let from = Instant::now();
+    loop {
+        frame(ctx, app, advance_clock(start), Vec::new());
+        // The bundled pack import is an app-level job: wait for it to finish
+        // (poll_puzzle_import then invalidates the screen, which reloads the
+        // bank totals) before accepting the screen as ready.
+        if app.puzzle_import_job.is_none() && app.puzzles_ui.perf_ready() {
+            return Ok(());
+        }
+        if from.elapsed() > Duration::from_secs(240) {
+            anyhow::bail!(
+                "puzzles screen did not finish loading within 240 s (bank={})",
+                app.puzzles_ui.perf_bank_count()
+            );
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+fn scenario_puzzles_open(
+    ctx: &egui::Context,
+    app: &mut App,
+    frames: usize,
+) -> anyhow::Result<crate::perf::FrameSummary> {
+    app.route = Route::Puzzles;
+    app.puzzles_ui = crate::ui::screens::puzzles::PuzzlesUi::default();
+    let start = clock_origin();
+    wait_puzzles_ready(ctx, app, start)?;
+    if app.puzzles_ui.perf_bank_count() <= 0 {
+        anyhow::bail!("puzzles_open needs a puzzle bank; the bundled pack did not import");
+    }
+    for _ in 0..20 {
+        frame(ctx, app, advance_clock(start), Vec::new());
+    }
+    reset_tracker(app);
+    for _ in 0..=frames {
+        frame(ctx, app, advance_clock(start), Vec::new());
+    }
+    Ok(measure(app))
+}
+
+fn scenario_latency_puzzles_action(
+    ctx: &egui::Context,
+    app: &mut App,
+) -> anyhow::Result<crate::perf::FrameSummary> {
+    app.route = Route::Puzzles;
+    app.puzzles_ui = crate::ui::screens::puzzles::PuzzlesUi::default();
+    let start = clock_origin();
+    wait_puzzles_ready(ctx, app, start)?;
+    for _ in 0..5 {
+        frame(ctx, app, advance_clock(start), Vec::new());
+    }
+    reset_tracker(app);
+    let iterations = latency_iterations().max(4);
+    for i in 0..iterations {
+        let key = match i % 4 {
+            0 => Key::H,
+            1 => Key::S,
+            2 => Key::R,
+            _ => Key::Enter,
+        };
+        frame(ctx, app, advance_clock(start), vec![key_event(key, true)]);
+        frame(ctx, app, advance_clock(start), vec![key_event(key, false)]);
+    }
+    let got = latency_samples(Kind::PuzzleAction);
+    if got != iterations {
+        anyhow::bail!("puzzle action recorded {got}/{iterations} samples");
+    }
+    Ok(measure(app))
+}
+
+/// Drive Pathway Map frames until the seeded graph has loaded.
+fn wait_pathway_ready(ctx: &egui::Context, app: &mut App, start: Instant) -> anyhow::Result<()> {
+    let from = Instant::now();
+    loop {
+        frame(ctx, app, advance_clock(start), Vec::new());
+        if app.pathway_ui.perf_ready() {
+            return Ok(());
+        }
+        if from.elapsed() > Duration::from_secs(30) {
+            anyhow::bail!("pathway screen did not finish loading within 30 s");
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+fn scenario_pathway_open(
+    ctx: &egui::Context,
+    app: &mut App,
+    frames: usize,
+) -> anyhow::Result<crate::perf::FrameSummary> {
+    ensure_perf_pathway(app)?;
+    app.route = Route::PathwayMap;
+    app.pathway_ui = crate::ui::screens::pathway::PathwayUi::default();
+    let start = clock_origin();
+    wait_pathway_ready(ctx, app, start)?;
+    let nodes = app.pathway_ui.perf_node_count();
+    if nodes < 300 {
+        anyhow::bail!("pathway_open_300 expected at least 300 nodes, got {nodes}");
+    }
+    for _ in 0..20 {
+        frame(ctx, app, advance_clock(start), Vec::new());
+    }
+    reset_tracker(app);
+    for _ in 0..=frames {
+        frame(ctx, app, advance_clock(start), Vec::new());
+    }
+    Ok(measure(app))
+}
+
+fn scenario_pathway_pan_zoom(
+    ctx: &egui::Context,
+    app: &mut App,
+    frames: usize,
+) -> anyhow::Result<crate::perf::FrameSummary> {
+    ensure_perf_pathway(app)?;
+    app.route = Route::PathwayMap;
+    app.pathway_ui = crate::ui::screens::pathway::PathwayUi::default();
+    let start = clock_origin();
+    wait_pathway_ready(ctx, app, start)?;
+    for _ in 0..10 {
+        frame(ctx, app, advance_clock(start), Vec::new());
+    }
+    reset_tracker(app);
+    for i in 0..=frames {
+        let key = match (i / 2) % 6 {
+            0 => Key::ArrowRight,
+            1 => Key::ArrowDown,
+            2 => Key::Plus,
+            3 => Key::Minus,
+            4 => Key::Num0,
+            _ => Key::ArrowLeft,
+        };
+        frame(
+            ctx,
+            app,
+            advance_clock(start),
+            vec![key_event(key, i % 2 == 0)],
+        );
+    }
+    Ok(measure(app))
+}
+
+fn scenario_latency_pathway_command(
+    ctx: &egui::Context,
+    app: &mut App,
+) -> anyhow::Result<crate::perf::FrameSummary> {
+    ensure_perf_pathway(app)?;
+    app.route = Route::PathwayMap;
+    app.pathway_ui = crate::ui::screens::pathway::PathwayUi::default();
+    let start = clock_origin();
+    wait_pathway_ready(ctx, app, start)?;
+    for _ in 0..5 {
+        frame(ctx, app, advance_clock(start), Vec::new());
+    }
+    reset_tracker(app);
+    let iterations = latency_iterations().max(4);
+    for i in 0..iterations {
+        let key = match i % 6 {
+            0 => Key::ArrowRight,
+            1 => Key::ArrowDown,
+            2 => Key::Plus,
+            3 => Key::Minus,
+            4 => Key::Num0,
+            _ => Key::ArrowLeft,
+        };
+        frame(ctx, app, advance_clock(start), vec![key_event(key, true)]);
+        frame(ctx, app, advance_clock(start), vec![key_event(key, false)]);
+    }
+    let got = latency_samples(Kind::PathwayCommand);
+    if got != iterations {
+        anyhow::bail!("pathway command recorded {got}/{iterations} samples");
     }
     Ok(measure(app))
 }

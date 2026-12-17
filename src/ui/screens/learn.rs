@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use egui::{FontId, RichText, vec2};
+use egui::{FontId, RichText};
 
 use crate::app::shell::page_header;
 use crate::app::{App, Route};
@@ -116,6 +116,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         let now = crate::data::now();
         app.learn_ui.load_job = Some(app.db_job(move |db| {
             crate::learn::curriculum::ensure_curriculum(db, profile)?;
+            crate::learn::tactics::ensure_tactics_curriculum(db, profile)?;
             let courses = db
                 .list_courses(profile)
                 .map_err(|e| format!("Could not list courses: {e}"))?;
@@ -212,6 +213,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                 let now = crate::data::now();
                 app.learn_ui.load_job = Some(app.db_job(move |db| {
                     crate::learn::curriculum::ensure_curriculum(db, profile)?;
+                    crate::learn::tactics::ensure_tactics_curriculum(db, profile)?;
                     let courses = db.list_courses(profile).map_err(|e| e.to_string())?;
                     let continue_item = db.continue_lesson(profile).map_err(|e| e.to_string())?;
                     let due = db.due_lessons(profile, now).map_err(|e| e.to_string())?;
@@ -641,40 +643,4 @@ fn other_learning(
         }
     });
     let _ = app;
-}
-
-/// Shared empty-state block used by the Learn sub-screens.
-pub fn not_yet(
-    ui: &mut egui::Ui,
-    theme: &crate::theme::Theme,
-    feature: &str,
-    step: &str,
-    detail: &str,
-) {
-    widgets::card(ui, theme, 22.0, |ui| {
-        ui.horizontal(|ui| {
-            let (r, _) = ui.allocate_exact_size(vec2(6.0, 34.0), egui::Sense::hover());
-            ui.painter()
-                .rect_filled(r, egui::CornerRadius::same(2), theme.accent.with_alpha(150));
-            ui.add_space(10.0);
-            ui.vertical(|ui| {
-                ui.label(
-                    RichText::new(feature)
-                        .font(fonts::heading(15.0))
-                        .color(theme.text.c()),
-                );
-                ui.label(
-                    RichText::new(step)
-                        .font(FontId::proportional(11.0))
-                        .color(theme.text_dim.c()),
-                );
-            });
-        });
-        ui.add_space(8.0);
-        ui.label(
-            RichText::new(detail)
-                .font(FontId::proportional(12.0))
-                .color(theme.text_dim.c()),
-        );
-    });
 }

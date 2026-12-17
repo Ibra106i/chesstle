@@ -998,6 +998,8 @@ impl ReviewScreen {
                         if let Some(id) = game_id {
                             self.persisted_for = Some(id);
                         }
+                        // A new review may change the player profile and path.
+                        app.schedule_profile_recompute(false);
                         self.batch_advance(app, true);
                         self.games_loaded = false;
                     }
@@ -4622,6 +4624,7 @@ mod tests {
             best_move: Some(best.into()),
             comment: Some(format!("{san} played.")),
             themes: Vec::new(),
+            alternatives: Vec::new(),
         }
     }
 
@@ -4817,6 +4820,7 @@ mod tests {
                 best_move: m.best_move.as_deref(),
                 comment: m.comment.as_deref(),
                 themes: None,
+                alternatives: None,
             })
             .collect();
         let input = crate::data::ReviewInput {

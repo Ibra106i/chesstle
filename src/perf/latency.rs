@@ -38,10 +38,16 @@ pub enum Kind {
     SidebarClick,
     /// Window resize event to the resized layout being drawn.
     WindowResize,
+    /// Puzzle key (H, S, R, Enter or Space) to the updated board or feedback
+    /// being drawn.
+    PuzzleAction,
+    /// Pathway Map key (arrows, plus, minus, 0 or Enter) to the panned,
+    /// zoomed or reset view being drawn.
+    PathwayCommand,
 }
 
 impl Kind {
-    pub const COUNT: usize = 7;
+    pub const COUNT: usize = 9;
     pub const ALL: [Kind; Self::COUNT] = [
         Kind::ArrowStep,
         Kind::DragStart,
@@ -50,6 +56,8 @@ impl Kind {
         Kind::BotReplyDraw,
         Kind::SidebarClick,
         Kind::WindowResize,
+        Kind::PuzzleAction,
+        Kind::PathwayCommand,
     ];
 
     pub fn index(self) -> usize {
@@ -61,6 +69,8 @@ impl Kind {
             Kind::BotReplyDraw => 4,
             Kind::SidebarClick => 5,
             Kind::WindowResize => 6,
+            Kind::PuzzleAction => 7,
+            Kind::PathwayCommand => 8,
         }
     }
 
@@ -73,6 +83,8 @@ impl Kind {
             Kind::BotReplyDraw => "bot_reply_draw",
             Kind::SidebarClick => "sidebar_click",
             Kind::WindowResize => "window_resize",
+            Kind::PuzzleAction => "puzzle_action",
+            Kind::PathwayCommand => "pathway_command",
         }
     }
 }
@@ -164,6 +176,8 @@ pub fn capture_input(raw: &RawInput) {
     let mut arrow = false;
     let mut press = false;
     let mut release = false;
+    let mut puzzle_key = false;
+    let mut pathway_key = false;
 
     for event in &raw.events {
         match event {
@@ -172,13 +186,24 @@ pub fn capture_input(raw: &RawInput) {
                 pressed: true,
                 modifiers,
                 ..
-            } if NAV_KEYS.contains(key)
-                && !modifiers.ctrl
-                && !modifiers.command
-                && !modifiers.alt =>
-            {
-                saw_any = true;
-                arrow = true;
+            } if !modifiers.ctrl && !modifiers.command && !modifiers.alt => {
+                if NAV_KEYS.contains(key) {
+                    saw_any = true;
+                    arrow = true;
+                    pathway_key = true;
+                } else {
+                    if matches!(key, Key::H | Key::S | Key::R | Key::Enter | Key::Space) {
+                        saw_any = true;
+                        puzzle_key = true;
+                    }
+                    if matches!(
+                        key,
+                        Key::Plus | Key::Equals | Key::Minus | Key::Num0 | Key::Enter
+                    ) {
+                        saw_any = true;
+                        pathway_key = true;
+                    }
+                }
             }
             Event::PointerButton {
                 button: PointerButton::Primary,
@@ -216,6 +241,14 @@ pub fn capture_input(raw: &RawInput) {
             // Overwrite any press that did not lead to a navigation (for
             // example arrow keys pressed on a screen that ignores them).
             probe.pending[Kind::ArrowStep.index()] = Some(now);
+        }
+        if puzzle_key {
+            probe.frame_kinds |= 1 << Kind::PuzzleAction.index();
+            probe.pending[Kind::PuzzleAction.index()] = Some(now);
+        }
+        if pathway_key {
+            probe.frame_kinds |= 1 << Kind::PathwayCommand.index();
+            probe.pending[Kind::PathwayCommand.index()] = Some(now);
         }
         if press {
             probe.frame_kinds |= 1 << Kind::DragStart.index();
@@ -488,6 +521,41 @@ mod tests {
             "pending press leaked into the next interaction: {} ms",
             s.p50_ms
         );
+    }
+
+    #[test]
+    fn key_events_start_puzzle_and_pathway_interactions() {
+        reset();
+        let key = |key: Key| RawInput {
+            events: vec![Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+            ..Default::default()
+        };
+        capture_input(&key(Key::H));
+        reflect(Kind::PuzzleAction);
+        present_at(Instant::now());
+        assert_eq!(summary(Kind::PuzzleAction).samples, 1);
+        assert_eq!(summary(Kind::PathwayCommand).samples, 0);
+
+        capture_input(&key(Key::ArrowRight));
+        reflect(Kind::PathwayCommand);
+        present_at(Instant::now());
+        assert_eq!(summary(Kind::PathwayCommand).samples, 1);
+        assert_eq!(
+            summary(Kind::ArrowStep).samples,
+            0,
+            "a pathway pan is a command, not a board step"
+        );
+
+        capture_input(&key(Key::Plus));
+        reflect(Kind::PathwayCommand);
+        present_at(Instant::now());
+        assert_eq!(summary(Kind::PathwayCommand).samples, 2);
     }
 
     #[test]

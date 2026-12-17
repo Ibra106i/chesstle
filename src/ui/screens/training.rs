@@ -1413,6 +1413,20 @@ pub fn handle_escape(app: &mut App, now: i64) {
     app.training = Some(state);
 }
 
+/// Open the Endgames tab from another screen (Pathway Map).
+pub fn open_endgames(app: &mut App) {
+    let mut state = app.training.take().unwrap_or_default();
+    state.tab = 1;
+    app.training = Some(state);
+}
+
+/// Open the Openings tab from another screen (Pathway Map).
+pub fn open_openings(app: &mut App) {
+    if let Some(state) = app.training.as_mut() {
+        state.tab = 0;
+    }
+}
+
 pub fn flip_active(app: &mut App) {
     if let Some(state) = app.training.as_mut() {
         state.flip = !state.flip;

@@ -88,6 +88,24 @@ pub const SHORTCUTS: &[ShortcutSection] = &[
         ],
     },
     ShortcutSection {
+        title: "Puzzles",
+        rows: &[
+            ("H", "Show the next move hint"),
+            ("S", "Show the full solution"),
+            ("R", "Retry the puzzle"),
+            ("Enter / Space", "Next puzzle or next mistake"),
+        ],
+    },
+    ShortcutSection {
+        title: "Pathway Map",
+        rows: &[
+            ("Arrow keys", "Pan the map"),
+            ("+ / -", "Zoom in / out"),
+            ("0", "Reset pan and zoom"),
+            ("Enter", "Open the selected step"),
+        ],
+    },
+    ShortcutSection {
         title: "Lesson Player",
         rows: &[
             ("Left / Right", "Step back / forward through the lesson"),
@@ -423,6 +441,78 @@ pub fn handle(app: &mut App, ctx: &Context) {
         }
     }
 
+    // Puzzle keys: H hint, S solution, R retry, Enter or Space next.
+    if app.route == Route::Puzzles {
+        use crate::ui::screens::puzzles::PuzzleKey;
+        let mut pressed = None;
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::H)) {
+            pressed = Some(PuzzleKey::Hint);
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::S)) {
+            pressed = Some(PuzzleKey::Solution);
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::R)) {
+            pressed = Some(PuzzleKey::Retry);
+        }
+        if ctx.input_mut(|i| {
+            i.consume_key(Modifiers::NONE, Key::Enter) || i.consume_key(Modifiers::NONE, Key::Space)
+        }) {
+            pressed = Some(PuzzleKey::Next);
+        }
+        if let Some(key) = pressed {
+            crate::ui::screens::puzzles::handle_shortcut(app, key);
+            crate::perf::latency::reflect(crate::perf::latency::Kind::PuzzleAction);
+        }
+    }
+
+    // Pathway Map keys: arrows pan, plus/minus zoom, 0 resets, Enter opens.
+    if app.route == Route::PathwayMap {
+        use crate::ui::screens::pathway::PathwayKey;
+        let mut dx = 0.0f32;
+        let mut dy = 0.0f32;
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowLeft)) {
+            dx -= 72.0;
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowRight)) {
+            dx += 72.0;
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowUp)) {
+            dy -= 72.0;
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowDown)) {
+            dy += 72.0;
+        }
+        let mut handled = false;
+        if dx != 0.0 || dy != 0.0 {
+            crate::ui::screens::pathway::handle_shortcut(app, PathwayKey::Pan(dx, dy));
+            handled = true;
+        }
+        let zoom_in = ctx.input_mut(|i| {
+            i.consume_key(Modifiers::NONE, Key::Plus)
+                || i.consume_key(Modifiers::NONE, Key::Equals)
+                || i.consume_key(Modifiers::SHIFT, Key::Equals)
+        });
+        if zoom_in {
+            crate::ui::screens::pathway::handle_shortcut(app, PathwayKey::ZoomIn);
+            handled = true;
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Minus)) {
+            crate::ui::screens::pathway::handle_shortcut(app, PathwayKey::ZoomOut);
+            handled = true;
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Num0)) {
+            crate::ui::screens::pathway::handle_shortcut(app, PathwayKey::Reset);
+            handled = true;
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter)) {
+            crate::ui::screens::pathway::handle_shortcut(app, PathwayKey::OpenSelected);
+            handled = true;
+        }
+        if handled {
+            crate::perf::latency::reflect(crate::perf::latency::Kind::PathwayCommand);
+        }
+    }
+
     // Wheel over the active board steps the history instead of scrolling the
     // outer page.
     handle_wheel(app, ctx);
@@ -675,6 +765,7 @@ fn flip_active(app: &mut App) {
             }
         }
         Route::Training => training::flip_active(app),
+        Route::Puzzles => crate::ui::screens::puzzles::flip_active(app),
         _ => {}
     }
 }
@@ -696,6 +787,7 @@ fn cancel_board_interaction(app: &mut App) {
             }
         }
         Route::Training => training::cancel_board_interaction(app),
+        Route::Puzzles => crate::ui::screens::puzzles::cancel_board_interaction(app),
         _ => {}
     }
 }
@@ -721,6 +813,7 @@ fn copy_fen(app: &mut App, ctx: &Context) {
             }
         }),
         Route::Training => training::current_fen(app),
+        Route::Puzzles => crate::ui::screens::puzzles::current_fen(app),
         _ => None,
     }
     .or_else(|| app.live.as_ref().map(|state| state.game.fen()))
