@@ -50,6 +50,49 @@ Themes, GameUrl, OpeningTags).
 Demo screenshots and tests use three clearly labelled sample rows generated in
 `src/data/demo.rs` and inline CSV fixtures, not Lichess content.
 
+## Opening data
+
+The Opening Trainer ships two CC0 opening datasets. Neither contains user
+data.
+
+### chess-openings TSV library
+
+- Files: `assets/openings/a.tsv`, `b.tsv`, `c.tsv`, `d.tsv`, `e.tsv`
+- Source: the Lichess `chess-openings` repository, <https://github.com/lichess-org/chess-openings>
+- Licence: CC0 1.0 public domain dedication
+- Date checked: 2026-12-17
+- Build script: none. The five TSV files are committed verbatim and compiled
+  into the binary with `include_str!`; `learn::library::parse_tsv` replays each
+  SAN line into UCI moves and a Zobrist hash on a worker at first use, and
+  `learn::library::tests::embedded_library_loads_cleanly` verifies every shipped
+  row on every test run.
+
+### Lichess monthly opening tree pack
+
+- File: `assets/openings/lichess_2013-01.sqlite` (pack format version 1)
+- Source: the Lichess open database standard rated PGN for 2013-01,
+  <https://database.lichess.org/#standard_games> (`lichess_db_standard_rated_2013-01.pgn.zst`)
+- Licence: CC0 1.0 public domain dedication
+- Date built: 2026-12-17
+- Build script: `tools/build_opening_pack.rs` (binary target
+  `build_opening_pack`). Rebuild with:
+
+  ```sh
+  ./target/release/build_opening_pack /path/to/lichess_db_standard_rated_2013-01.pgn.zst \
+    assets/openings/lichess_2013-01.sqlite --min-count 30
+  ```
+
+- Metadata stored in the pack and shown by the app: source file
+  `lichess_db_standard_rated_2013-01.pgn.zst`, 121,332 standard rated games
+  seen and included, first 24 plies counted, minimum count 30, 1,703 positions
+  and 3,301 moves kept, 1,860,587 moves pruned below the threshold, rating bands
+  under 1400, 1400 to 1900 and above 1900.
+- Provenance limit: the shipped pack covers one calendar month of rated
+  standard games. Its counts are real observations for that month and are
+  labelled with the source file and build date. It is a sample tree and is not
+  claimed to represent all Lichess history. The app never extrapolates
+  positions or counts below the minimum threshold.
+
 ## Rust crates
 
 Every crate compiled into the binary is declared in `Cargo.toml` with its
@@ -83,5 +126,5 @@ egui, eframe and epaint are MIT or Apache-2.0, dual-licensed.
 
 ## Assets still to come
 
-Puzzle sets, opening books and sound files are not part of this build. Each one
-will be added to this file with its source and licence before it ships.
+Sound files are not part of this build. Any new dataset will be added to this
+file with its source, licence, date and build script before it ships.

@@ -194,3 +194,46 @@ trace hook increments one process-global counter, so statements on background
 worker connections (the games-list load, explorer sample and batched
 visible-row PGN fetch) are included even though per-frame UI reads are served
 from the read-model cache.
+
+## Step 9 opening training
+
+Fixture: seeded copy of the demo profile database (evolved to schema V8 on
+open), containing one repertoire line. The screen imports the bundled
+`assets/openings/lichess_2013-01.sqlite` pack during the harness readiness
+wait, and the start position coach evaluation is primed in
+`opening_eval_cache` so measured frames read cached evidence. Command:
+
+```sh
+XDG_DATA_HOME=/tmp/ct-perf/data CT_PERF_OUT=/tmp/ct-perf/step9.txt \
+  CT_LATENCY_OUT=/tmp/ct-perf/step9.latency \
+  CT_PERF_SCENARIOS=training_explore,training_drill,latency_training_step \
+  target/release/chess-trainer
+```
+
+Release binary, 1920x1080, 600 frames for the frame scenarios and 120 arrow
+steps for the latency scenario:
+
+| Scenario | Frames | p50 | p95 | p99 | UI ms | DB/f | Textures/f | Repaints/f | Target p99 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| training_explore | 600 | 2.699 | 3.821 | 5.012 | 2.371 | 0.00 | 0.000 | 1.0 | <=16.7 |
+| training_drill | 600 | 0.362 | 0.396 | 0.430 | 0.158 | 0.00 | 0.000 | 1.0 | <=16.7 |
+| latency_training_step | 239 | 0.409 | 0.475 | 1.384 | 0.155 | 0.00 | 0.000 | 2.5 | <=16.7 |
+
+Input to presented latency, `arrow_step` (training Learn step, 120 samples):
+p50 0.430 ms, p95 0.521 ms, p99 0.912 ms, max 1.376 ms. This is well inside
+two 60 Hz frames (33.3 ms) in the headless release harness.
+
+All UI-thread work runs on the worker pool or the database worker: the TSV
+library parse, pack import, repertoire/tree reads, explorer statistics, eval
+cache reads, builder and export jobs. `db_per_frame` stays 0.00 during measured
+frames because no interface-thread statement runs. The readiness wait is
+excluded from the frame statistics; it imports the pack and seeds the library
+once on workers. Starting a session cancels stale background coach searches
+before `ucinewgame` so queued evaluations cannot race the next search.
+
+Honest limits: the frame and latency numbers were measured in the headless
+release harness only; a paced native X11 run for the Training route was not
+repeated. The Training fixture has one repertoire line, so drill and Learn
+latency cover one line and do not exercise a large repertoire tree. Background
+coach evaluation of many built positions is wired with a progress bar and
+persistent cache but was not measured end to end in this perf run.

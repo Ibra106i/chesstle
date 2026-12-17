@@ -289,11 +289,12 @@ and its honest limits.
 
 ## 6. Phase 3: Steps 9 to 12 (F32 to F55)
 
-Status: started. `PROMPT-BUNDLE.txt` still ends at the Step 8 acceptance
-criteria, so the feature text for Steps 9 to 12 is not available; `docs/STEPS.md`
-records the exact missing-input marker. Phase 3 work is therefore limited to
-what the existing schema and route copy already fix, and no scoring rule,
-screen layout or acceptance criterion for F32 to F55 is invented.
+Status: started. The Step 9 openings brief (F39, F40, F41, F50 and shared SM-2
+SRS) was supplied separately and WP7 is done. `PROMPT-BUNDLE.txt` still ends at
+the Step 8 acceptance criteria, so the puzzle trainer text (F32, F33) and the
+Steps 10 to 12 text (F42 to F55) remain unavailable; `docs/STEPS.md` records the
+exact missing-input marker. No scoring rule, screen layout or acceptance
+criterion for those features is invented.
 
 Work packages:
 
@@ -301,15 +302,33 @@ Work packages:
 | --- | --- | --- |
 | WP5 Puzzle bank and attempt storage | `src/data/puzzles.rs`: parse the published puzzle CSV, write the existing `puzzles` table in bounded batches, read back by id and by rating/theme index without loading the bank, record per-profile `puzzle_attempts` and fold them into `puzzle_stats` per theme, with profile isolation tests. No rating algorithm and no UI. | Done (D87) |
 | WP6 Puzzle trainer interface (F32, F33) | Solving flow, board interaction, theme practice, per-profile ratings and streaks. | Blocked: needs the Step 9 or 10 text that defines what counts as solved, the scoring rule and the screen layout |
-| WP7 Training (F34 to F41) | Repertoire drill, line trainer, tablebase endgame exercises using `repertoires`, `repertoire_lines`. | Blocked: same |
+| WP7 Training (F39, F40, F41, F50) | Offline opening tree pack builder, CC0 opening library and explorer, repertoire builder, line trainer, shared SM-2 SRS and the Openings workspace on `Route::Training`; Endgames labelled for Step 10. | Done (D88 to D93) |
 | WP8 Courses (F42, F47) | `.course` archive format, lesson playback and progress using `courses`, `lessons`, `lesson_progress`. | Blocked: same |
 | WP9 Pathway and mistake puzzles (F51 to F55) | Dependency graph over `pathway_nodes`, `pathway_edges`; F54 consumes the Step 8 `MistakePracticeRequest`. | Blocked: same |
 
-WP5 is the only package that can be built without inventing behavior: every
+WP5 was the first package that could be built without inventing behavior: every
 column it writes already exists in schema V1, the puzzle format is the published
 Lichess format with its own semantics, and the route copy already states that
-the set is imported into the `puzzles` table. It lands with tests and without
-touching any screen.
+the set is imported into the `puzzles` table. WP7 was then specified in the
+Step 9 openings brief and delivered as follows.
+
+### 6.1 Step 9 Openings (WP7, F39 F40 F41 F50)
+
+| Deliverable | Implementation | Evidence |
+| --- | --- | --- |
+| F50 offline opening tree tool | `src/learn/opening_pack.rs` (shared format and streaming collector), `tools/build_opening_pack.rs`, `assets/openings/lichess_2013-01.sqlite`, rebuild command in `THIRD-PARTY.md` | 5 pack unit tests; pack built from 121,332 standard rated 2013-01 games, 24 plies, bands under 1400 / 1400 to 1900 / above 1900, minimum count 30, 1,703 positions and 3,301 moves kept |
+| F39 library and explorer | CC0 `assets/openings/a.tsv` to `e.tsv` embedded via `include_str!`, `src/learn/library.rs` index with SAN to UCI and Zobrist replay, `src/data/openings.rs` import, explorer queries, eval cache, `src/ui/screens/training.rs` Explore workspace | 4 library tests including transposition lookup and a sub-50 ms lookup test; pack import rejects missing, wrong-version and tampered files while preserving the existing pack; eval cache round-trip and malformed JSON fallback; worker seeding on file-backed databases with regression test |
+| F41 repertoire builder | `src/learn/repertoire.rs` pure builder, suggestions and PGN / `.course` stub export; Build workspace and background eval queue in `training.rs` | 8 repertoire tests covering the 8 point own margin, 90% coverage with four reply cap, depth 14, deterministic tree, gaps, nearest band, 10 point suggestion threshold and exports |
+| Shared SM-2 SRS | `src/learn/srs.rs`; schema V8 SRS columns on `lesson_progress` and `repertoire_lines`; storage in `src/data/openings.rs` | 9 SRS tests including 1 and 6 day intervals, ease floor, failure due now, leap day, overdue and backwards clock, clamped stored values; profile isolation tests for repertoire lines and lesson progress |
+| F40 line trainer | `src/learn/trainer.rs` Learn, Drill, Test state machine and deviation verdicts; Train workspace, session shortcuts, timer and due counter in `training.rs` | 10 trainer tests including hint quality, mixed Test order, wrong move due now, verdict thresholds, SAN-replayed verdict fixture, timer expiry and Playable continuation; screen draw and PV SAN tests |
+| Screen, shortcuts and gates | Left tree / centre board / right line card on `Route::Training`, Endgames Step 10 shell, `shortcuts.rs` and `?` sheet and Settings > Keyboard entries; all jobs on workers | `docs/AUDIT.md` Step 9 section; `docs/PERF.md` Step 9 section; 496 tests, clippy clean, design lint exit 0 |
+
+Execution order was: F50 pack format and builder and shipped sample pack; F39
+library, schema V8, pack import, explorer and Learn/Explore screen; F41
+repertoire builder and SM-2 storage; F40 trainer state machine and full
+session UI; docs and verification. The harness readiness fix keeps pending
+worker jobs across polls and adds scenarios `training_explore`,
+`training_drill` and `latency_training_step`.
 
 ## 7. Risks and honest limits
 

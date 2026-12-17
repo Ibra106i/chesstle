@@ -1,13 +1,16 @@
-# Audited QA & performance report: steps 1–7 (F1–F27) and Step 8 (F28–F31)
+# Audited QA & performance report: steps 1 to 7 (F1 to F27), Step 8 (F28 to F31) and Step 9 openings (F39 to F50)
 
 Date: 2026-12-15 (updated 2026-12-16 for adversarial suite, hygiene and Step 8
-completion). Scope: the pre-existing Chesstle workspace (Steps 1–7, F1–F27)
-audited as hostile QA/performance engineering, with proven fixes for P0/P1
-defects, cheap P2s, and a documented P3 backlog. Step 8 (F28–F31) was out of
-scope for the original audit and was then implemented and verified under
-`docs/PLAN.md`; its report is in the Step 8 section below. Learn features
-(F32–F55), whose specification text is missing from `PROMPT-BUNDLE.txt`, and
-RAM/CPU/thread/hash tuning remain out of scope and unchanged.
+completion; updated 2026-12-17 for Step 9 openings). Scope: the pre-existing
+Chesstle workspace (Steps 1 to 7, F1 to F27) audited as hostile QA/performance
+engineering, with proven fixes for P0/P1 defects, cheap P2s, and a documented
+P3 backlog. Step 8 (F28 to F31) was out of scope for the original audit and was
+then implemented and verified under `docs/PLAN.md`; its report is in the Step 8
+section below. The Step 9 openings brief (F39, F40, F41, F50) was supplied and
+is reported in the Step 9 section below. The puzzle trainer interface (F32,
+F33) and Steps 10 to 12 (F42 to F55), whose specification text is missing from
+`PROMPT-BUNDLE.txt`, and RAM/CPU/thread/hash tuning remain out of scope and
+unchanged.
 
 Authoritative inputs found in the workspace: `PROMPT-BUNDLE.txt` and
 `CHECKLIST-STEPS-1-5.md` (plus its Step 7 and 8 addenda). `AGENTS.md`,
@@ -652,6 +655,57 @@ Honest limits:
 - Steps 9 to 12 (F32 to F55) were not included in `PROMPT-BUNDLE.txt` and were
   not implemented or guessed.
 
+## Step 9 Openings: F39, F40, F41, F50 and shared SM-2 SRS
+
+Delivered under the Phase 3 rules (D86) on `Route::Training`, replacing the
+old Opening & Endgame Training shell. Decisions are D88 to D93. Feature commits:
+`3e4ec8d` (F50 pack format, builder and sample pack), `9ba2fb1` (F39 library,
+explorer storage and shared SM-2 scheduler), `a6e6bca` (F41 repertoire builder),
+`6b1a5c5` (F40 line trainer and Openings workspace screen), and this docs commit
+(D93). The pre-existing rustfmt-only changes to untouched modules landed
+separately as `e232857`.
+
+| Feature | Status | Evidence |
+|---|---|---|
+| F50 offline opening tree pack tool | DONE | `src/learn/opening_pack.rs` and `tools/build_opening_pack.rs` stream a Lichess `.pgn.zst` through `pgn_reader` without loading games, keep standard rated games with real results, count per-Zobrist positions and moves over the first 24 plies in bands under 1400, 1400 to 1900 and above 1900, and prune below minimum count 30. Pack format version 1 stores source, build date, games seen/included, max plies, min count and pruned count. Shipped sample `assets/openings/lichess_2013-01.sqlite`: 121,332 of 121,332 games included, 1,703 positions, 3,301 moves, 1,860,587 moves pruned. Five pack tests cover bands, streaming rated/standard filtering, pruning, versioned output and the 24-ply limit. Rebuild command is in `THIRD-PARTY.md`. |
+| F39 opening library and explorer | DONE | CC0 `assets/openings/{a..e}.tsv` compiled in with `include_str!`; `src/learn/library.rs` replays SAN to UCI and Zobrist hashes and answers exact prefix and transposition lookups (4 tests including a sub-50 ms lookup test). `Db::import_opening_library` replaces rows in a transaction; `Db::import_opening_pack` attaches the pack read-only, checks version 1 before replacing data, copies in one transaction and detaches on every path (tests for missing file, wrong version and tampered file preserve the existing pack). Explorer queries use the pack primary key for a band or sum all bands, and the eval cache persists coach PV JSON with malformed JSON read as an empty PV. The Explore workspace on `Route::Training` has virtualized family and move lists, band filter, real W-D-L bar, ECO/name by position, cached coach evaluation at depth 14, offline operation, and a single-action import empty state when no pack exists. Worker seeding regression test `file_backed_seeding_keeps_worker_jobs_until_they_finish` covers the file-backed job chain. |
+| F41 repertoire builder | DONE | `src/learn/repertoire.rs` implements the specified rules as a pure builder: own move is the most popular within 8 win percentage points, opponent replies cover at least 90% with at most four per position, default depth 14, nearest band from profile rating (mid when absent), gaps flagged instead of guessed, and suggestions for reviewed book exits losing more than 10 win percentage points. The Build workspace supports colour, family search, band, depth, build on a worker, save per profile, background coach evaluation at depth 10 with progress and persistent cache, and worker file export of PGN plus a `.course` JSON manifest stub. Eight repertoire tests cover the margins, coverage cap, depth, determinism, gaps, band selection, suggestions and exports. |
+| Shared SM-2 SRS | DONE | `src/learn/srs.rs` is a pure scheduler: ease starts at 2.5 with floor 1.3; intervals 1 day, 6 days then interval times ease; recall Wrong/Hesitant/Correct/Easy maps to quality 0/3/4/5; failure resets interval, lowers ease by 0.2 and sets due now. Due dates are absolute Unix UTC seconds; overdue reschedules from actual review time and a backwards clock never pulls a due date earlier; stored values clamp and unknown states read as new. Schema V8 adds the SRS columns to `lesson_progress` and `repertoire_lines`, with profile isolation tests for both. Nine SRS tests include leap day and clock reversal. |
+| F40 line trainer | DONE | `src/learn/trainer.rs` runs Learn, Drill and Test over one line list: Learn steps through with no grading until the 1 to 5 rating; Drill asks the player's moves, auto-plays replies and lowers recall quality when a hint is used; Test mixes lines deterministically, disables hints and offers an optional 30 to 180 second timer. Deviations are graded from coach searches at depth 12 with thresholds Playable at or below 5 win percentage points, Inaccurate at or below 10, Refuted above 10 or with a tactic/mate and PV. Refuted records Wrong and makes the line due now; Playable and Inaccurate clear the deviation and continue. The Train workspace has the left repertoire tree, centre board, right due counter and line card, retry and give-up controls, PV in SAN, and failed-line rescheduling. Ten trainer tests cover modes, hints, mixing, wrong answers, thresholds, a SAN-replayed verdict fixture, timer expiry and Playable continuation; screen tests cover draw stability and PV display. |
+| Screen shell, shortcuts and rules | DONE | `Route::Training` uses a left tree, centre board, right evidence/line card layout in `src/ui/screens/training.rs`; the Endgames tab is a labelled Step 10 shell. Space, Left/Right, Enter, H, R, 1 to 5 and Esc are registered in `shortcuts.rs`, the `?` sheet and Settings > Keyboard. The screen uses the shared glass kit and theme tokens only, virtualizes family, tree and move rows, and moves database, file, parsing, pack import and export work to worker jobs. `App` routes coach engine events to the Training screen only while it is shown and releases the coach and session state on leave or profile switch. |
+| Verification | DONE | `cargo test --bin chess-trainer`: 496 passed, 0 failed, 0 ignored. `cargo clippy --all-targets -- -D warnings`: clean. `python3 scripts/design_lint.py`: exit 0, 0 failures, 56 pre-existing en-dash warnings. `cargo build --release`: succeeded. Perf harness release run on a seeded schema V8 fixture with one repertoire line and the bundled pack imported: `training_explore` p50/p95/p99 2.699/3.821/5.012 ms (UI 2.371), `training_drill` 0.362/0.396/0.430 ms (UI 0.158), `latency_training_step` p99 1.384 ms, training arrow-step input-to-presented n=120 p50/p95/p99 0.430/0.521/0.912 ms (max 1.376), all against the 16.7 ms p99 target and within two frames. `docs/PERF.md` records the command and method. |
+
+Honest limits and NOT VERIFIED items:
+
+- The shipped pack covers one month (Lichess standard rated 2013-01) and labels
+  its source file and build date. The counts are real for that month and are
+  not a full-history tree or a claim about all Lichess games. A full-month
+  `.pgn.zst` rebuild was not re-run in this final verification; the committed
+  pack metadata and its builder tests are the evidence for the sample.
+- The perf fixture has one repertoire line. Training drill and Learn latency
+  cover that line and do not measure a large repertoire tree or many concurrent
+  background coach evaluations with a live engine.
+- Training latency numbers are from the headless release harness; a paced
+  native X11 input-to-presented run for the Training route was not repeated
+  (the native measurement method and earlier route results remain in
+  `docs/PERF.md`).
+- The background coach evaluation queue and live deviation searches depend on
+  Stockfish. Tests cover thresholds, verdict construction and state
+  transitions with deterministic fixtures; the live multi-position engine sweep
+  and its cache progress were not exhaustively timed.
+- The Endgames tab is a labelled shell for Step 10 and does nothing beyond its
+  empty state. The `.course` export is a manifest stub, not the full course
+  archive format.
+- No reference image exists at `design/screens/09-openings-endgames.png` (the
+  `design/` directory is absent), so no curated Training still was added.
+  Headless draw tests verify state and no-panic rendering, not pixel judgement.
+- Visual accessibility of the new screen was checked through shared themed
+  widgets, focusable controls and the design lint; a manual screen-reader pass
+  was not run.
+- The puzzle trainer interface (F32, F33) and Steps 10 to 12 (F42 to F55)
+  remain blocked on missing specification text and were not implemented or
+  guessed.
+
 ## Phase 3 status: Steps 9 to 12 (F32–F55)
 
 Started 2026-12-17 under the Phase 3 rules recorded as D86. The feature text for
@@ -662,13 +716,16 @@ behavior, scoring rule or screen layout has been implemented or inferred.
 | Package | Status | Evidence |
 |---|---|---|
 | WP5 puzzle bank and attempt storage | DONE | `src/data/puzzles.rs`, 7 unit tests, D87 |
-| WP6 to WP9 puzzle trainer, training, courses, pathway | NOT STARTED | Blocked on the missing specification text |
+| WP7 openings training (F39, F40, F41, F50) | DONE | Step 9 Openings section above, D88 to D93, commits `3e4ec8d`, `9ba2fb1`, `a6e6bca`, `6b1a5c5` |
+| WP6 puzzle trainer (F32, F33) and WP8 to WP9 courses, pathway | NOT STARTED | Blocked on the missing specification text |
 
 WP5 added the first Phase 3 code: parsing the published puzzle CSV, writing the
 existing `puzzles` table in bounded transactions, reading puzzles back through
 the rating and theme indexes, and recording per-profile attempts and theme
-totals with isolation tests. It introduces no UI, no rating algorithm and no new
-table, so nothing beyond the schema contract is claimed.
+totals with isolation tests. WP7 followed once the Step 9 openings brief was
+supplied, adding the offline pack, library/explorer, repertoire builder, line
+trainer, shared SM-2 SRS and the Openings screen under schema V8. The puzzle
+trainer and the Step 10 to 12 packages remain blocked on missing text.
 
 ## Fix commits (baseline `82b6de9` to HEAD)
 
