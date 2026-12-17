@@ -6,8 +6,8 @@
 //! values: the `calibrated` column records which points came from a real
 //! gauntlet. Nothing here claims a provisional number is measured.
 
-use anyhow::{bail, Context, Result};
-use rusqlite::{params, OptionalExtension};
+use anyhow::{Context, Result, bail};
+use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use super::Db;
@@ -131,7 +131,11 @@ impl RatingCurve {
 
     /// Replace or insert one point. Used by calibration.
     pub fn set(&mut self, point: RatingPoint) {
-        match self.points.iter_mut().find(|p| p.stockfish == point.stockfish) {
+        match self
+            .points
+            .iter_mut()
+            .find(|p| p.stockfish == point.stockfish)
+        {
             Some(existing) => *existing = point,
             None => {
                 self.points.push(point);
@@ -329,7 +333,11 @@ impl Db {
 /// Look up one point, for callers that only need a single row.
 #[allow(dead_code)] // single-point lookup helper; not called in this build.
 pub fn point_at(curve: &RatingCurve, stockfish: u32) -> Option<RatingPoint> {
-    curve.points().iter().copied().find(|p| p.stockfish == stockfish)
+    curve
+        .points()
+        .iter()
+        .copied()
+        .find(|p| p.stockfish == stockfish)
 }
 
 /// Read the stored `calibrated` flag for one rating without building a curve.
@@ -372,8 +380,18 @@ mod tests {
     #[test]
     fn interpolation_is_linear_between_anchors_and_clamped_outside() {
         let curve = RatingCurve::new(vec![
-            RatingPoint { stockfish: 1000, chesscom: 1000, fide: 1000, calibrated: false },
-            RatingPoint { stockfish: 2000, chesscom: 2200, fide: 2100, calibrated: false },
+            RatingPoint {
+                stockfish: 1000,
+                chesscom: 1000,
+                fide: 1000,
+                calibrated: false,
+            },
+            RatingPoint {
+                stockfish: 2000,
+                chesscom: 2200,
+                fide: 2100,
+                calibrated: false,
+            },
         ]);
         assert_eq!(curve.chesscom_at(1500), Some(1600));
         assert_eq!(curve.fide_at(1250), Some(1275));
@@ -451,9 +469,10 @@ mod tests {
         assert_eq!(db.rating_map().unwrap(), before);
 
         assert!(db.import_rating_map("{ not json").is_err());
-        assert!(db
-            .import_rating_map(r#"{"version": 9, "points": []}"#)
-            .is_err());
+        assert!(
+            db.import_rating_map(r#"{"version": 9, "points": []}"#)
+                .is_err()
+        );
         assert_eq!(db.rating_map().unwrap(), before);
     }
 }

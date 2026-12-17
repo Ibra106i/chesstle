@@ -10,12 +10,11 @@
 
 use std::time::{Duration, Instant};
 
-use egui::{vec2, RichText};
+use egui::{RichText, vec2};
 use shakmaty::{Color, Role, Square};
 
 use crate::app::shell::page_header;
 use crate::app::{App, Route};
-use crate::jobs::Job;
 use crate::assets::fonts;
 use crate::assets::pieces::PieceArt;
 use crate::chess_core::{self, Game, PgnTags};
@@ -23,14 +22,15 @@ use crate::engine::{
     AnalyzeRequest, CandidateSet, EngineEvent, EngineMode, EngineRole, OpeningBook, Rng, Score,
     StrengthPlan,
 };
+use crate::jobs::Job;
+use crate::review::coach::{
+    CoachState, MOVETIME_MS, MULTIPV, MoveRecord, MoveReport, Strictness, pv_san,
+};
+use crate::review::{self, Classification};
 use crate::session::{Clock, Handicap, SessionEnd, TimeControl};
 use crate::sound::SoundKind;
 use crate::ui::board::{self, BoardAction, BoardOverlay, BoardState, Mode};
 use crate::ui::widgets::{self, ButtonKind};
-use crate::review::coach::{
-    pv_san, CoachState, MoveRecord, MoveReport, Strictness, MOVETIME_MS, MULTIPV,
-};
-use crate::review::{self, Classification};
 
 /// The engine accepts a draw offer only when its own search is this close to
 /// level. Anything else is declined with the evaluation it actually reached.
@@ -408,9 +408,10 @@ impl LiveGameState {
         if !self.is_player_turn() {
             return Err("it is not your turn".into());
         }
-        let mv = self.game.find_move(from, to, promotion).ok_or_else(|| {
-            format!("{from} to {to} is not a legal move in this position")
-        })?;
+        let mv = self
+            .game
+            .find_move(from, to, promotion)
+            .ok_or_else(|| format!("{from} to {to} is not a legal move in this position"))?;
         let fen_before = self.game.fen();
         let ply = self.game.ply();
         let pressure = self.time_pressure() > 0.0;
@@ -528,9 +529,10 @@ impl LiveGameState {
             && let (Some(from), Some(to)) = (
                 chess_core::move_from(entry.mv),
                 chess_core::move_to(entry.mv),
-            ) {
-                self.board.note_move(from, to);
-            }
+            )
+        {
+            self.board.note_move(from, to);
+        }
         self.last_eval_white = None;
         self.browse_ply = None;
         self.browse_game = None;
@@ -645,7 +647,11 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, wood: bool) {
     if !handicap.is_none() {
         detail = format!("{detail} · {}", handicap.summary());
     }
-    let title = if wood { "Live Game · Wood" } else { "Live Game" };
+    let title = if wood {
+        "Live Game · Wood"
+    } else {
+        "Live Game"
+    };
     let subtitle = match &app.opponent {
         Some(bot) => format!("{} · {} · {detail}", bot.name, bot.band().label()),
         None => match &opponent {
@@ -664,7 +670,11 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, wood: bool) {
             ui.ctx().copy_text(pgn);
             app.toast("PGN copied to clipboard", false);
         }
-        let export_label = if hunting_export { "Exporting…" } else { "Export PGN" };
+        let export_label = if hunting_export {
+            "Exporting…"
+        } else {
+            "Export PGN"
+        };
         if widgets::button(ui, &theme, export_label, ButtonKind::Secondary).clicked()
             && !hunting_export
         {
@@ -733,23 +743,14 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, wood: bool) {
     }
 
     // A pending promotion is drawn here so the picker can borrow the state.
-    let promotion = app
-        .live
-        .as_ref()
-        .and_then(|s| s.board.pending_promotion);
+    let promotion = app.live.as_ref().and_then(|s| s.board.pending_promotion);
     if let Some((from, to)) = promotion {
         let theme = theme.clone();
         let chosen = match app.live.as_mut() {
             Some(state) => widgets::card(ui, &theme, 10.0, |ui| {
                 ui.horizontal(|ui| {
                     widgets::section_label(ui, &theme, "Promote to");
-                    board::promotion_picker(
-                        ui,
-                        &theme,
-                        &mut state.pieces,
-                        state.game.turn(),
-                        44.0,
-                    )
+                    board::promotion_picker(ui, &theme, &mut state.pieces, state.game.turn(), 44.0)
                 })
                 .inner
             }),
@@ -855,7 +856,10 @@ fn resolve_premove(app: &mut App) {
         app.sound.play(sound);
     }
     if discarded {
-        app.toast("Premove discarded: it is not legal in the new position", false);
+        app.toast(
+            "Premove discarded: it is not legal in the new position",
+            false,
+        );
     }
 }
 
@@ -938,7 +942,8 @@ fn board_card(
         overlay.arrow = None;
         overlay.marks.clear();
     }
-    let opponent_pending = !state.finished() && !state.is_player_turn() && state.browse_ply.is_none();
+    let opponent_pending =
+        !state.finished() && !state.is_player_turn() && state.browse_ply.is_none();
     let mut reset_pending = false;
 
     widgets::card(ui, theme, 14.0, |ui| {
@@ -959,9 +964,10 @@ fn board_card(
                 theme.text_dim.c(),
             );
             if state.coach.show_eval
-                && let Some(text) = eval_chip(state) {
-                    widgets::chip(ui, theme, &text, theme.text_dim.c());
-                }
+                && let Some(text) = eval_chip(state)
+            {
+                widgets::chip(ui, theme, &text, theme.text_dim.c());
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let move_number = state.game.ply() / 2 + 1;
                 widgets::chip(
@@ -973,7 +979,8 @@ fn board_card(
                 if widgets::button(ui, theme, "Reset", ButtonKind::Ghost).clicked() {
                     reset_pending = true;
                 }
-                if widgets::button_with_icon(ui, theme, "flip", "Flip", ButtonKind::Ghost).clicked() {
+                if widgets::button_with_icon(ui, theme, "flip", "Flip", ButtonKind::Ghost).clicked()
+                {
                     flip_now = true;
                 }
             });
@@ -1013,10 +1020,11 @@ fn board_card(
                 ui.add_space(6.0);
             }
             if let Some(ply) = state.browse_ply
-                && state.browse_game.as_ref().map(|(p, _)| *p) != Some(ply) {
-                    let game = state.game.position_at(ply);
-                    state.browse_game = Some((ply, game));
-                }
+                && state.browse_game.as_ref().map(|(p, _)| *p) != Some(ply)
+            {
+                let game = state.game.position_at(ply);
+                state.browse_game = Some((ply, game));
+            }
             let shown = match state.browse_ply {
                 Some(_) => state
                     .browse_game
@@ -1049,7 +1057,11 @@ fn board_card(
             } else {
                 theme.text.c()
             };
-            ui.label(RichText::new(status).font(fonts::heading(12.5)).color(colour));
+            ui.label(
+                RichText::new(status)
+                    .font(fonts::heading(12.5))
+                    .color(colour),
+            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if opponent_pending {
                     ui.spinner();
@@ -1239,7 +1251,11 @@ fn player_row(
             ui.label(
                 RichText::new(if to_move { "To move" } else { "Waiting" })
                     .font(egui::FontId::proportional(10.5))
-                    .color(if to_move { theme.text.c() } else { theme.text_dim.c() }),
+                    .color(if to_move {
+                        theme.text.c()
+                    } else {
+                        theme.text_dim.c()
+                    }),
             );
         });
         if let Some(time) = time {
@@ -1257,11 +1273,7 @@ fn player_row(
     });
 }
 
-fn game_card(
-    app: &mut App,
-    ui: &mut egui::Ui,
-    theme: &crate::theme::Theme,
-) -> Option<GameCommand> {
+fn game_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme) -> Option<GameCommand> {
     let (ply, saved, plan, book, session, finished, player_turn, can_takeback, confirm, saving) = {
         let state = app.live.as_ref()?;
         (
@@ -1336,8 +1348,7 @@ fn game_card(
             if widgets::button(ui, theme, save_label, ButtonKind::Secondary).clicked() && !saving {
                 save_current(app);
             }
-            if can_takeback
-                && widgets::button(ui, theme, "Take back", ButtonKind::Ghost).clicked()
+            if can_takeback && widgets::button(ui, theme, "Take back", ButtonKind::Ghost).clicked()
             {
                 command = Some(GameCommand::Takeback);
             }
@@ -1424,12 +1435,7 @@ fn analysis_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme) 
                 };
                 widgets::chip(ui, theme, &label, theme.text_dim.c());
                 if graded > 0 {
-                    widgets::chip(
-                        ui,
-                        theme,
-                        &format!("{graded} graded"),
-                        theme.text_dim.c(),
-                    );
+                    widgets::chip(ui, theme, &format!("{graded} graded"), theme.text_dim.c());
                 }
             });
         });
@@ -1620,7 +1626,8 @@ fn coach_tab(
     if notes.is_empty() {
         ui.label(
             RichText::new(if state.coach.analysing {
-                app.locale.pick("Analysing this position…", "Analyzing this position…")
+                app.locale
+                    .pick("Analysing this position…", "Analyzing this position…")
             } else {
                 "Nothing to flag yet."
             })
@@ -1673,7 +1680,11 @@ fn coach_tab(
                 });
                 ui.add_space(3.0);
                 for (i, paragraph) in report.note.paragraphs().iter().enumerate() {
-                    let colour = if i == 0 { theme.text.c() } else { theme.text_dim.c() };
+                    let colour = if i == 0 {
+                        theme.text.c()
+                    } else {
+                        theme.text_dim.c()
+                    };
                     ui.label(
                         RichText::new(paragraph)
                             .font(egui::FontId::proportional(11.0))
@@ -1766,7 +1777,6 @@ fn lines_tab(app: &App, ui: &mut egui::Ui, theme: &crate::theme::Theme, analysin
         });
 }
 
-
 /// White-relative score text, with mate shown as M rather than centipawns.
 fn score_text(score: Score, to_move: Color) -> String {
     match score {
@@ -1817,14 +1827,16 @@ pub(crate) fn smooth_eval_share(current: Option<f32>, target: f32, dt: f64) -> f
 /// Pair of colours the evaluation bar uses: the dark side and the light side,
 /// both taken from the active theme rather than hard-coded literals.
 pub(crate) fn eval_bar_colours(theme: &crate::theme::Theme) -> (egui::Color32, egui::Color32) {
-    (
-        theme.glass_tint.with_alpha(255),
-        theme.text.with_alpha(255),
-    )
+    (theme.glass_tint.with_alpha(255), theme.text.with_alpha(255))
 }
 
 /// The vertical evaluation bar: white share from the bottom.
-fn eval_bar(ui: &mut egui::Ui, theme: &crate::theme::Theme, state: &mut LiveGameState, height: f32) {
+fn eval_bar(
+    ui: &mut egui::Ui,
+    theme: &crate::theme::Theme,
+    state: &mut LiveGameState,
+    height: f32,
+) {
     let Some(score) = state
         .coach
         .eval_at(state.game.ply())
@@ -1884,17 +1896,18 @@ fn eval_bar(ui: &mut egui::Ui, theme: &crate::theme::Theme, state: &mut LiveGame
 /// The hint arrow and the two most recent classification badges.
 fn coach_overlay(state: &LiveGameState) -> BoardOverlay {
     let mut overlay = BoardOverlay::default();
-    if state.coach.show_arrow && !state.finished() && state.is_player_turn()
+    if state.coach.show_arrow
+        && !state.finished()
+        && state.is_player_turn()
         && let Some(uci) = state
             .coach
             .eval_at(state.game.ply())
             .and_then(|e| e.best_uci())
-            && let Some(mv) = chess_core::parse_uci(state.game.position(), uci)
-                && let (Some(from), Some(to)) =
-                    (chess_core::move_from(mv), chess_core::move_to(mv))
-                {
-                    overlay.arrow = Some((from, to));
-                }
+        && let Some(mv) = chess_core::parse_uci(state.game.position(), uci)
+        && let (Some(from), Some(to)) = (chess_core::move_from(mv), chess_core::move_to(mv))
+    {
+        overlay.arrow = Some((from, to));
+    }
     let mut shown = 0;
     for report in state.coach.reports().rev() {
         let Some(to) = report.to else {
@@ -1915,12 +1928,14 @@ fn coach_overlay(state: &LiveGameState) -> BoardOverlay {
 
 /// A small clickable chip, used for the Eval and Arrow toggles.
 fn toggle_chip(ui: &mut egui::Ui, theme: &crate::theme::Theme, label: &str, on: bool) -> bool {
-    let colour = if on { theme.accent.c() } else { theme.text_dim.c() };
-    let galley = ui.painter().layout_no_wrap(
-        label.to_owned(),
-        fonts::heading(10.5),
-        colour,
-    );
+    let colour = if on {
+        theme.accent.c()
+    } else {
+        theme.text_dim.c()
+    };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), fonts::heading(10.5), colour);
     let size = galley.size() + egui::vec2(16.0, 7.0);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     let fill = if on {
@@ -1933,7 +1948,8 @@ fn toggle_chip(ui: &mut egui::Ui, theme: &crate::theme::Theme, label: &str, on: 
     } else {
         theme.glass_border.c()
     };
-    ui.painter().rect_filled(rect, egui::CornerRadius::same(6), fill);
+    ui.painter()
+        .rect_filled(rect, egui::CornerRadius::same(6), fill);
     ui.painter().rect_stroke(
         rect,
         egui::CornerRadius::same(6),
@@ -2001,11 +2017,15 @@ fn saved_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme) {
                         game.result_label(),
                         game.ply_count
                     ))
-                        .font(egui::FontId::proportional(11.5))
-                        .color(theme.text.c()),
+                    .font(egui::FontId::proportional(11.5))
+                    .color(theme.text.c()),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let label = if opening == Some(game.id) { "Opening…" } else { "Open" };
+                    let label = if opening == Some(game.id) {
+                        "Opening…"
+                    } else {
+                        "Open"
+                    };
                     if widgets::button(ui, theme, label, ButtonKind::Ghost).clicked()
                         && opening.is_none()
                     {
@@ -2107,8 +2127,7 @@ fn pump_pending_opponent(app: &mut App) {
                 }
                 None => {
                     state.thinking = false;
-                    state.error =
-                        Some("the opponent engine is not accepting work".into());
+                    state.error = Some("the opponent engine is not accepting work".into());
                 }
             }
         }
@@ -2162,11 +2181,7 @@ fn schedule_opponent_if_needed(app: &mut App) {
     // against the rules, so a stale line cannot be played.
     let book_move = match &state.book {
         Some(book) if !book.is_empty() => book
-            .choice(
-                state.game.position(),
-                state.game.ply(),
-                &mut state.rng,
-            )
+            .choice(state.game.position(), state.game.ply(), &mut state.rng)
             .filter(|uci| chess_core::parse_uci(state.game.position(), uci).is_some()),
         _ => None,
     };
@@ -2212,9 +2227,9 @@ fn obvious_recapture(game: &Game) -> bool {
     let Some(target) = chess_core::move_to(last.mv) else {
         return false;
     };
-    legal.iter().any(|mv| {
-        chess_core::move_to(*mv) == Some(target) && review::is_capture(*mv)
-    })
+    legal
+        .iter()
+        .any(|mv| chess_core::move_to(*mv) == Some(target) && review::is_capture(*mv))
 }
 
 /// The oldest position the coach still owes an evaluation for.
@@ -2255,12 +2270,7 @@ fn start_coach_if_needed(app: &mut App) {
         return;
     };
     let mut request = AnalyzeRequest::new(0, state.game.start().fen.clone());
-    request.moves = state
-        .game
-        .uci_history()
-        .into_iter()
-        .take(target)
-        .collect();
+    request.moves = state.game.uci_history().into_iter().take(target).collect();
     request.movetime_ms = Some(MOVETIME_MS);
     request.multipv = Some(MULTIPV);
 
@@ -2281,10 +2291,7 @@ fn start_coach_if_needed(app: &mut App) {
 
 /// Read the coach preferences from the profile the first time the board opens.
 fn sync_coach_settings(app: &mut App) {
-    let needs = app
-        .live
-        .as_ref()
-        .is_some_and(|s| !s.coach.loaded);
+    let needs = app.live.as_ref().is_some_and(|s| !s.coach.loaded);
     if !needs {
         return;
     }
@@ -2585,50 +2592,55 @@ fn pump_live_io(app: &mut App) {
     let mut export_result = None;
     if let Some(state) = app.live.as_mut() {
         if let Some(job) = state.saved_games_job.as_mut()
-            && let Some(result) = job.poll() {
-                saved_result = Some(result);
-            }
+            && let Some(result) = job.poll()
+        {
+            saved_result = Some(result);
+        }
         if saved_result.is_some() {
             state.saved_games_job = None;
         }
         if let Some(job) = state.save_job.as_mut()
-            && let Some(result) = job.poll() {
-                save_result = Some(result);
-            }
+            && let Some(result) = job.poll()
+        {
+            save_result = Some(result);
+        }
         if save_result.is_some() {
             state.save_job = None;
         }
         if let Some(job) = state.reopen_job.as_mut()
-            && let Some(result) = job.poll() {
-                reopen_result = Some(result);
-            }
+            && let Some(result) = job.poll()
+        {
+            reopen_result = Some(result);
+        }
         if reopen_result.is_some() {
             state.reopen_job = None;
         }
         if let Some(job) = state.export_job.as_mut()
-            && let Some(result) = job.poll() {
-                export_result = Some(result);
-            }
+            && let Some(result) = job.poll()
+        {
+            export_result = Some(result);
+        }
         if export_result.is_some() {
             state.export_job = None;
         }
     }
 
     if let Some(result) = saved_result
-        && let Some(state) = app.live.as_mut() {
-            match result {
-                Ok(games) => {
-                    state.saved_games = games;
-                    state.saved_games_profile = Some(app.active_profile);
-                    state.saved_games_loaded = true;
-                    state.saved_games_error = None;
-                }
-                Err(e) => {
-                    state.saved_games_error = Some(e);
-                    state.saved_games_loaded = true;
-                }
+        && let Some(state) = app.live.as_mut()
+    {
+        match result {
+            Ok(games) => {
+                state.saved_games = games;
+                state.saved_games_profile = Some(app.active_profile);
+                state.saved_games_loaded = true;
+                state.saved_games_error = None;
+            }
+            Err(e) => {
+                state.saved_games_error = Some(e);
+                state.saved_games_loaded = true;
             }
         }
+    }
     if let Some(result) = save_result {
         match result {
             Ok(done) => {
@@ -2638,7 +2650,10 @@ fn pump_live_io(app: &mut App) {
                     state.ladder_recorded = done.ladder_recorded;
                 }
                 if let Some(error) = done.review_error {
-                    app.toast(format!("Could not store the coach's analysis: {error}"), true);
+                    app.toast(
+                        format!("Could not store the coach's analysis: {error}"),
+                        true,
+                    );
                 }
                 if let Some(error) = done.ladder_error {
                     app.toast(format!("Could not record the result: {error}"), true);
@@ -2687,9 +2702,10 @@ fn pump_live_io(app: &mut App) {
                     && let (Some(from), Some(to)) = (
                         chess_core::move_from(entry.mv),
                         chess_core::move_to(entry.mv),
-                    ) {
-                        state.board.note_move(from, to);
-                    }
+                    )
+                {
+                    state.board.note_move(from, to);
+                }
                 if done.skipped == 0 {
                     app.toast(format!("Reopened game #{}", done.id), false);
                 } else {
@@ -2717,16 +2733,13 @@ fn pump_live_io(app: &mut App) {
 fn ensure_saved_games(app: &mut App) {
     let profile = app.active_profile;
     let need = app.live.as_ref().is_some_and(|s| {
-        s.saved_games_profile != Some(profile)
-            && s.saved_games_job.is_none()
+        s.saved_games_profile != Some(profile) && s.saved_games_job.is_none()
             || !s.saved_games_loaded && s.saved_games_job.is_none()
     });
     if !need {
         return;
     }
-    let job = app.db_job(move |db| {
-        db.recent_game_ids(profile, 6).map_err(|e| e.to_string())
-    });
+    let job = app.db_job(move |db| db.recent_game_ids(profile, 6).map_err(|e| e.to_string()));
     if let Some(state) = app.live.as_mut() {
         state.saved_games_job = Some(job);
     }
@@ -2738,8 +2751,8 @@ fn build_save_request(app: &App, state: &LiveGameState) -> LiveSaveRequest {
     let pgn = pgn_for(app, state);
     let result = state.result().to_string();
     let time_control = state.control.pgn();
-    let time_class = crate::data::catalog::estimate_time_class(&time_control)
-        .map(|c| c.key().to_string());
+    let time_class =
+        crate::data::catalog::estimate_time_class(&time_control).map(|c| c.key().to_string());
     let player_colour = match state.player_colour {
         Color::White => "white",
         Color::Black => "black",
@@ -3211,7 +3224,9 @@ mod tests {
     #[test]
     fn a_takeback_restores_the_position_and_the_turn_mark() {
         let mut state = LiveGameState::new();
-        state.apply_player_move(Square::E2, Square::E4, None).unwrap();
+        state
+            .apply_player_move(Square::E2, Square::E4, None)
+            .unwrap();
         state.apply_uci_move("e7e5", false).unwrap();
         assert_eq!(state.game.ply(), 2);
         state.takeback().expect("two plies can be taken back");
@@ -3264,7 +3279,10 @@ mod tests {
             manager.poll();
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        assert!(manager.is_ready(EngineRole::Opponent), "engine never became ready");
+        assert!(
+            manager.is_ready(EngineRole::Opponent),
+            "engine never became ready"
+        );
 
         let mut game = Game::new();
         for _ in 0..6 {
@@ -3279,12 +3297,11 @@ mod tests {
             let mut best = None;
             while Instant::now() < deadline && best.is_none() {
                 for event in manager.poll() {
-                    if let EngineEvent::BestMove {
-                        id: got, mv, ..
-                    } = event
-                        && got == id {
-                            best = Some(mv);
-                        }
+                    if let EngineEvent::BestMove { id: got, mv, .. } = event
+                        && got == id
+                    {
+                        best = Some(mv);
+                    }
                 }
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }

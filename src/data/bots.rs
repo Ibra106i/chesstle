@@ -8,12 +8,12 @@
 //! An exported file carries the same personality, so a bot keeps its style on
 //! another machine or in another profile.
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 
 use super::ladder::Bot;
-use super::{now, Db};
+use super::{Db, now};
 use crate::engine::Personality;
 
 /// Marker written into every exported bot file.
@@ -429,7 +429,8 @@ mod tests {
         assert!(db.save_bot(other, &draft).is_err());
         assert!(!db.delete_bot(other, id).unwrap());
 
-        db.set_bot_avatar(owner, id, Some(b"\x89PNG\r\n\x1a\nrest")).unwrap();
+        db.set_bot_avatar(owner, id, Some(b"\x89PNG\r\n\x1a\nrest"))
+            .unwrap();
         assert!(db.bot_avatar(owner, id).unwrap().is_some());
         assert!(db.delete_bot(owner, id).unwrap());
         assert!(db.bot_avatar(owner, id).unwrap().is_none());

@@ -13,10 +13,10 @@
 //!   curve can then be rebuilt through it.
 
 use anyhow::Result;
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-use super::{now, Db};
+use super::{Db, now};
 
 /// One stored gauntlet.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -52,12 +52,7 @@ impl Db {
     }
 
     /// Close a run with its report.
-    pub fn finish_calibration_run(
-        &self,
-        id: i64,
-        games: u32,
-        result_json: &str,
-    ) -> Result<bool> {
+    pub fn finish_calibration_run(&self, id: i64, games: u32, result_json: &str) -> Result<bool> {
         let changed = self.conn.execute(
             "UPDATE calibration_runs SET finished_at = ?1, games = ?2, result_json = ?3
              WHERE id = ?4",
@@ -83,7 +78,8 @@ impl Db {
                     result_json: r.get(4)?,
                 })
             })?;
-            rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+            rows.collect::<rusqlite::Result<Vec<_>>>()
+                .map_err(Into::into)
         })
     }
 
@@ -113,7 +109,15 @@ impl Db {
             "INSERT INTO bot_games
                 (profile_id, game_id, bot_id, player_colour, result, time_control, started_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![profile_id, game_id, bot_id, player_colour, result, time_control, now()],
+            params![
+                profile_id,
+                game_id,
+                bot_id,
+                player_colour,
+                result,
+                time_control,
+                now()
+            ],
         )?;
         Ok(self.conn.last_insert_rowid())
     }
@@ -257,10 +261,13 @@ mod tests {
         let db = db();
         let profile = db.profiles().unwrap()[0].id;
         let id = db.start_calibration_run(profile).unwrap();
-        assert!(db.calibration_runs(profile, 10).unwrap()[0]
-            .finished_at
-            .is_none());
-        db.finish_calibration_run(id, 20, r#"{"pairings":[]}"#).unwrap();
+        assert!(
+            db.calibration_runs(profile, 10).unwrap()[0]
+                .finished_at
+                .is_none()
+        );
+        db.finish_calibration_run(id, 20, r#"{"pairings":[]}"#)
+            .unwrap();
         let runs = db.calibration_runs(profile, 10).unwrap();
         assert_eq!(runs[0].id, id);
         assert_eq!(runs[0].games, 20);
@@ -277,10 +284,21 @@ mod tests {
     #[test]
     fn a_measurement_is_stored_next_to_the_reference() {
         let db = db();
-        let bot = db.ladder().unwrap().into_iter().find(|b| b.name == "Pawn Sprout").unwrap();
+        let bot = db
+            .ladder()
+            .unwrap()
+            .into_iter()
+            .find(|b| b.name == "Pawn Sprout")
+            .unwrap();
         assert!(db.record_measurement(bot.id, 742, 24).unwrap());
-        let after = db.bot(bot.id, db.profiles().unwrap()[0].id).unwrap().unwrap();
-        assert_eq!(after.reference_elo, bot.reference_elo, "the setting is unchanged");
+        let after = db
+            .bot(bot.id, db.profiles().unwrap()[0].id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            after.reference_elo, bot.reference_elo,
+            "the setting is unchanged"
+        );
         assert_eq!(after.measured_elo, Some(742));
         assert_eq!(after.measured_games, 24);
         assert_eq!(after.display_elo(), 742);
@@ -311,13 +329,18 @@ mod tests {
             )
             .unwrap();
         assert!(db.bot_game_for(g).unwrap().is_none(), "not recorded yet");
-        db.record_bot_game(profile, g, bot, "white", "1-0", "").unwrap();
+        db.record_bot_game(profile, g, bot, "white", "1-0", "")
+            .unwrap();
         assert!(db.bot_game_for(g).unwrap().is_some());
-        db.record_bot_game(profile, g, bot, "white", "0-1", "").unwrap();
-        db.record_bot_game(profile, g, bot, "black", "1-0", "").unwrap();
-        db.record_bot_game(profile, g, bot, "black", "1/2-1/2", "").unwrap();
+        db.record_bot_game(profile, g, bot, "white", "0-1", "")
+            .unwrap();
+        db.record_bot_game(profile, g, bot, "black", "1-0", "")
+            .unwrap();
+        db.record_bot_game(profile, g, bot, "black", "1/2-1/2", "")
+            .unwrap();
         // An unfinished game is not counted as anything.
-        db.record_bot_game(profile, g, bot, "white", "*", "").unwrap();
+        db.record_bot_game(profile, g, bot, "white", "*", "")
+            .unwrap();
 
         let played = db.played_bots(profile).unwrap();
         assert_eq!(played.len(), 1);
@@ -334,13 +357,27 @@ mod tests {
         let profile = db.profiles().unwrap()[0].id;
         assert!(db.anchor(profile).unwrap().is_none());
 
-        let first = Anchor { stockfish: 1100, chesscom: 1250, fide: 1150, games: 12 };
+        let first = Anchor {
+            stockfish: 1100,
+            chesscom: 1250,
+            fide: 1150,
+            games: 12,
+        };
         db.set_anchor(profile, first).unwrap();
         assert_eq!(db.anchor(profile).unwrap(), Some(first));
 
-        let second = Anchor { stockfish: 1180, chesscom: 1320, fide: 1210, games: 30 };
+        let second = Anchor {
+            stockfish: 1180,
+            chesscom: 1320,
+            fide: 1210,
+            games: 30,
+        };
         db.set_anchor(profile, second).unwrap();
-        assert_eq!(db.anchor(profile).unwrap(), Some(second), "the newest anchor wins");
+        assert_eq!(
+            db.anchor(profile).unwrap(),
+            Some(second),
+            "the newest anchor wins"
+        );
 
         db.clear_anchor(profile).unwrap();
         assert!(db.anchor(profile).unwrap().is_none());

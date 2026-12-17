@@ -125,9 +125,10 @@ impl Shotter {
         // `CT_SHOT_ACCOUNT_TEXT=erik` fills the link-a-username box so the
         // typed state of the shared text field can be checked visually.
         if route == Route::Accounts
-            && let Ok(text) = std::env::var("CT_SHOT_ACCOUNT_TEXT") {
-                app.accounts_ui.username = text;
-            }
+            && let Ok(text) = std::env::var("CT_SHOT_ACCOUNT_TEXT")
+        {
+            app.accounts_ui.username = text;
+        }
 
         // `CT_SHOT_ABOUT_SECTION=privacy` opens the About tab's Privacy card
         // instead of Terms of Use, so both summaries can be captured.
@@ -161,30 +162,34 @@ impl Shotter {
         // route, so the panel is checked visually as well as by its tests.
         if route == Route::GameReview
             && std::env::var("CT_SHOT_SETTINGS").is_ok_and(|v| v == "1")
-            && let Some(mut screen) = app.review.take() {
-                screen.show_settings = true;
-                app.review = Some(screen);
-            }
+            && let Some(mut screen) = app.review.take()
+        {
+            screen.show_settings = true;
+            app.review = Some(screen);
+        }
         // `CT_SHOT_PLY=n` moves the review cursor once the report exists, so a
         // card that only fills in for an early position (the opening explorer)
         // is captured with real data instead of the empty final position.
         if route == Route::GameReview
             && std::env::var("CT_SHOT_SETTINGS").is_err()
             && let Ok(ply) = std::env::var("CT_SHOT_PLY")
-                && let Ok(ply) = ply.parse::<usize>()
-                    && let Some(mut screen) = app.review.take() {
-                        if screen.view.as_ref().is_some_and(|v| ply < v.fens.len()) {
-                            screen.ply = ply;
-                        }
-                        app.review = Some(screen);
-                    }
+            && let Ok(ply) = ply.parse::<usize>()
+            && let Some(mut screen) = app.review.take()
+        {
+            if screen.view.as_ref().is_some_and(|v| ply < v.fens.len()) {
+                screen.ply = ply;
+            }
+            app.review = Some(screen);
+        }
         // `CT_SHOT_FREE=1` opens the free analysis board, which is otherwise
         // reached by a tab click the harness cannot make.
-        if route == Route::GameReview && std::env::var("CT_SHOT_FREE").is_ok_and(|v| v == "1")
-            && let Some(mut screen) = app.review.take() {
-                screen.tab = 1;
-                app.review = Some(screen);
-            }
+        if route == Route::GameReview
+            && std::env::var("CT_SHOT_FREE").is_ok_and(|v| v == "1")
+            && let Some(mut screen) = app.review.take()
+        {
+            screen.tab = 1;
+            app.review = Some(screen);
+        }
         if self.entered.elapsed() < settle {
             // On-demand repaint would otherwise stall the clock while the
             // engine searches.
@@ -228,7 +233,11 @@ impl Shotter {
             // The developer harness reads the database directly inside a frame
             // so the shot is deterministic; product screens never do.
             let _harness = crate::ui_thread::suspend_ui_thread();
-            let bot = app.db.ladder_for(app.active_profile).ok().and_then(|l| l.into_iter().nth(8));
+            let bot = app
+                .db
+                .ladder_for(app.active_profile)
+                .ok()
+                .and_then(|l| l.into_iter().nth(8));
             app.setup = Some(crate::app::GameSetup::load(
                 &app.db,
                 app.active_profile,
@@ -238,7 +247,10 @@ impl Shotter {
         if self.entered.elapsed() < Duration::from_millis(500) {
             ctx.request_repaint();
         }
-        if self.entered.elapsed() >= Duration::from_millis(500) && self.frames_on_route >= 3 && !self.requested {
+        if self.entered.elapsed() >= Duration::from_millis(500)
+            && self.frames_on_route >= 3
+            && !self.requested
+        {
             self.requested = true;
             self.requested_frame = self.frames_on_route;
             self.grab(ctx, "18-game-setup.png".to_string());
@@ -280,7 +292,10 @@ impl Shotter {
                         crate::session::ColourChoice::Black,
                     )
                 } else {
-                    (self.personality_bot(app), crate::session::ColourChoice::Black)
+                    (
+                        self.personality_bot(app),
+                        crate::session::ColourChoice::Black,
+                    )
                 }
             };
             app.setup = Some(crate::app::GameSetup {
@@ -368,9 +383,10 @@ fn open_with_e4(app: &mut crate::app::App) {
     // `CT_SHOT_TAB=1` or `2` opens the coach rail on the Coach or Lines tab,
     // so a pass can prove those two tabs render as well as Moves.
     if let Ok(tab) = std::env::var("CT_SHOT_TAB")
-        && let Ok(tab) = tab.parse::<usize>() {
-            state.rail_tab = tab.min(2);
-        }
+        && let Ok(tab) = tab.parse::<usize>()
+    {
+        state.rail_tab = tab.min(2);
+    }
     app.live = Some(state);
 }
 

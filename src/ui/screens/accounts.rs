@@ -91,8 +91,12 @@ enum AccountsDone {
         /// fresh link has no cursor and reads the whole archive.
         since: Option<i64>,
     },
-    Unlinked { label: String },
-    TokenSaved { cleared: bool },
+    Unlinked {
+        label: String,
+    },
+    TokenSaved {
+        cleared: bool,
+    },
     FormatSaved,
     FiltersSaved,
     Queued(usize),
@@ -142,18 +146,19 @@ impl AccountsUi {
     /// Apply finished worker results once per frame.
     fn pump(&mut self, app: &mut App) {
         if let Some(job) = self.seed_job.as_mut()
-            && let Some(result) = job.poll() {
-                self.seed_job = None;
-                if let Ok(seed) = result {
-                    self.filters = seed.filters;
-                    self.format = seed.format;
-                    if !self.token_seeded || self.token.is_empty() {
-                        self.token = seed.token;
-                    }
-                    self.token_seeded = true;
-                    self.sync_text_from_filters();
+            && let Some(result) = job.poll()
+        {
+            self.seed_job = None;
+            if let Ok(seed) = result {
+                self.filters = seed.filters;
+                self.format = seed.format;
+                if !self.token_seeded || self.token.is_empty() {
+                    self.token = seed.token;
                 }
+                self.token_seeded = true;
+                self.sync_text_from_filters();
             }
+        }
         let Some(job) = self.action_job.as_mut() else {
             return;
         };
@@ -215,7 +220,9 @@ impl AccountsUi {
                 "No unreviewed game matches those filters. Import first, or relax them.",
                 true,
             ),
-            Ok(AccountsDone::Queued(n)) => app.toast(format!("{n} games queued for review."), false),
+            Ok(AccountsDone::Queued(n)) => {
+                app.toast(format!("{n} games queued for review."), false)
+            }
             Err(message) => match kind {
                 Some(ActionKind::Link) => self.error = Some(message),
                 _ => app.toast(message, true),
@@ -225,9 +232,7 @@ impl AccountsUi {
 
     fn start_action<F>(&mut self, app: &mut App, kind: ActionKind, label: &str, work: F)
     where
-        F: FnOnce(&mut crate::data::Db) -> Result<AccountsDone, String>
-            + Send
-            + 'static,
+        F: FnOnce(&mut crate::data::Db) -> Result<AccountsDone, String> + Send + 'static,
     {
         if self.action_job.is_some() {
             return;
@@ -275,13 +280,15 @@ impl AccountsUi {
         let opening = self.opening_text.trim();
         next.opening = (!opening.is_empty()).then(|| opening.to_string());
         if let (Some(a), Some(b)) = (next.min_opponent_elo, next.max_opponent_elo)
-            && a > b {
-                return Err("The Elo range is inverted.".into());
-            }
+            && a > b
+        {
+            return Err("The Elo range is inverted.".into());
+        }
         if let (Some(a), Some(b)) = (next.since, next.until)
-            && a > b {
-                return Err("The date range is inverted.".into());
-            }
+            && a > b
+        {
+            return Err("The date range is inverted.".into());
+        }
         self.filters = next;
         Ok(())
     }
@@ -405,10 +412,9 @@ fn import_banner(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme) 
         );
     });
 
-    if cancel
-        && let Some(job) = app.sync_job.as_mut() {
-            job.cancel();
-        }
+    if cancel && let Some(job) = app.sync_job.as_mut() {
+        job.cancel();
+    }
 }
 
 fn accounts_column(
@@ -462,22 +468,17 @@ fn accounts_column(
                 .map(|a| a.label())
                 .unwrap_or_else(|| "Account".into());
             if state.confirm_unlink == Some(id) {
-                start_action(
-                    app,
-                    state,
-                    ActionKind::Unlink,
-                    "Unlinking…",
-                    move |db| {
-                        db.unlink_account(profile, id)
-                            .map_err(|e| format!("Could not unlink the account: {e}"))?;
-                        Ok(AccountsDone::Unlinked { label })
-                    },
-                );
+                start_action(app, state, ActionKind::Unlink, "Unlinking…", move |db| {
+                    db.unlink_account(profile, id)
+                        .map_err(|e| format!("Could not unlink the account: {e}"))?;
+                    Ok(AccountsDone::Unlinked { label })
+                });
                 state.confirm_unlink = None;
             } else {
                 state.confirm_unlink = Some(id);
-                state.notice =
-                    Some("Click Remove again to unlink. Imported games are kept either way.".into());
+                state.notice = Some(
+                    "Click Remove again to unlink. Imported games are kept either way.".into(),
+                );
             }
         }
 
@@ -527,8 +528,7 @@ fn accounts_column(
                 Platform::Lichess => "Lichess username",
             };
             let entry = widgets::text_field(ui, theme, &mut state.username, hint, false);
-            let submitted =
-                entry.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let submitted = entry.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 let link =
@@ -538,31 +538,24 @@ fn accounts_column(
                         Ok(name) => {
                             let platform = state.platform();
                             let to_store = name.clone();
-                            start_action(
-                                app,
-                                state,
-                                ActionKind::Link,
-                                "Linking…",
-                                move |db| {
-                                    let account_id = db
-                                        .link_account(profile, platform, &to_store)
-                                        .map_err(|e| e.to_string())?;
-                                    // A repeated link of the same username
-                                    // returns its existing row; resume from its
-                                    // last successful sync instead of rereading
-                                    // every archive.
-                                    let accounts = db
-                                        .linked_accounts(profile)
-                                        .map_err(|e| e.to_string())?;
-                                    let since = resume_since(&accounts, account_id);
-                                    Ok(AccountsDone::Linked {
-                                        name,
-                                        platform,
-                                        account_id,
-                                        since,
-                                    })
-                                },
-                            );
+                            start_action(app, state, ActionKind::Link, "Linking…", move |db| {
+                                let account_id = db
+                                    .link_account(profile, platform, &to_store)
+                                    .map_err(|e| e.to_string())?;
+                                // A repeated link of the same username
+                                // returns its existing row; resume from its
+                                // last successful sync instead of rereading
+                                // every archive.
+                                let accounts =
+                                    db.linked_accounts(profile).map_err(|e| e.to_string())?;
+                                let since = resume_since(&accounts, account_id);
+                                Ok(AccountsDone::Linked {
+                                    name,
+                                    platform,
+                                    account_id,
+                                    since,
+                                })
+                            });
                         }
                         Err(message) => state.error = Some(message),
                     }
@@ -641,7 +634,10 @@ fn account_row(
     });
 
     // The second line: how much is stored and when it last synced.
-    let ratings = app.db.latest_ratings(app.active_profile, account.id).unwrap_or_default();
+    let ratings = app
+        .db
+        .latest_ratings(app.active_profile, account.id)
+        .unwrap_or_default();
     let mut detail = format!("{} games", account.games);
     if account.has_synced() {
         if let Some(at) = account.last_sync_at {
@@ -658,9 +654,10 @@ fn account_row(
         detail.push_str(&format!(" · {}", text.join(", ")));
     }
     if let Some(status) = &account.last_status
-        && status == "failed" {
-            detail.push_str(" · last attempt failed");
-        }
+        && status == "failed"
+    {
+        detail.push_str(" · last attempt failed");
+    }
     ui.label(
         RichText::new(detail)
             .font(FontId::proportional(11.0))
@@ -714,9 +711,11 @@ fn sync_history(app: &App, ui: &mut egui::Ui, theme: &crate::theme::Theme) {
                             .color(theme.text_dim.c()),
                     );
                     ui.label(
-                        RichText::new(Platform::parse(&run.platform)
-                            .map(|p| p.label())
-                            .unwrap_or(run.platform.as_str()))
+                        RichText::new(
+                            Platform::parse(&run.platform)
+                                .map(|p| p.label())
+                                .unwrap_or(run.platform.as_str()),
+                        )
                         .font(FontId::proportional(11.5))
                         .color(theme.text.c()),
                     );
@@ -794,7 +793,13 @@ fn filters_card(
         });
         if state.seed_job.is_some() {
             ui.add_space(4.0);
-            widgets::mono(ui, theme, "loading saved filters…", 10.5, Some(theme.accent.c()));
+            widgets::mono(
+                ui,
+                theme,
+                "loading saved filters…",
+                10.5,
+                Some(theme.accent.c()),
+            );
         }
         ui.add_space(4.0);
         ui.label(
@@ -865,7 +870,9 @@ fn filters_card(
             &class_labels,
             &mut class,
         ) {
-            state.filters.time_class = class.checked_sub(1).and_then(|i| TimeClass::ALL.get(i).copied());
+            state.filters.time_class = class
+                .checked_sub(1)
+                .and_then(|i| TimeClass::ALL.get(i).copied());
             changed = true;
         }
 
@@ -1007,7 +1014,12 @@ fn filters_card(
     });
 }
 
-fn token_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, state: &mut AccountsUi) {
+fn token_card(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    theme: &crate::theme::Theme,
+    state: &mut AccountsUi,
+) {
     let stored = !state.token.trim().is_empty();
 
     widgets::card(ui, theme, 18.0, |ui| {
@@ -1037,7 +1049,8 @@ fn token_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, sta
         let submitted = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            if widgets::button(ui, theme, "Save token", ButtonKind::Secondary).clicked() || submitted
+            if widgets::button(ui, theme, "Save token", ButtonKind::Secondary).clicked()
+                || submitted
             {
                 let value = state.token.trim().to_string();
                 let profile = app.active_profile;
@@ -1053,11 +1066,17 @@ fn token_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, sta
             if stored && widgets::button(ui, theme, "Clear", ButtonKind::Ghost).clicked() {
                 state.token.clear();
                 let profile = app.active_profile;
-                start_action(app, state, ActionKind::Token, "Clearing token…", move |db| {
-                    db.set_setting(profile, TOKEN_KEY, "")
-                        .map_err(|e| format!("Could not clear the token: {e}"))?;
-                    Ok(AccountsDone::TokenSaved { cleared: true })
-                });
+                start_action(
+                    app,
+                    state,
+                    ActionKind::Token,
+                    "Clearing token…",
+                    move |db| {
+                        db.set_setting(profile, TOKEN_KEY, "")
+                            .map_err(|e| format!("Could not clear the token: {e}"))?;
+                        Ok(AccountsDone::TokenSaved { cleared: true })
+                    },
+                );
             }
         });
 
@@ -1083,7 +1102,11 @@ fn token_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, sta
             });
         });
         ui.add_space(4.0);
-        let mut choice = if state.format == StreamFormat::Pgn { 1 } else { 0 };
+        let mut choice = if state.format == StreamFormat::Pgn {
+            1
+        } else {
+            0
+        };
         let format_labels = [StreamFormat::NdJson.label(), StreamFormat::Pgn.label()];
         if widgets::segmented(
             ui,
@@ -1099,11 +1122,17 @@ fn token_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, sta
             };
             let profile = app.active_profile;
             let accept = state.format.accept();
-            start_action(app, state, ActionKind::Format, "Saving format…", move |db| {
-                db.set_setting(profile, FORMAT_KEY, accept)
-                    .map_err(|e| format!("Could not save the export format: {e}"))?;
-                Ok(AccountsDone::FormatSaved)
-            });
+            start_action(
+                app,
+                state,
+                ActionKind::Format,
+                "Saving format…",
+                move |db| {
+                    db.set_setting(profile, FORMAT_KEY, accept)
+                        .map_err(|e| format!("Could not save the export format: {e}"))?;
+                    Ok(AccountsDone::FormatSaved)
+                },
+            );
         }
     });
 }
@@ -1164,25 +1193,14 @@ fn queue_card(
         } else {
             for row in &preview {
                 ui.horizontal(|ui| {
-                    widgets::chip(
-                        ui,
-                        theme,
-                        row.player_result().label(),
-                        theme.text_dim.c(),
-                    );
+                    widgets::chip(ui, theme, row.player_result().label(), theme.text_dim.c());
                     ui.label(
                         RichText::new(row.title())
                             .font(FontId::proportional(11.5))
                             .color(theme.text.c()),
                     );
                     if let Some(at) = row.played_at {
-                        widgets::mono(
-                            ui,
-                            theme,
-                            &format_date(at),
-                            10.5,
-                            Some(theme.text_dim.c()),
-                        );
+                        widgets::mono(ui, theme, &format_date(at), 10.5, Some(theme.text_dim.c()));
                     }
                 });
             }
@@ -1223,13 +1241,8 @@ fn field_label(ui: &mut egui::Ui, theme: &crate::theme::Theme, text: &str) {
 }
 
 /// Persist the filters off the interface thread (JSON encode + write).
-fn start_action<F>(
-    app: &mut App,
-    state: &mut AccountsUi,
-    kind: ActionKind,
-    label: &str,
-    work: F,
-) where
+fn start_action<F>(app: &mut App, state: &mut AccountsUi, kind: ActionKind, label: &str, work: F)
+where
     F: FnOnce(&mut crate::data::Db) -> Result<AccountsDone, String> + Send + 'static,
 {
     state.start_action(app, kind, label, work);
@@ -1238,11 +1251,17 @@ fn start_action<F>(
 fn save_filters(app: &mut App, state: &mut AccountsUi) {
     let profile = app.active_profile;
     let filters = state.filters.clone();
-    start_action(app, state, ActionKind::Filters, "Saving filters…", move |db| {
-        db.set_setting(profile, FILTERS_KEY, &filters.to_json())
-            .map_err(|e| format!("Could not save the filters: {e}"))?;
-        Ok(AccountsDone::FiltersSaved)
-    });
+    start_action(
+        app,
+        state,
+        ActionKind::Filters,
+        "Saving filters…",
+        move |db| {
+            db.set_setting(profile, FILTERS_KEY, &filters.to_json())
+                .map_err(|e| format!("Could not save the filters: {e}"))?;
+            Ok(AccountsDone::FiltersSaved)
+        },
+    );
 }
 
 /// Width of one field in a two-field row, leaving a gap between them.

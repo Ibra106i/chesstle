@@ -20,16 +20,16 @@ use std::time::Duration;
 
 use egui::{FontId, RichText, vec2};
 
-use crate::app::shell::page_header;
 use crate::app::App;
+use crate::app::shell::page_header;
 use crate::assets::fonts;
 use crate::chess_core::pgn_date_from_unix;
 use crate::data::ladder::Bot;
 use crate::data::ratings::{RatingCurve, RatingPoint};
 use crate::engine::{
-    apply_report, elo_from_score, expected_score, z_for_confidence, CalibrationReport, Gauntlet,
-    GauntletConfig, GauntletEvent, PairingResult, StrengthBand, StrengthPlan,
-    MAX_MARGIN_FOR_MEASUREMENT, MIN_GAMES_FOR_MEASUREMENT,
+    CalibrationReport, Gauntlet, GauntletConfig, GauntletEvent, MAX_MARGIN_FOR_MEASUREMENT,
+    MIN_GAMES_FOR_MEASUREMENT, PairingResult, StrengthBand, StrengthPlan, apply_report,
+    elo_from_score, expected_score, z_for_confidence,
 };
 use crate::jobs::Job;
 use crate::ui::widgets::{self, ButtonKind};
@@ -275,13 +275,10 @@ fn poll(app: &mut App, ui: &egui::Ui) {
             ui.ctx().request_repaint();
         }
         GauntletEvent::Finished(report) => {
-            let run_id = app
-                .calibration
-                .as_mut()
-                .and_then(|s| {
-                    s.gauntlet = None;
-                    s.run_id.take()
-                });
+            let run_id = app.calibration.as_mut().and_then(|s| {
+                s.gauntlet = None;
+                s.run_id.take()
+            });
             let Some(run_id) = run_id else {
                 return;
             };
@@ -441,8 +438,22 @@ fn gauntlet_card(
             ui.add_space(8.0);
 
             ui.columns(2, |cols| {
-                bot_picker(&mut cols[0], theme, "Tested bot", ladder, &mut state.tested, "tested");
-                bot_picker(&mut cols[1], theme, "Opponent", ladder, &mut state.opponent, "opponent");
+                bot_picker(
+                    &mut cols[0],
+                    theme,
+                    "Tested bot",
+                    ladder,
+                    &mut state.tested,
+                    "tested",
+                );
+                bot_picker(
+                    &mut cols[1],
+                    theme,
+                    "Opponent",
+                    ladder,
+                    &mut state.opponent,
+                    "opponent",
+                );
             });
             ui.add_space(8.0);
 
@@ -473,9 +484,11 @@ fn gauntlet_card(
                 if t.id == o.id {
                     ui.add_space(4.0);
                     ui.label(
-                        RichText::new("A bot cannot calibrate itself: pick two different opponents.")
-                            .font(FontId::proportional(11.0))
-                            .color(theme.bad.c()),
+                        RichText::new(
+                            "A bot cannot calibrate itself: pick two different opponents.",
+                        )
+                        .font(FontId::proportional(11.0))
+                        .color(theme.bad.c()),
                     );
                 }
             }
@@ -489,8 +502,13 @@ fn gauntlet_card(
                     let labels: Vec<String> = GAME_CHOICES.iter().map(|g| g.to_string()).collect();
                     let labels: Vec<&str> = labels.iter().map(|s| s.as_str()).collect();
                     let mut sel = state.games;
-                    if widgets::segmented(ui, theme, egui::Id::unique("calib-games"), &labels, &mut sel)
-                    {
+                    if widgets::segmented(
+                        ui,
+                        theme,
+                        egui::Id::unique("calib-games"),
+                        &labels,
+                        &mut sel,
+                    ) {
                         state.games = sel;
                     }
                 });
@@ -500,7 +518,13 @@ fn gauntlet_card(
                     widgets::section_label(ui, theme, "Milliseconds per move");
                     let labels = ["60", "120", "250"];
                     let mut sel = state.move_choice;
-                    if widgets::segmented(ui, theme, egui::Id::unique("calib-ms"), &labels, &mut sel) {
+                    if widgets::segmented(
+                        ui,
+                        theme,
+                        egui::Id::unique("calib-ms"),
+                        &labels,
+                        &mut sel,
+                    ) {
                         state.move_choice = sel;
                     }
                 });
@@ -736,10 +760,14 @@ fn start(app: &mut App) {
         return;
     };
 
-    let Some(binary) = app.engine.engine_info().map(|i| crate::engine::EngineBinary {
-        path: i.path.clone(),
-        bundled: i.bundled,
-    }) else {
+    let Some(binary) = app
+        .engine
+        .engine_info()
+        .map(|i| crate::engine::EngineBinary {
+            path: i.path.clone(),
+            bundled: i.bundled,
+        })
+    else {
         app.toast("The engine is still starting", true);
         return;
     };
@@ -880,11 +908,16 @@ fn result_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, la
                             report.config.tested_reference,
                             report.config.tested_reference,
                         ));
-                    row(ui, theme, "before", report.config.tested_reference, before_triple, false);
+                    row(
+                        ui,
+                        theme,
+                        "before",
+                        report.config.tested_reference,
+                        before_triple,
+                        false,
+                    );
 
-                    let after_triple = after_curve
-                        .triple(elo)
-                        .unwrap_or((elo, elo, elo));
+                    let after_triple = after_curve.triple(elo).unwrap_or((elo, elo, elo));
                     row(ui, theme, "after", elo, after_triple, true);
                 });
             ui.add_space(6.0);
@@ -944,12 +977,15 @@ fn row(
         ui.label(
             RichText::new(value.to_string())
                 .font(fonts::mono(11.0))
-                .color(if highlight { theme.text.c() } else { theme.text_dim.c() }),
+                .color(if highlight {
+                    theme.text.c()
+                } else {
+                    theme.text_dim.c()
+                }),
         );
     }
     ui.end_row();
 }
-
 
 /// The player's performance against ladder bots, from games they actually
 /// finished. Bots are weighted by the games played against them, and a clean
@@ -1011,11 +1047,13 @@ fn anchor_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, la
     let Some(state) = app.calibration.as_mut() else {
         return;
     };
-    if state.chesscom_input.is_empty() && state.fide_input.is_empty()
-        && let Some(a) = stored {
-            state.chesscom_input = a.chesscom.to_string();
-            state.fide_input = a.fide.to_string();
-        }
+    if state.chesscom_input.is_empty()
+        && state.fide_input.is_empty()
+        && let Some(a) = stored
+    {
+        state.chesscom_input = a.chesscom.to_string();
+        state.fide_input = a.fide.to_string();
+    }
 
     let mut action: Option<AnchorAction> = None;
     widgets::card(ui, theme, 18.0, |ui| {
@@ -1196,7 +1234,9 @@ fn anchor_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, la
                 };
                 db.set_rating_point(point)
                     .and_then(|_| db.set_anchor(profile, anchor))
-                    .map(|_| format!("Map anchored at SF {elo} for Chess.com {chesscom} and FIDE {fide}"))
+                    .map(|_| {
+                        format!("Map anchored at SF {elo} for Chess.com {chesscom} and FIDE {fide}")
+                    })
                     .map_err(|e| format!("Could not store the anchor: {e}"))
             });
             if let Some(state) = app.calibration.as_mut() {
@@ -1370,15 +1410,13 @@ fn history_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, l
                     );
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        RichText::new(measured)
-                            .font(fonts::mono(10.5))
-                            .color(if run.measured_elo.is_some() {
-                                theme.text.c()
-                            } else {
-                                theme.text_dim.c()
-                            }),
-                    );
+                    ui.label(RichText::new(measured).font(fonts::mono(10.5)).color(
+                        if run.measured_elo.is_some() {
+                            theme.text.c()
+                        } else {
+                            theme.text_dim.c()
+                        },
+                    ));
                 });
             });
             ui.add_space(4.0);
@@ -1404,10 +1442,17 @@ fn pump_map_job(app: &mut App) {
 }
 
 fn export_map(app: &mut App, ui: &egui::Ui) {
-    if app.calibration.as_ref().is_some_and(|s| s.map_job.is_some()) {
+    if app
+        .calibration
+        .as_ref()
+        .is_some_and(|s| s.map_job.is_some())
+    {
         return;
     }
-    let name = format!("rating-map-{}.json", pgn_date_from_unix(crate::data::now() as u64));
+    let name = format!(
+        "rating-map-{}.json",
+        pgn_date_from_unix(crate::data::now() as u64)
+    );
     let Some(path) = rfd::FileDialog::new()
         .set_file_name(&name)
         .add_filter("JSON", &["json"])
@@ -1431,7 +1476,11 @@ fn export_map(app: &mut App, ui: &egui::Ui) {
 }
 
 fn import_map(app: &mut App, ui: &egui::Ui) {
-    if app.calibration.as_ref().is_some_and(|s| s.map_job.is_some()) {
+    if app
+        .calibration
+        .as_ref()
+        .is_some_and(|s| s.map_job.is_some())
+    {
         return;
     }
     let Some(path) = rfd::FileDialog::new()
@@ -1441,8 +1490,8 @@ fn import_map(app: &mut App, ui: &egui::Ui) {
         return;
     };
     let job = app.db_job(move |db| {
-        let text = std::fs::read_to_string(&path)
-            .map_err(|e| format!("Could not read that file: {e}"))?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("Could not read that file: {e}"))?;
         // The import validates the whole file before writing anything.
         let n = db
             .import_rating_map(&text)

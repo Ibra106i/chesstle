@@ -83,10 +83,7 @@ impl CatalogRow {
     /// A compact clock badge, e.g. `10+0 · Rapid`. Daily games say just
     /// `Daily`: the control and the class would otherwise repeat each other.
     pub fn clock_label(&self) -> String {
-        let tc = self
-            .time_control
-            .as_deref()
-            .and_then(time_control_label);
+        let tc = self.time_control.as_deref().and_then(time_control_label);
         match (tc, self.time_class) {
             (Some(tc), Some(class)) => {
                 if tc == class.label() || (tc == "Daily" && class == TimeClass::Correspondence) {
@@ -268,11 +265,17 @@ pub fn pgn_tags(pgn: &str) -> Vec<(String, String)> {
         }
         let Some(close) = line.rfind(']') else { break };
         let inner = &line[1..close];
-        let Some(space) = inner.find(' ') else { continue };
+        let Some(space) = inner.find(' ') else {
+            continue;
+        };
         let name = &inner[..space];
         let rest = inner[space + 1..].trim();
-        let Some(rest) = rest.strip_prefix('"') else { continue };
-        let Some(value) = rest.strip_suffix('"') else { continue };
+        let Some(rest) = rest.strip_prefix('"') else {
+            continue;
+        };
+        let Some(value) = rest.strip_suffix('"') else {
+            continue;
+        };
         tags.push((
             name.to_string(),
             value.replace("\\\"", "\"").replace("\\\\", "\\"),
@@ -391,12 +394,7 @@ pub fn estimate_time_class(raw: &str) -> Option<TimeClass> {
 /// `https://www.chess.com/openings/Sicilian-Defense-Open-Najdorf...` becomes
 /// `Sicilian Defense Open Najdorf...`.
 pub fn opening_from_eco_url(url: &str) -> Option<String> {
-    let slug = url
-        .rsplit('/')
-        .next()?
-        .split(['?', '#'])
-        .next()?
-        .trim();
+    let slug = url.rsplit('/').next()?.split(['?', '#']).next()?.trim();
     if slug.is_empty() {
         return None;
     }
@@ -414,7 +412,10 @@ pub fn opening_name(opening: Option<&str>, tags: &[(String, String)], eco: Optio
     if let Some(o) = opening.map(str::trim).filter(|s| !s.is_empty()) {
         return o.to_string();
     }
-    if let Some(o) = tag_value(tags, "Opening").map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(o) = tag_value(tags, "Opening")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         return o.to_string();
     }
     if let Some(name) = tag_value(tags, "ECOUrl").and_then(opening_from_eco_url) {
@@ -541,9 +542,10 @@ pub fn row_matches(
     favourites: &std::collections::HashSet<i64>,
 ) -> bool {
     if let Some(platform) = platform
-        && row.platform != platform {
-            return false;
-        }
+        && row.platform != platform
+    {
+        return false;
+    }
     match tab {
         CatalogTab::All => {}
         CatalogTab::Favourites => {
@@ -643,7 +645,13 @@ mod tests {
     use crate::import::ImportedGame;
     use std::collections::HashSet;
 
-    fn row(id: i64, platform: Platform, class: Option<TimeClass>, day: i64, opening: &str) -> CatalogRow {
+    fn row(
+        id: i64,
+        platform: Platform,
+        class: Option<TimeClass>,
+        day: i64,
+        opening: &str,
+    ) -> CatalogRow {
         CatalogRow {
             id,
             platform,
@@ -673,19 +681,40 @@ mod tests {
 
     #[test]
     fn termination_labels_cover_both_platforms() {
-        assert_eq!(termination_label("Ibra won by resignation"), Some("Resignation"));
-        assert_eq!(termination_label("White won by checkmate"), Some("Checkmate"));
+        assert_eq!(
+            termination_label("Ibra won by resignation"),
+            Some("Resignation")
+        );
+        assert_eq!(
+            termination_label("White won by checkmate"),
+            Some("Checkmate")
+        );
         assert_eq!(termination_label("White won on time"), Some("Timeout"));
         assert_eq!(termination_label("Time forfeit"), Some("Timeout"));
-        assert_eq!(termination_label("Game drawn by stalemate"), Some("Stalemate"));
-        assert_eq!(termination_label("Game drawn by agreement"), Some("Agreement"));
-        assert_eq!(termination_label("Game drawn by repetition"), Some("Threefold repetition"));
-        assert_eq!(termination_label("Game drawn by insufficient material"), Some("Insufficient material"));
+        assert_eq!(
+            termination_label("Game drawn by stalemate"),
+            Some("Stalemate")
+        );
+        assert_eq!(
+            termination_label("Game drawn by agreement"),
+            Some("Agreement")
+        );
+        assert_eq!(
+            termination_label("Game drawn by repetition"),
+            Some("Threefold repetition")
+        );
+        assert_eq!(
+            termination_label("Game drawn by insufficient material"),
+            Some("Insufficient material")
+        );
         assert_eq!(
             termination_label("Game drawn by timeout vs insufficient material"),
             Some("Timeout vs insufficient")
         );
-        assert_eq!(termination_label("Alice won - game abandoned"), Some("Abandoned"));
+        assert_eq!(
+            termination_label("Alice won - game abandoned"),
+            Some("Abandoned")
+        );
         // "Normal" only says the game ended by a board result; the tag alone
         // cannot tell which one, so it is not guessed here.
         assert_eq!(termination_label("Normal"), None);
@@ -695,11 +724,16 @@ mod tests {
 
     #[test]
     fn opening_falls_back_from_column_to_tags_to_eco() {
-        let tags = pgn_tags(
-            "[Opening \"Sicilian Defense: Alapin Variation\"]\n[ECO \"B22\"]\n\n1. e4 c5",
+        let tags =
+            pgn_tags("[Opening \"Sicilian Defense: Alapin Variation\"]\n[ECO \"B22\"]\n\n1. e4 c5");
+        assert_eq!(
+            opening_name(Some("Stored Name"), &tags, Some("B22")),
+            "Stored Name"
         );
-        assert_eq!(opening_name(Some("Stored Name"), &tags, Some("B22")), "Stored Name");
-        assert_eq!(opening_name(None, &tags, Some("B22")), "Sicilian Defense: Alapin Variation");
+        assert_eq!(
+            opening_name(None, &tags, Some("B22")),
+            "Sicilian Defense: Alapin Variation"
+        );
 
         let eco_url = pgn_tags(
             "[ECOUrl \"https://www.chess.com/openings/Sicilian-Defense-Open-Najdorf-Variation-6.Bd3-e5\"]\n\n1. e4",
@@ -737,7 +771,10 @@ mod tests {
         assert_eq!(estimate_time_class("180+2"), Some(TimeClass::Blitz));
         assert_eq!(estimate_time_class("600"), Some(TimeClass::Rapid));
         assert_eq!(estimate_time_class("1800"), Some(TimeClass::Classical));
-        assert_eq!(estimate_time_class("1/259200"), Some(TimeClass::Correspondence));
+        assert_eq!(
+            estimate_time_class("1/259200"),
+            Some(TimeClass::Correspondence)
+        );
         assert_eq!(estimate_time_class(""), None);
     }
 
@@ -788,35 +825,121 @@ mod tests {
     #[test]
     fn tabs_filters_and_search_narrow_the_list_in_date_order() {
         let rows = vec![
-            row(1, Platform::ChessCom, Some(TimeClass::Blitz), 100, "Sicilian Defense"),
-            row(2, Platform::Lichess, Some(TimeClass::Rapid), 200, "Caro-Kann Defense"),
-            row(3, Platform::ChessCom, Some(TimeClass::Rapid), 300, "Italian Game"),
+            row(
+                1,
+                Platform::ChessCom,
+                Some(TimeClass::Blitz),
+                100,
+                "Sicilian Defense",
+            ),
+            row(
+                2,
+                Platform::Lichess,
+                Some(TimeClass::Rapid),
+                200,
+                "Caro-Kann Defense",
+            ),
+            row(
+                3,
+                Platform::ChessCom,
+                Some(TimeClass::Rapid),
+                300,
+                "Italian Game",
+            ),
         ];
         let favourites: HashSet<i64> = [2].into_iter().collect();
 
-        let all_newest = visible_indices(&rows, CatalogTab::All, None, CatalogSort::Newest, "", &favourites);
+        let all_newest = visible_indices(
+            &rows,
+            CatalogTab::All,
+            None,
+            CatalogSort::Newest,
+            "",
+            &favourites,
+        );
         assert_eq!(all_newest, vec![2, 1, 0]);
-        let all_oldest = visible_indices(&rows, CatalogTab::All, None, CatalogSort::Oldest, "", &favourites);
+        let all_oldest = visible_indices(
+            &rows,
+            CatalogTab::All,
+            None,
+            CatalogSort::Oldest,
+            "",
+            &favourites,
+        );
         assert_eq!(all_oldest, vec![0, 1, 2]);
 
-        let rapid = visible_indices(&rows, CatalogTab::Rapid, None, CatalogSort::Newest, "", &favourites);
+        let rapid = visible_indices(
+            &rows,
+            CatalogTab::Rapid,
+            None,
+            CatalogSort::Newest,
+            "",
+            &favourites,
+        );
         assert_eq!(rapid, vec![2, 1]);
-        let fav = visible_indices(&rows, CatalogTab::Favourites, None, CatalogSort::Newest, "", &favourites);
+        let fav = visible_indices(
+            &rows,
+            CatalogTab::Favourites,
+            None,
+            CatalogSort::Newest,
+            "",
+            &favourites,
+        );
         assert_eq!(fav, vec![1]);
-        let lichess = visible_indices(&rows, CatalogTab::All, Some(Platform::Lichess), CatalogSort::Newest, "", &favourites);
+        let lichess = visible_indices(
+            &rows,
+            CatalogTab::All,
+            Some(Platform::Lichess),
+            CatalogSort::Newest,
+            "",
+            &favourites,
+        );
         assert_eq!(lichess, vec![1]);
-        let search = visible_indices(&rows, CatalogTab::All, None, CatalogSort::Newest, "caro", &favourites);
+        let search = visible_indices(
+            &rows,
+            CatalogTab::All,
+            None,
+            CatalogSort::Newest,
+            "caro",
+            &favourites,
+        );
         assert_eq!(search, vec![1]);
-        let by_player = visible_indices(&rows, CatalogTab::All, None, CatalogSort::Newest, "WHITE3", &favourites);
+        let by_player = visible_indices(
+            &rows,
+            CatalogTab::All,
+            None,
+            CatalogSort::Newest,
+            "WHITE3",
+            &favourites,
+        );
         assert_eq!(by_player, vec![2]);
-        let none = visible_indices(&rows, CatalogTab::Blitz, Some(Platform::Lichess), CatalogSort::Newest, "", &favourites);
+        let none = visible_indices(
+            &rows,
+            CatalogTab::Blitz,
+            Some(Platform::Lichess),
+            CatalogSort::Newest,
+            "",
+            &favourites,
+        );
         assert!(none.is_empty());
 
         // Tab counts come from one pass and must agree with each tab's list.
-        for (platform, search) in [(None, ""), (Some(Platform::Lichess), ""), (None, "caro"), (None, "WHITE3")] {
+        for (platform, search) in [
+            (None, ""),
+            (Some(Platform::Lichess), ""),
+            (None, "caro"),
+            (None, "WHITE3"),
+        ] {
             let counts = filter_counts(&rows, platform, search, &favourites);
             for (i, tab) in CatalogTab::ALL.into_iter().enumerate() {
-                let expected = visible_indices(&rows, tab, platform, CatalogSort::Newest, search, &favourites);
+                let expected = visible_indices(
+                    &rows,
+                    tab,
+                    platform,
+                    CatalogSort::Newest,
+                    search,
+                    &favourites,
+                );
                 assert_eq!(counts[i], expected.len(), "count mismatch for {:?}", tab);
             }
         }
@@ -857,7 +980,10 @@ mod tests {
         let (db, profile) = db_with_profile();
         let account = db.link_account(profile, Platform::ChessCom, "Me").unwrap();
         let game = platform_game("https://www.chess.com/game/live/1", "+7", "-7");
-        let id = match db.insert_imported_game(profile, account, Platform::ChessCom, &game).unwrap() {
+        let id = match db
+            .insert_imported_game(profile, account, Platform::ChessCom, &game)
+            .unwrap()
+        {
             InsertOutcome::Added(id) => id,
             other => panic!("unexpected insert outcome: {other:?}"),
         };
@@ -908,7 +1034,8 @@ mod tests {
         let two = db.create_profile("Two", "").unwrap();
         let account = db.link_account(one, Platform::Lichess, "Me").unwrap();
         let game = platform_game("https://lichess.org/abcd1234", "+3", "-3");
-        db.insert_imported_game(one, account, Platform::Lichess, &game).unwrap();
+        db.insert_imported_game(one, account, Platform::Lichess, &game)
+            .unwrap();
         assert_eq!(db.catalog_rows(one).unwrap().len(), 1);
         assert!(db.catalog_rows(two).unwrap().is_empty());
     }

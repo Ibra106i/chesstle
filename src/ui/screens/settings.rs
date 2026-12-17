@@ -50,7 +50,13 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         "Keyboard",
         "About",
     ];
-    if widgets::segmented(ui, &theme, egui::Id::unique("settings-tabs"), &labels, &mut tab) {
+    if widgets::segmented(
+        ui,
+        &theme,
+        egui::Id::unique("settings-tabs"),
+        &labels,
+        &mut tab,
+    ) {
         app.persist_setting(app.active_profile, "ui.settings_tab", tab.to_string());
     }
     ui.add_space(16.0);
@@ -173,9 +179,11 @@ fn general(app: &mut App, ui: &mut egui::Ui) {
             app.persist_perf();
         }
         ui.label(
-            RichText::new("Disables non-essential motion. Board and evaluation updates still apply.")
-                .font(FontId::proportional(11.0))
-                .color(theme.text_dim.c()),
+            RichText::new(
+                "Disables non-essential motion. Board and evaluation updates still apply.",
+            )
+            .font(FontId::proportional(11.0))
+            .color(theme.text_dim.c()),
         );
         ui.add_space(10.0);
         if widgets::toggle(ui, &theme, &mut anim, "Piece and panel animations").changed() {
@@ -195,9 +203,11 @@ fn general(app: &mut App, ui: &mut egui::Ui) {
             app.persist_setting(app.active_profile, "ui.zoom", format!("{scale:.2}"));
         }
         ui.label(
-            RichText::new("Scales every panel, board and font together. Text contrast is unaffected.")
-                .font(FontId::proportional(11.0))
-                .color(theme.text_dim.c()),
+            RichText::new(
+                "Scales every panel, board and font together. Text contrast is unaffected.",
+            )
+            .font(FontId::proportional(11.0))
+            .color(theme.text_dim.c()),
         );
     });
 
@@ -216,8 +226,10 @@ fn general(app: &mut App, ui: &mut egui::Ui) {
             .iter()
             .position(|d| *d == app.bot_think_delay)
             .unwrap_or(1);
-        let labels: Vec<&str> =
-            crate::engine::ThinkDelay::ALL.iter().map(|d| d.label()).collect();
+        let labels: Vec<&str> = crate::engine::ThinkDelay::ALL
+            .iter()
+            .map(|d| d.label())
+            .collect();
         if widgets::segmented(
             ui,
             &theme,
@@ -251,7 +263,11 @@ fn engine(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(8.0);
         match &app.engine_status {
             crate::app::EngineStatus::Found { path, label } => {
-                ui.label(RichText::new(label).font(fonts::heading(15.0)).color(theme.text.c()));
+                ui.label(
+                    RichText::new(label)
+                        .font(fonts::heading(15.0))
+                        .color(theme.text.c()),
+                );
                 ui.add_space(4.0);
                 widgets::mono(ui, &theme, path, 11.0, Some(theme.text_dim.c()));
                 ui.add_space(8.0);
@@ -260,16 +276,17 @@ fn engine(app: &mut App, ui: &mut egui::Ui) {
                         widgets::chip(
                             ui,
                             &theme,
-                            &format!("UCI ready · {} options advertised", app.engine.options().len()),
+                            &format!(
+                                "UCI ready · {} options advertised",
+                                app.engine.options().len()
+                            ),
                             theme.text_dim.c(),
                         );
                         ui.add_space(4.0);
                         ui.label(
                             RichText::new(format!(
                                 "{} hash · {} thread(s) · {}",
-                                app.perf.hash_mb,
-                                app.perf.threads,
-                                info.name
+                                app.perf.hash_mb, app.perf.threads, info.name
                             ))
                             .font(FontId::proportional(11.0))
                             .color(theme.text_dim.c()),
@@ -344,9 +361,11 @@ fn engine(app: &mut App, ui: &mut egui::Ui) {
         }
         ui.add_space(6.0);
         ui.label(
-            RichText::new("Budgets apply to the shared engine in Low-end mode and to background review.")
-                .font(FontId::proportional(11.0))
-                .color(theme.text_dim.c()),
+            RichText::new(
+                "Budgets apply to the shared engine in Low-end mode and to background review.",
+            )
+            .font(FontId::proportional(11.0))
+            .color(theme.text_dim.c()),
         );
     });
 }
@@ -368,7 +387,11 @@ fn performance(app: &mut App, ui: &mut egui::Ui) {
             }
             app.persist_perf();
             app.toast(
-                if low { "Low-end mode enabled" } else { "Normal mode restored" },
+                if low {
+                    "Low-end mode enabled"
+                } else {
+                    "Normal mode restored"
+                },
                 false,
             );
         }
@@ -389,21 +412,42 @@ fn performance(app: &mut App, ui: &mut egui::Ui) {
         if app.monitor.available() && !snap.stale() {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
-                    ui.label(RichText::new("RAM in use").font(FontId::proportional(11.0)).color(theme.text_dim.c()));
-                    ui.label(RichText::new(format!("{:.0} MB", snap.ram_used as f64 / 1048576.0))
-                        .font(fonts::mono(20.0)).color(theme.text.c()));
+                    ui.label(
+                        RichText::new("RAM in use")
+                            .font(FontId::proportional(11.0))
+                            .color(theme.text_dim.c()),
+                    );
+                    ui.label(
+                        RichText::new(format!("{:.0} MB", snap.ram_used as f64 / 1048576.0))
+                            .font(fonts::mono(20.0))
+                            .color(theme.text.c()),
+                    );
                 });
                 ui.add_space(28.0);
                 ui.vertical(|ui| {
-                    ui.label(RichText::new("System CPU").font(FontId::proportional(11.0)).color(theme.text_dim.c()));
-                    ui.label(RichText::new(format!("{:.0}%", snap.cpu))
-                        .font(fonts::mono(20.0)).color(theme.text.c()));
+                    ui.label(
+                        RichText::new("System CPU")
+                            .font(FontId::proportional(11.0))
+                            .color(theme.text_dim.c()),
+                    );
+                    ui.label(
+                        RichText::new(format!("{:.0}%", snap.cpu))
+                            .font(fonts::mono(20.0))
+                            .color(theme.text.c()),
+                    );
                 });
                 ui.add_space(28.0);
                 ui.vertical(|ui| {
-                    ui.label(RichText::new("Total").font(FontId::proportional(11.0)).color(theme.text_dim.c()));
-                    ui.label(RichText::new(format!("{:.1} GB", snap.ram_total_gb()))
-                        .font(fonts::mono(20.0)).color(theme.text_dim.c()));
+                    ui.label(
+                        RichText::new("Total")
+                            .font(FontId::proportional(11.0))
+                            .color(theme.text_dim.c()),
+                    );
+                    ui.label(
+                        RichText::new(format!("{:.1} GB", snap.ram_total_gb()))
+                            .font(fonts::mono(20.0))
+                            .color(theme.text_dim.c()),
+                    );
                 });
             });
             ui.add_space(8.0);
@@ -437,17 +481,46 @@ fn performance(app: &mut App, ui: &mut egui::Ui) {
         widgets::section_label(ui, &theme, "Configuration summary");
         ui.add_space(8.0);
         let rows = [
-            ("Mode", if app.perf.low_end_mode { "Low-end".into() } else { "Normal".into() }),
+            (
+                "Mode",
+                if app.perf.low_end_mode {
+                    "Low-end".into()
+                } else {
+                    "Normal".into()
+                },
+            ),
             ("Hash", format!("{} MB", app.perf.hash_mb)),
             ("Threads", app.perf.threads.to_string()),
-            ("Depth cap", if app.perf.depth_cap == 0 { "none".into() } else { app.perf.depth_cap.to_string() }),
-            ("Repaint", if app.perf.repaint_on_demand { "on demand".into() } else { "continuous".into() }),
+            (
+                "Depth cap",
+                if app.perf.depth_cap == 0 {
+                    "none".into()
+                } else {
+                    app.perf.depth_cap.to_string()
+                },
+            ),
+            (
+                "Repaint",
+                if app.perf.repaint_on_demand {
+                    "on demand".into()
+                } else {
+                    "continuous".into()
+                },
+            ),
         ];
         for (k, v) in rows {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(k).font(FontId::proportional(12.0)).color(theme.text_dim.c()));
+                ui.label(
+                    RichText::new(k)
+                        .font(FontId::proportional(12.0))
+                        .color(theme.text_dim.c()),
+                );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(RichText::new(v).font(fonts::mono(12.0)).color(theme.text.c()));
+                    ui.label(
+                        RichText::new(v)
+                            .font(fonts::mono(12.0))
+                            .color(theme.text.c()),
+                    );
                 });
             });
         }
@@ -463,7 +536,13 @@ fn appearance(app: &mut App, ui: &mut egui::Ui) {
         let names: Vec<String> = app.themes.themes.iter().map(|t| t.name.clone()).collect();
         let mut active = app.themes.active;
         let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
-        if widgets::segmented(ui, &theme, egui::Id::unique("theme-preset"), &refs, &mut active) {
+        if widgets::segmented(
+            ui,
+            &theme,
+            egui::Id::unique("theme-preset"),
+            &refs,
+            &mut active,
+        ) {
             app.themes.set_active(active);
             app.themes.apply(ui.ctx());
             app.persist_theme_async();
@@ -489,7 +568,10 @@ fn appearance(app: &mut App, ui: &mut egui::Ui) {
             .iter()
             .position(|s| *s == app.board_skin)
             .unwrap_or(0);
-        let labels: Vec<&str> = crate::theme::BoardSkin::ALL.iter().map(|s| s.label()).collect();
+        let labels: Vec<&str> = crate::theme::BoardSkin::ALL
+            .iter()
+            .map(|s| s.label())
+            .collect();
         if widgets::segmented(
             ui,
             &theme,
@@ -506,7 +588,10 @@ fn appearance(app: &mut App, ui: &mut egui::Ui) {
         let skin = theme.clone().with_board_skin(app.board_skin);
         let (r, _) = ui.allocate_exact_size(vec2(120.0, 48.0), egui::Sense::hover());
         let half = r.width() / 2.0;
-        for (i, c) in [skin.board_light.c(), skin.board_dark.c()].iter().enumerate() {
+        for (i, c) in [skin.board_light.c(), skin.board_dark.c()]
+            .iter()
+            .enumerate()
+        {
             ui.painter().rect_filled(
                 egui::Rect::from_min_size(
                     egui::pos2(r.left() + half * i as f32, r.top()),
@@ -602,9 +687,7 @@ fn appearance(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(6.0);
         let mut volume = config.volume;
         let readout = format!("{:.0}%", volume * 100.0);
-        if widgets::slider(ui, &theme, &mut volume, 0.0..=1.0, 0.05, &readout)
-            .changed()
-        {
+        if widgets::slider(ui, &theme, &mut volume, 0.0..=1.0, 0.05, &readout).changed() {
             config.volume = volume;
             app.persist_sound(config);
             app.sound.set_config(config);
@@ -636,9 +719,18 @@ fn appearance(app: &mut App, ui: &mut egui::Ui) {
     widgets::card(ui, &theme, 20.0, |ui| {
         widgets::section_label(ui, &theme, "Language");
         ui.add_space(6.0);
-        let labels: Vec<&str> = crate::locale::Locale::ALL.iter().map(|l| l.label()).collect();
+        let labels: Vec<&str> = crate::locale::Locale::ALL
+            .iter()
+            .map(|l| l.label())
+            .collect();
         let mut index = app.locale.index();
-        if widgets::segmented(ui, &theme, egui::Id::unique("language"), &labels, &mut index) {
+        if widgets::segmented(
+            ui,
+            &theme,
+            egui::Id::unique("language"),
+            &labels,
+            &mut index,
+        ) {
             app.locale = crate::locale::Locale::ALL[index];
             app.persist_setting(app.active_profile, "ui.language", app.locale.key());
         }
@@ -713,7 +805,11 @@ fn account(app: &mut App, ui: &mut egui::Ui) {
         widgets::section_label(ui, &theme, "Active profile");
         ui.add_space(8.0);
         if let Some(p) = &profile {
-            ui.label(RichText::new(&p.name).font(fonts::heading(17.0)).color(theme.text.c()));
+            ui.label(
+                RichText::new(&p.name)
+                    .font(fonts::heading(17.0))
+                    .color(theme.text.c()),
+            );
             ui.add_space(4.0);
             ui.label(
                 RichText::new(format!("{games} stored games · profile id {}", p.id))
@@ -745,7 +841,12 @@ fn account(app: &mut App, ui: &mut egui::Ui) {
             .color(theme.text_dim.c()),
         );
         ui.add_space(8.0);
-        widgets::chip(ui, &theme, "token field enabled with the Lichess importer", theme.text_dim.c());
+        widgets::chip(
+            ui,
+            &theme,
+            "token field enabled with the Lichess importer",
+            theme.text_dim.c(),
+        );
     });
 
     ui.add_space(widgets::GAP);

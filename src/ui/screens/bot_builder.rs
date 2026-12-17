@@ -11,17 +11,17 @@
 
 use std::io::Cursor;
 
-use egui::{vec2, Align, Layout, RichText};
+use egui::{Align, Layout, RichText, vec2};
 use image::RgbaImage;
 
 use crate::app::shell::page_header;
 use crate::app::{App, Route};
-use crate::jobs::Job;
 use crate::assets::fonts;
+use crate::data::RatingCurve;
 use crate::data::bots::{BotDraft, BotFile, MAX_AVATAR_BYTES};
 use crate::data::ladder::Bot;
-use crate::data::RatingCurve;
 use crate::engine::{BookChoice, OpeningStyle, SignatureTrait, StrengthBand};
+use crate::jobs::Job;
 use crate::ui::widgets::{self, ButtonKind};
 
 const AVATAR_OUT: u32 = 256;
@@ -120,11 +120,12 @@ impl BuilderState {
     }
 
     fn busy_label(&self) -> Option<&'static str> {
-        self.busy.or(if self.bake_job.is_some() || self.bake_pending {
-            Some("Updating avatar…")
-        } else {
-            None
-        })
+        self.busy
+            .or(if self.bake_job.is_some() || self.bake_pending {
+                Some("Updating avatar…")
+            } else {
+                None
+            })
     }
 
     /// Put a freshly baked avatar on the GPU and keep its PNG ready to save.
@@ -160,7 +161,9 @@ impl BuilderState {
         let job = self.job.take()?;
         let ready = match job {
             BuilderJob::Save { test_play, mut job } => match job.poll() {
-                Some(result) => Some(result.map(|(id, bot)| BuilderDone::Saved { id, bot, test_play })),
+                Some(result) => {
+                    Some(result.map(|(id, bot)| BuilderDone::Saved { id, bot, test_play }))
+                }
                 None => {
                     self.job = Some(BuilderJob::Save { test_play, job });
                     None
@@ -174,7 +177,9 @@ impl BuilderState {
                 }
             },
             BuilderJob::Import(mut job) => match job.poll() {
-                Some(result) => Some(result.map(|(draft, avatar)| BuilderDone::Imported(draft, avatar))),
+                Some(result) => {
+                    Some(result.map(|(draft, avatar)| BuilderDone::Imported(draft, avatar)))
+                }
                 None => {
                     self.job = Some(BuilderJob::Import(job));
                     None
@@ -269,7 +274,7 @@ fn prepare_source(image: RgbaImage) -> (RgbaImage, BakedAvatar) {
 
 /// Shrink a decoded upload so a phone photo cannot hold tens of megabytes.
 fn limit(image: &mut RgbaImage, longest: u32) {
-        crate::ui_thread_guard!("avatar resize");
+    crate::ui_thread_guard!("avatar resize");
     let (width, height) = image.dimensions();
     let largest = width.max(height);
     if largest <= longest {
@@ -338,31 +343,23 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     let right_w = (total - left_w - 18.0).max(280.0);
 
     ui.horizontal_top(|ui| {
-        ui.allocate_ui_with_layout(
-            vec2(left_w, 0.0),
-            Layout::top_down(Align::Min),
-            |ui| {
-                ui.set_width(left_w);
-                if let Some(state) = app.builder.as_mut() {
-                    details(state, ui, &theme, &curve, &mut action, &mut recrop);
-                    ui.add_space(14.0);
-                    personality(state, ui, &theme, &mut action, app.locale);
-                }
-            },
-        );
+        ui.allocate_ui_with_layout(vec2(left_w, 0.0), Layout::top_down(Align::Min), |ui| {
+            ui.set_width(left_w);
+            if let Some(state) = app.builder.as_mut() {
+                details(state, ui, &theme, &curve, &mut action, &mut recrop);
+                ui.add_space(14.0);
+                personality(state, ui, &theme, &mut action, app.locale);
+            }
+        });
         ui.add_space(18.0);
-        ui.allocate_ui_with_layout(
-            vec2(right_w, 0.0),
-            Layout::top_down(Align::Min),
-            |ui| {
-                ui.set_width(right_w);
-                if let Some(state) = app.builder.as_mut() {
-                    preview(state, ui, &theme, &curve, range, floor);
-                    ui.add_space(14.0);
-                    library(&custom, ui, &theme, &mut action);
-                }
-            },
-        );
+        ui.allocate_ui_with_layout(vec2(right_w, 0.0), Layout::top_down(Align::Min), |ui| {
+            ui.set_width(right_w);
+            if let Some(state) = app.builder.as_mut() {
+                preview(state, ui, &theme, &curve, range, floor);
+                ui.add_space(14.0);
+                library(&custom, ui, &theme, &mut action);
+            }
+        });
     });
 
     let Some(action) = action else {
@@ -456,8 +453,10 @@ fn pump_builder(app: &mut App, ctx: &egui::Context) {
                 state.crop = Crop::default();
                 state.apply_baked(ctx, baked);
             }
-            state.notice =
-                Some(("Imported. Review it, then save to add it to the ladder.".into(), false));
+            state.notice = Some((
+                "Imported. Review it, then save to add it to the ladder.".into(),
+                false,
+            ));
             app.builder = Some(state);
         }
         Ok(BuilderDone::Uploaded(image, baked)) => {
@@ -512,7 +511,11 @@ fn start_save(app: &mut App, as_new: bool, test_play: bool, ctx: &egui::Context)
     });
     if let Some(state) = app.builder.as_mut() {
         state.job = Some(BuilderJob::Save { test_play, job });
-        state.busy = Some(if test_play { "Saving bot…" } else { "Saving…" });
+        state.busy = Some(if test_play {
+            "Saving bot…"
+        } else {
+            "Saving…"
+        });
     }
     ctx.request_repaint();
 }
@@ -718,13 +721,23 @@ fn notice(app: &mut App, message: String) {
 fn slug(name: &str) -> String {
     let mut out: String = name
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
         .collect();
     while out.contains("--") {
         out = out.replace("--", "-");
     }
     let trimmed = out.trim_matches('-').to_string();
-    if trimmed.is_empty() { "bot".into() } else { trimmed }
+    if trimmed.is_empty() {
+        "bot".into()
+    } else {
+        trimmed
+    }
 }
 
 // ---- sections --------------------------------------------------------------
@@ -756,7 +769,8 @@ fn details(
                 None => {
                     let (rect, _) = ui.allocate_exact_size(vec2(size, size), egui::Sense::hover());
                     let cr = egui::CornerRadius::same(8);
-                    ui.painter().rect_filled(rect, cr, theme.bg.c().gamma_multiply(1.6));
+                    ui.painter()
+                        .rect_filled(rect, cr, theme.bg.c().gamma_multiply(1.6));
                     ui.painter().rect_stroke(
                         rect,
                         cr,
@@ -794,9 +808,11 @@ fn details(
                 });
                 ui.add_space(4.0);
                 ui.label(
-                    RichText::new("PNG, JPEG or WebP. Cropped to a 256 px square before it is stored.")
-                        .font(fonts::mono(10.5))
-                        .color(theme.text_dim.c()),
+                    RichText::new(
+                        "PNG, JPEG or WebP. Cropped to a 256 px square before it is stored.",
+                    )
+                    .font(fonts::mono(10.5))
+                    .color(theme.text_dim.c()),
                 );
             });
         });
@@ -815,15 +831,9 @@ fn details(
                         .color(theme.text_dim.c()),
                 );
                 let readout = format!("{:.2}×", state.crop.zoom);
-                changed |= widgets::slider(
-                    ui,
-                    theme,
-                    &mut state.crop.zoom,
-                    1.0..=4.0,
-                    0.02,
-                    &readout,
-                )
-                .changed();
+                changed |=
+                    widgets::slider(ui, theme, &mut state.crop.zoom, 1.0..=4.0, 0.02, &readout)
+                        .changed();
             });
             ui.horizontal(|ui| {
                 ui.label(
@@ -832,15 +842,9 @@ fn details(
                         .color(theme.text_dim.c()),
                 );
                 let readout = format!("{:+.2}", state.crop.x);
-                changed |= widgets::slider(
-                    ui,
-                    theme,
-                    &mut state.crop.x,
-                    -1.0..=1.0,
-                    0.01,
-                    &readout,
-                )
-                .changed();
+                changed |=
+                    widgets::slider(ui, theme, &mut state.crop.x, -1.0..=1.0, 0.01, &readout)
+                        .changed();
             });
             ui.horizontal(|ui| {
                 ui.label(
@@ -849,15 +853,9 @@ fn details(
                         .color(theme.text_dim.c()),
                 );
                 let readout = format!("{:+.2}", state.crop.y);
-                changed |= widgets::slider(
-                    ui,
-                    theme,
-                    &mut state.crop.y,
-                    -1.0..=1.0,
-                    0.01,
-                    &readout,
-                )
-                .changed();
+                changed |=
+                    widgets::slider(ui, theme, &mut state.crop.y, -1.0..=1.0, 0.01, &readout)
+                        .changed();
             });
             if changed {
                 *recrop = true;
@@ -869,7 +867,13 @@ fn details(
         text_field(ui, theme, &mut state.draft.name, "Bot name", 40);
         ui.add_space(8.0);
         field_label(ui, theme, "Tagline");
-        text_field(ui, theme, &mut state.draft.tagline, "One line of character", 120);
+        text_field(
+            ui,
+            theme,
+            &mut state.draft.tagline,
+            "One line of character",
+            120,
+        );
 
         ui.add_space(14.0);
         widgets::divider(ui, theme);
@@ -1078,7 +1082,11 @@ fn personality(
             ui.label(
                 RichText::new(message)
                     .font(fonts::mono(11.0))
-                    .color(if *error { theme.bad.c() } else { theme.text.c() }),
+                    .color(if *error {
+                        theme.bad.c()
+                    } else {
+                        theme.text.c()
+                    }),
             );
         }
     });
@@ -1163,9 +1171,24 @@ fn preview(
 
         ui.add_space(10.0);
         ui.horizontal_wrapped(|ui| {
-            widgets::chip(ui, theme, state.draft.personality.opening_style.label(), theme.text_dim.c());
-            widgets::chip(ui, theme, state.draft.personality.book.label(), theme.text_dim.c());
-            widgets::chip(ui, theme, state.draft.personality.signature.label(), theme.text_dim.c());
+            widgets::chip(
+                ui,
+                theme,
+                state.draft.personality.opening_style.label(),
+                theme.text_dim.c(),
+            );
+            widgets::chip(
+                ui,
+                theme,
+                state.draft.personality.book.label(),
+                theme.text_dim.c(),
+            );
+            widgets::chip(
+                ui,
+                theme,
+                state.draft.personality.signature.label(),
+                theme.text_dim.c(),
+            );
         });
 
         ui.add_space(12.0);
@@ -1180,18 +1203,35 @@ fn preview(
         }
         ui.add_space(8.0);
         ui.label(
-            RichText::new(format!("{band_label} · {} rating map", if curve.is_calibrated_at(elo) { "calibrated" } else { "provisional" }))
-                .font(fonts::mono(10.5))
-                .color(theme.text_dim.c()),
+            RichText::new(format!(
+                "{band_label} · {} rating map",
+                if curve.is_calibrated_at(elo) {
+                    "calibrated"
+                } else {
+                    "provisional"
+                }
+            ))
+            .font(fonts::mono(10.5))
+            .color(theme.text_dim.c()),
         );
 
         ui.add_space(12.0);
         widgets::divider(ui, theme);
         ui.add_space(10.0);
         measure(ui, theme, "Aggression", state.draft.personality.aggression);
-        measure(ui, theme, "Trades", state.draft.personality.trade_preference);
+        measure(
+            ui,
+            theme,
+            "Trades",
+            state.draft.personality.trade_preference,
+        );
         measure(ui, theme, "Endgame", state.draft.personality.endgame_skill);
-        measure(ui, theme, "Blunder rate", state.draft.personality.blunder_rate);
+        measure(
+            ui,
+            theme,
+            "Blunder rate",
+            state.draft.personality.blunder_rate,
+        );
         ui.add_space(6.0);
         ui.label(
             RichText::new(format!(
@@ -1204,7 +1244,12 @@ fn preview(
     });
 }
 
-fn library(bots: &[Bot], ui: &mut egui::Ui, theme: &crate::theme::Theme, action: &mut Option<Action>) {
+fn library(
+    bots: &[Bot],
+    ui: &mut egui::Ui,
+    theme: &crate::theme::Theme,
+    action: &mut Option<Action>,
+) {
     widgets::card(ui, theme, 20.0, |ui| {
         widgets::section_label(ui, theme, "Your bots");
         ui.add_space(8.0);
@@ -1320,15 +1365,14 @@ fn field_label(ui: &mut egui::Ui, theme: &crate::theme::Theme, text: &str) {
     ui.add_space(3.0);
 }
 
-fn text_field(ui: &mut egui::Ui, theme: &crate::theme::Theme, value: &mut String, hint: &str, max: usize) {
-    widgets::text_field_sized_limited(
-        ui,
-        theme,
-        value,
-        hint,
-        ui.available_width(),
-        max,
-    );
+fn text_field(
+    ui: &mut egui::Ui,
+    theme: &crate::theme::Theme,
+    value: &mut String,
+    hint: &str,
+    max: usize,
+) {
+    widgets::text_field_sized_limited(ui, theme, value, hint, ui.available_width(), max);
 }
 
 #[cfg(test)]

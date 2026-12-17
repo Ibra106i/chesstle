@@ -12,7 +12,6 @@
 //! over the loaded rows, so the screen can switch filters without touching the
 //! database again.
 
-
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use anyhow::Result;
@@ -23,8 +22,8 @@ use super::{Db, StoredReviewMove};
 use crate::chess_core::Game;
 use crate::import::{PlayerResult, TimeClass};
 use crate::learn::options;
-use crate::review::commentary::Theme;
 use crate::review::Classification;
+use crate::review::commentary::Theme;
 
 /// Maximum number of mistakes handed to the future puzzle session (F54).
 pub const MISTAKE_PRACTICE_LIMIT: usize = 30;
@@ -713,10 +712,7 @@ impl AnalyticsData {
                 });
             }
         }
-        accuracy_trend.sort_by(|a, b| {
-            a.at.cmp(&b.at)
-                .then_with(|| a.game_id.cmp(&b.game_id))
-        });
+        accuracy_trend.sort_by(|a, b| a.at.cmp(&b.at).then_with(|| a.game_id.cmp(&b.game_id)));
 
         let mut by_time_class: Vec<TimeClassStats> = time_map
             .into_iter()
@@ -768,10 +764,8 @@ impl AnalyticsData {
         };
 
         let games_without_review = games.iter().filter(|g| g.review.is_none()).count() as u32;
-        let games_without_colour = games
-            .iter()
-            .filter(|g| g.player_colour.is_none())
-            .count() as u32;
+        let games_without_colour =
+            games.iter().filter(|g| g.player_colour.is_none()).count() as u32;
 
         InsightsSnapshot {
             profile_id: self.profile_id,
@@ -1008,7 +1002,10 @@ fn first_evaluation_fall(review: &GameReview, colour: Color) -> Option<MovePosit
         if !is_player_ply(m.ply, colour) {
             continue;
         }
-        let class = m.classification.as_deref().and_then(Classification::from_key);
+        let class = m
+            .classification
+            .as_deref()
+            .and_then(Classification::from_key);
         let falls = match class {
             Some(class) => class.is_problem(),
             None => m
@@ -1353,10 +1350,7 @@ fn analyze_reviews(games: &[&AnalyticsGame]) -> (WeaknessReport, Vec<MistakePrac
         let (ply, san) = match game.replay.as_ref() {
             Some(replay) => {
                 let ply = replay.plies.saturating_sub(1);
-                (
-                    ply,
-                    replay.sans.get(ply).cloned().unwrap_or_default(),
-                )
+                (ply, replay.sans.get(ply).cloned().unwrap_or_default())
             }
             None => (0, String::new()),
         };
@@ -1665,7 +1659,11 @@ impl Db {
                             .and_then(TimeClass::parse)
                     })
                 })
-                .or_else(|| raw_tc.as_deref().and_then(super::catalog::estimate_time_class));
+                .or_else(|| {
+                    raw_tc
+                        .as_deref()
+                        .and_then(super::catalog::estimate_time_class)
+                });
             let player_colour = match raw.player_colour.as_deref() {
                 Some("white") => Some(Color::White),
                 Some("black") => Some(Color::Black),
@@ -2029,7 +2027,10 @@ mod tests {
         assert_eq!(snap.weaknesses.reviewed_games, 0);
         assert_eq!(snap.weaknesses.reviewed_problem_moves, 0);
         assert_eq!(snap.weaknesses.phase_accuracy.opening.moves, 0);
-        assert_eq!(snap.weaknesses.phase_accuracy.opening.average_accuracy, None);
+        assert_eq!(
+            snap.weaknesses.phase_accuracy.opening.average_accuracy,
+            None
+        );
         assert!(snap.mistake_request.is_empty());
         assert_eq!(snap.mistake_request.profile_id, pid);
         assert_eq!(snap.games_without_review, 0);
@@ -2100,7 +2101,9 @@ mod tests {
         let data_two = db.load_analytics(two).expect("load profile two");
         assert_eq!(data_two.games.len(), 1);
         assert_eq!(
-            data_two.snapshot(PlatformFilter::Combined, DateRange::all()).games_total,
+            data_two
+                .snapshot(PlatformFilter::Combined, DateRange::all())
+                .games_total,
             1
         );
 
@@ -2163,15 +2166,9 @@ mod tests {
             DateRange::new(Some(1000), Some(1000)),
         );
         assert_eq!(single.games_total, 1);
-        let after = data_one.snapshot(
-            PlatformFilter::Combined,
-            DateRange::new(Some(1001), None),
-        );
+        let after = data_one.snapshot(PlatformFilter::Combined, DateRange::new(Some(1001), None));
         assert_eq!(after.games_total, 2);
-        let before = data_one.snapshot(
-            PlatformFilter::Combined,
-            DateRange::new(None, Some(999)),
-        );
+        let before = data_one.snapshot(PlatformFilter::Combined, DateRange::new(None, Some(999)));
         assert_eq!(before.games_total, 0);
     }
 
@@ -2181,8 +2178,12 @@ mod tests {
         let pid = profile(&db, "Rated");
         let chess = db.link_account(pid, Platform::ChessCom, "Alice").unwrap();
         let lichess = db.link_account(pid, Platform::Lichess, "Alice").unwrap();
-        db.record_ratings(pid, chess, &[("blitz".into(), 1500), ("rapid".into(), 1600)])
-            .unwrap();
+        db.record_ratings(
+            pid,
+            chess,
+            &[("blitz".into(), 1500), ("rapid".into(), 1600)],
+        )
+        .unwrap();
         db.conn()
             .execute(
                 "UPDATE account_ratings SET recorded_at = 100 WHERE account_id = ?1",
@@ -2256,10 +2257,12 @@ mod tests {
 
         let chess_only = data.snapshot(PlatformFilter::ChessCom, DateRange::all());
         assert_eq!(chess_only.rating_series.len(), 2);
-        assert!(chess_only
-            .rating_series
-            .iter()
-            .all(|s| s.source == GameSource::ChessCom));
+        assert!(
+            chess_only
+                .rating_series
+                .iter()
+                .all(|s| s.source == GameSource::ChessCom)
+        );
         let lichess_only = data.snapshot(PlatformFilter::Lichess, DateRange::all());
         assert_eq!(lichess_only.rating_series.len(), 1);
         assert_eq!(lichess_only.rating_series[0].source, GameSource::Lichess);
@@ -2283,10 +2286,7 @@ mod tests {
                 rating: 1500
             }]
         );
-        let after = data.snapshot(
-            PlatformFilter::Combined,
-            DateRange::new(Some(201), None),
-        );
+        let after = data.snapshot(PlatformFilter::Combined, DateRange::new(Some(201), None));
         assert_eq!(after.rating_series.len(), 1);
         assert_eq!(after.rating_series[0].source, GameSource::ChessCom);
         assert_eq!(after.rating_series[0].category_key, "blitz");
@@ -2500,7 +2500,10 @@ mod tests {
 
         let positional = &snap.weaknesses.positional_themes;
         assert_eq!(
-            positional.iter().map(|b| b.key.as_str()).collect::<Vec<_>>(),
+            positional
+                .iter()
+                .map(|b| b.key.as_str())
+                .collect::<Vec<_>>(),
             vec!["weak_king", "isolated_pawn"]
         );
         assert_eq!(positional[0].sources[0].ply, 0);
@@ -2706,7 +2709,14 @@ mod tests {
                 game_with_moves(
                     2,
                     "Opening B",
-                    vec![reviewed_move(2, "Bb5", "mistake", 0.99, 20.0, vec![Theme::Fork])],
+                    vec![reviewed_move(
+                        2,
+                        "Bb5",
+                        "mistake",
+                        0.99,
+                        20.0,
+                        vec![Theme::Fork],
+                    )],
                 ),
             ],
             ratings: Vec::new(),
@@ -2742,10 +2752,7 @@ mod tests {
             request.theme_counts(),
             vec![(Theme::Fork, 16), (Theme::HangingPiece, 14)]
         );
-        assert_eq!(
-            snap.weaknesses.mistake_classes[0].key,
-            "blunder"
-        );
+        assert_eq!(snap.weaknesses.mistake_classes[0].key, "blunder");
         assert_eq!(snap.weaknesses.mistake_classes[0].count, 31);
         assert_eq!(snap.weaknesses.mistake_classes[1].key, "mistake");
         assert_eq!(snap.weaknesses.mistake_classes[1].count, 1);
@@ -2817,7 +2824,10 @@ mod tests {
         let data = db.load_analytics(pid).unwrap();
         let white_loaded = data.games.iter().find(|g| g.id == white_id).unwrap();
         let white_replay = white_loaded.replay.as_ref().unwrap();
-        assert_eq!(white_replay.recognised_opening.as_deref(), Some("Giuoco Piano"));
+        assert_eq!(
+            white_replay.recognised_opening.as_deref(),
+            Some("Giuoco Piano")
+        );
         assert_eq!(white_replay.theory_depth, 6);
         assert_eq!(white_replay.endgame_type, None);
         assert_eq!(white_loaded.opening, "Giuoco Piano");
@@ -2889,7 +2899,10 @@ mod tests {
             .collect();
         assert_eq!(trend, vec![(white_id, 80.0), (black_id, 90.0)]);
 
-        let only_white = data.snapshot(PlatformFilter::ChessCom, DateRange::new(Some(1000), Some(1000)));
+        let only_white = data.snapshot(
+            PlatformFilter::ChessCom,
+            DateRange::new(Some(1000), Some(1000)),
+        );
         assert_eq!(only_white.repertoire_white.len(), 1);
         assert!(only_white.repertoire_black.is_empty());
         assert_eq!(only_white.openings.len(), 1);

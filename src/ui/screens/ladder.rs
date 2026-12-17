@@ -54,9 +54,12 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
             app.navigate(Route::Calibration, ui.ctx());
         }
         match range {
-            Some((min, max)) => {
-                widgets::chip(ui, &theme, &format!("UCI_Elo {min}–{max}"), theme.text_dim.c())
-            }
+            Some((min, max)) => widgets::chip(
+                ui,
+                &theme,
+                &format!("UCI_Elo {min}–{max}"),
+                theme.text_dim.c(),
+            ),
             None => widgets::chip(ui, &theme, "engine starting", theme.text_dim.c()),
         };
     });
@@ -78,7 +81,11 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     let columns = columns_for(ui.available_width());
 
     for band in Band::ALL {
-        let bots: Vec<Bot> = ladder.iter().filter(|b| b.band() == band).cloned().collect();
+        let bots: Vec<Bot> = ladder
+            .iter()
+            .filter(|b| b.band() == band)
+            .cloned()
+            .collect();
         if bots.is_empty() {
             continue;
         }
@@ -165,7 +172,13 @@ fn summary(
             );
             ui.add_space(20.0);
             ui.vertical(|ui| {
-                compact_metric(ui, theme, "Measured", &measured.to_string(), "from a real gauntlet");
+                compact_metric(
+                    ui,
+                    theme,
+                    "Measured",
+                    &measured.to_string(),
+                    "from a real gauntlet",
+                );
                 ui.add_space(8.0);
                 compact_metric(
                     ui,
@@ -175,7 +188,13 @@ fn summary(
                     "rest of the map is provisional",
                 );
                 ui.add_space(8.0);
-                compact_metric(ui, theme, "Engine range", &engine, "read from the handshake");
+                compact_metric(
+                    ui,
+                    theme,
+                    "Engine range",
+                    &engine,
+                    "read from the handshake",
+                );
             });
         });
     });
@@ -195,7 +214,11 @@ fn compact_metric(
                 .color(theme.text_dim.c()),
         );
         ui.add_space(10.0);
-        ui.label(RichText::new(value).font(fonts::mono(13.0)).color(theme.text.c()));
+        ui.label(
+            RichText::new(value)
+                .font(fonts::mono(13.0))
+                .color(theme.text.c()),
+        );
     });
     ui.label(
         RichText::new(sub)
@@ -219,9 +242,12 @@ fn band_header(ui: &mut egui::Ui, theme: &crate::theme::Theme, band: Band, count
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.label(
-                RichText::new(format!("{count} {}", if count == 1 { "bot" } else { "bots" }))
-                    .font(fonts::mono(11.0))
-                    .color(theme.text_dim.c()),
+                RichText::new(format!(
+                    "{count} {}",
+                    if count == 1 { "bot" } else { "bots" }
+                ))
+                .font(fonts::mono(11.0))
+                .color(theme.text_dim.c()),
             );
         });
     });
@@ -368,7 +394,13 @@ fn mechanism(bot: &Bot, range: Option<(i64, i64)>) -> String {
     plan.mechanism()
 }
 
-fn foot_note(theme: &crate::theme::Theme, ui: &mut egui::Ui, measured: usize, calibrated: usize, locale: crate::locale::Locale) {
+fn foot_note(
+    theme: &crate::theme::Theme,
+    ui: &mut egui::Ui,
+    measured: usize,
+    calibrated: usize,
+    locale: crate::locale::Locale,
+) {
     widgets::card(ui, theme, 16.0, |ui| {
         widgets::section_label(ui, theme, "How to read these numbers");
         ui.add_space(6.0);

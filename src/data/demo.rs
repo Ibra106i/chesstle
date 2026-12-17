@@ -31,7 +31,9 @@ pub(crate) fn prepare_harness(db: &mut Db) -> Result<()> {
 fn seed_demo(db: &mut Db) -> Result<i64> {
     let profile: i64 = db
         .conn
-        .query_row("SELECT id FROM profiles ORDER BY id LIMIT 1", [], |r| r.get(0))
+        .query_row("SELECT id FROM profiles ORDER BY id LIMIT 1", [], |r| {
+            r.get(0)
+        })
         .optional()?
         .unwrap_or(1);
     let already: Option<String> = db
@@ -145,7 +147,11 @@ fn seed_demo(db: &mut Db) -> Result<i64> {
                 played_at: base - (i as i64 + 1) * 86_400,
                 pgn,
                 time_class: Some("rapid"),
-                player_colour: Some(if g.0 == "Demo player" { "white" } else { "black" }),
+                player_colour: Some(if g.0 == "Demo player" {
+                    "white"
+                } else {
+                    "black"
+                }),
             },
         )?;
     }
@@ -176,9 +182,26 @@ fn seed_demo(db: &mut Db) -> Result<i64> {
         "d6", "c3", "O-O", "h3", "Nb8", "d4", "Nbd7",
     ];
     let classes = [
-        "book", "book", "book", "best", "best", "excellent", "good", "inaccuracy", "mistake",
-        "blunder", "miss", "great", "brilliant", "book", "good", "best", "excellent", "best",
-        "mistake", "good",
+        "book",
+        "book",
+        "book",
+        "best",
+        "best",
+        "excellent",
+        "good",
+        "inaccuracy",
+        "mistake",
+        "blunder",
+        "miss",
+        "great",
+        "brilliant",
+        "book",
+        "good",
+        "best",
+        "excellent",
+        "best",
+        "mistake",
+        "good",
     ];
     let best_moves: [Option<&str>; 20] = [
         None,

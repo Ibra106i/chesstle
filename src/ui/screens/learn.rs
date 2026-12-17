@@ -74,7 +74,11 @@ fn today(app: &mut App, ui: &mut egui::Ui) {
         );
         ui.add_space(16.0);
         ui.horizontal(|ui| {
-            for (label, desc) in [("10 min", "quick review"), ("20 min", "balanced"), ("40 min", "deep")] {
+            for (label, desc) in [
+                ("10 min", "quick review"),
+                ("20 min", "balanced"),
+                ("40 min", "deep"),
+            ] {
                 let _ = desc;
                 if widgets::button(ui, &theme, label, ButtonKind::Secondary).clicked() {
                     app.toast(
@@ -88,7 +92,11 @@ fn today(app: &mut App, ui: &mut egui::Ui) {
         widgets::chip(
             ui,
             &theme,
-            if games == 0 { "plan blocked: no reviewed games" } else { "plan ready" },
+            if games == 0 {
+                "plan blocked: no reviewed games"
+            } else {
+                "plan ready"
+            },
             theme.text_dim.c(),
         );
     });
@@ -101,15 +109,43 @@ fn modules(app: &mut App, ui: &mut egui::Ui) {
 
     ui.columns(2, |cols| {
         let entries: [(usize, &str, &str, Route, String); 4] = [
-            (0, "Openings", "Library, explorer and repertoire", Route::Training, String::new()),
-            (1, "Tactics", "Themes, bands and mastery", Route::Puzzles, format!("{puzzles} puzzles")),
-            (2, "Endgames", "Tablebase-backed drills", Route::Training, String::new()),
-            (3, "Courses", "Imported and created lessons", Route::LessonPlayer, format!("{courses} courses")),
+            (
+                0,
+                "Openings",
+                "Library, explorer and repertoire",
+                Route::Training,
+                String::new(),
+            ),
+            (
+                1,
+                "Tactics",
+                "Themes, bands and mastery",
+                Route::Puzzles,
+                format!("{puzzles} puzzles"),
+            ),
+            (
+                2,
+                "Endgames",
+                "Tablebase-backed drills",
+                Route::Training,
+                String::new(),
+            ),
+            (
+                3,
+                "Courses",
+                "Imported and created lessons",
+                Route::LessonPlayer,
+                format!("{courses} courses"),
+            ),
         ];
         for (i, title, desc, route, meta) in entries {
             let col = if i < 2 { &mut cols[0] } else { &mut cols[1] };
             widgets::card(col, &theme, 16.0, |ui| {
-                ui.label(RichText::new(title).font(fonts::heading(15.0)).color(theme.text.c()));
+                ui.label(
+                    RichText::new(title)
+                        .font(fonts::heading(15.0))
+                        .color(theme.text.c()),
+                );
                 ui.add_space(3.0);
                 ui.label(
                     RichText::new(desc)
@@ -117,7 +153,11 @@ fn modules(app: &mut App, ui: &mut egui::Ui) {
                         .color(theme.text_dim.c()),
                 );
                 ui.add_space(10.0);
-                let label = if meta.is_empty() { "Open".to_string() } else { meta };
+                let label = if meta.is_empty() {
+                    "Open".to_string()
+                } else {
+                    meta
+                };
                 if widgets::button(ui, &theme, &label, ButtonKind::Ghost).clicked() {
                     app.navigate(route, ui.ctx());
                 }
@@ -176,9 +216,17 @@ fn progress_summary(app: &mut App, ui: &mut egui::Ui) {
             ("Total stored", games.to_string()),
         ] {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(label).font(FontId::proportional(12.0)).color(theme.text_dim.c()));
+                ui.label(
+                    RichText::new(label)
+                        .font(FontId::proportional(12.0))
+                        .color(theme.text_dim.c()),
+                );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(RichText::new(value).font(fonts::mono(12.0)).color(theme.text.c()));
+                    ui.label(
+                        RichText::new(value)
+                            .font(fonts::mono(12.0))
+                            .color(theme.text.c()),
+                    );
                 });
             });
         }
@@ -192,15 +240,30 @@ fn progress_summary(app: &mut App, ui: &mut egui::Ui) {
 }
 
 /// Shared empty-state block used by the Learn sub-screens.
-pub fn not_yet(ui: &mut egui::Ui, theme: &crate::theme::Theme, feature: &str, step: &str, detail: &str) {
+pub fn not_yet(
+    ui: &mut egui::Ui,
+    theme: &crate::theme::Theme,
+    feature: &str,
+    step: &str,
+    detail: &str,
+) {
     widgets::card(ui, theme, 22.0, |ui| {
         ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(vec2(6.0, 34.0), egui::Sense::hover());
-            ui.painter().rect_filled(r, egui::CornerRadius::same(2), theme.accent.with_alpha(150));
+            ui.painter()
+                .rect_filled(r, egui::CornerRadius::same(2), theme.accent.with_alpha(150));
             ui.add_space(10.0);
             ui.vertical(|ui| {
-                ui.label(RichText::new(feature).font(fonts::heading(15.0)).color(theme.text.c()));
-                ui.label(RichText::new(step).font(FontId::proportional(11.0)).color(theme.text_dim.c()));
+                ui.label(
+                    RichText::new(feature)
+                        .font(fonts::heading(15.0))
+                        .color(theme.text.c()),
+                );
+                ui.label(
+                    RichText::new(step)
+                        .font(FontId::proportional(11.0))
+                        .color(theme.text_dim.c()),
+                );
             });
         });
         ui.add_space(8.0);

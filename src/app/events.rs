@@ -110,9 +110,10 @@ impl EngineEventCoalescer {
     }
 
     fn flush_role(&mut self, out: &mut Vec<EngineEvent>, role: EngineRole) {
-        self.flush_where(out, |event| {
-            matches!(event, EngineEvent::Info { role: r, .. } if *r == role)
-        });
+        self.flush_where(
+            out,
+            |event| matches!(event, EngineEvent::Info { role: r, .. } if *r == role),
+        );
     }
 
     fn flush_where(
@@ -214,10 +215,7 @@ mod tests {
         );
         assert!(second.is_empty());
         assert_eq!(buffer.pending_len(), 1);
-        let third = buffer.accept(
-            Vec::new(),
-            t0 + INFO_INTERVAL + Duration::from_millis(1),
-        );
+        let third = buffer.accept(Vec::new(), t0 + INFO_INTERVAL + Duration::from_millis(1));
         assert_eq!(third.len(), 1);
         let EngineEvent::Info { info, .. } = &third[0] else {
             panic!("expected info");
@@ -261,9 +259,27 @@ mod tests {
         assert!(held.is_empty());
         let out = buffer.accept(vec![bestmove(EngineRole::Coach, 1)], half);
         assert_eq!(out.len(), 2);
-        assert!(matches!(&out[0], EngineEvent::Info { role: EngineRole::Coach, id: 1, .. }));
-        assert!(matches!(&out[1], EngineEvent::BestMove { role: EngineRole::Coach, id: 1, .. }));
-        assert_eq!(buffer.pending_len(), 1, "the opponent line is still pending");
+        assert!(matches!(
+            &out[0],
+            EngineEvent::Info {
+                role: EngineRole::Coach,
+                id: 1,
+                ..
+            }
+        ));
+        assert!(matches!(
+            &out[1],
+            EngineEvent::BestMove {
+                role: EngineRole::Coach,
+                id: 1,
+                ..
+            }
+        ));
+        assert_eq!(
+            buffer.pending_len(),
+            1,
+            "the opponent line is still pending"
+        );
     }
 
     #[test]

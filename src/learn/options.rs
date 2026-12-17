@@ -26,11 +26,31 @@ pub struct Opening {
 /// approximation.
 pub const OPENINGS: &[Opening] = &[
     // King's pawn openings.
-    Opening { eco: "B00", name: "King's Pawn Opening", ucis: &["e2e4"] },
-    Opening { eco: "C20", name: "King's Pawn Game", ucis: &["e2e4", "e7e5"] },
-    Opening { eco: "C44", name: "King's Knight Opening", ucis: &["e2e4", "e7e5", "g1f3"] },
-    Opening { eco: "C21", name: "Center Game", ucis: &["e2e4", "e7e5", "d2d4"] },
-    Opening { eco: "C30", name: "King's Gambit", ucis: &["e2e4", "e7e5", "f2f4"] },
+    Opening {
+        eco: "B00",
+        name: "King's Pawn Opening",
+        ucis: &["e2e4"],
+    },
+    Opening {
+        eco: "C20",
+        name: "King's Pawn Game",
+        ucis: &["e2e4", "e7e5"],
+    },
+    Opening {
+        eco: "C44",
+        name: "King's Knight Opening",
+        ucis: &["e2e4", "e7e5", "g1f3"],
+    },
+    Opening {
+        eco: "C21",
+        name: "Center Game",
+        ucis: &["e2e4", "e7e5", "d2d4"],
+    },
+    Opening {
+        eco: "C30",
+        name: "King's Gambit",
+        ucis: &["e2e4", "e7e5", "f2f4"],
+    },
     Opening {
         eco: "C33",
         name: "King's Gambit Accepted",
@@ -64,7 +84,9 @@ pub const OPENINGS: &[Opening] = &[
     Opening {
         eco: "C68",
         name: "Ruy Lopez: Exchange Variation",
-        ucis: &["e2e4", "e7e5", "g1f3", "b8c6", "f1b5", "a7a6", "b5c6", "d7c6"],
+        ucis: &[
+            "e2e4", "e7e5", "g1f3", "b8c6", "f1b5", "a7a6", "b5c6", "d7c6",
+        ],
     },
     Opening {
         eco: "C42",
@@ -82,7 +104,11 @@ pub const OPENINGS: &[Opening] = &[
         ucis: &["e2e4", "e7e5", "f1c4"],
     },
     // Sicilian.
-    Opening { eco: "B20", name: "Sicilian Defense", ucis: &["e2e4", "c7c5"] },
+    Opening {
+        eco: "B20",
+        name: "Sicilian Defense",
+        ucis: &["e2e4", "c7c5"],
+    },
     Opening {
         eco: "B22",
         name: "Sicilian Defense: Alapin Variation",
@@ -123,7 +149,11 @@ pub const OPENINGS: &[Opening] = &[
         ucis: &["e2e4", "c7c5", "g1f3", "b8c6", "f1b5"],
     },
     // French, Caro-Kann and the other semi-open games.
-    Opening { eco: "C00", name: "French Defense", ucis: &["e2e4", "e7e6"] },
+    Opening {
+        eco: "C00",
+        name: "French Defense",
+        ucis: &["e2e4", "e7e6"],
+    },
     Opening {
         eco: "C02",
         name: "French Defense: Advance Variation",
@@ -139,7 +169,11 @@ pub const OPENINGS: &[Opening] = &[
         name: "French Defense: Paulsen Variation",
         ucis: &["e2e4", "e7e6", "d2d4", "d7d5", "b1c3"],
     },
-    Opening { eco: "B10", name: "Caro-Kann Defense", ucis: &["e2e4", "c7c6"] },
+    Opening {
+        eco: "B10",
+        name: "Caro-Kann Defense",
+        ucis: &["e2e4", "c7c6"],
+    },
     Opening {
         eco: "B12",
         name: "Caro-Kann Defense: Advance Variation",
@@ -148,20 +182,46 @@ pub const OPENINGS: &[Opening] = &[
     Opening {
         eco: "B18",
         name: "Caro-Kann Defense: Classical Variation",
-        ucis: &["e2e4", "c7c6", "d2d4", "d7d5", "b1c3", "d5e4", "c3e4", "c8f5"],
+        ucis: &[
+            "e2e4", "c7c6", "d2d4", "d7d5", "b1c3", "d5e4", "c3e4", "c8f5",
+        ],
     },
-    Opening { eco: "B01", name: "Scandinavian Defense", ucis: &["e2e4", "d7d5"] },
-    Opening { eco: "B02", name: "Alekhine Defense", ucis: &["e2e4", "g8f6"] },
+    Opening {
+        eco: "B01",
+        name: "Scandinavian Defense",
+        ucis: &["e2e4", "d7d5"],
+    },
+    Opening {
+        eco: "B02",
+        name: "Alekhine Defense",
+        ucis: &["e2e4", "g8f6"],
+    },
     Opening {
         eco: "B07",
         name: "Pirc Defense",
         ucis: &["e2e4", "d7d6", "d2d4", "g8f6", "b1c3"],
     },
-    Opening { eco: "B06", name: "Modern Defense", ucis: &["e2e4", "g7g6"] },
+    Opening {
+        eco: "B06",
+        name: "Modern Defense",
+        ucis: &["e2e4", "g7g6"],
+    },
     // Queen's pawn and Indian games.
-    Opening { eco: "D00", name: "Queen's Pawn Game", ucis: &["d2d4", "d7d5"] },
-    Opening { eco: "A45", name: "Indian Game", ucis: &["d2d4", "g8f6"] },
-    Opening { eco: "D06", name: "Queen's Gambit", ucis: &["d2d4", "d7d5", "c2c4"] },
+    Opening {
+        eco: "D00",
+        name: "Queen's Pawn Game",
+        ucis: &["d2d4", "d7d5"],
+    },
+    Opening {
+        eco: "A45",
+        name: "Indian Game",
+        ucis: &["d2d4", "g8f6"],
+    },
+    Opening {
+        eco: "D06",
+        name: "Queen's Gambit",
+        ucis: &["d2d4", "d7d5", "c2c4"],
+    },
     Opening {
         eco: "D20",
         name: "Queen's Gambit Accepted",
@@ -193,7 +253,11 @@ pub const OPENINGS: &[Opening] = &[
         ucis: &["d2d4", "g8f6", "c2c4", "c7c5", "d4d5", "b7b5"],
     },
     // Flank openings.
-    Opening { eco: "A10", name: "English Opening", ucis: &["c2c4"] },
+    Opening {
+        eco: "A10",
+        name: "English Opening",
+        ucis: &["c2c4"],
+    },
     Opening {
         eco: "A20",
         name: "English Opening: Reversed Sicilian",
@@ -204,9 +268,21 @@ pub const OPENINGS: &[Opening] = &[
         name: "English Opening: Symmetrical Variation",
         ucis: &["c2c4", "c7c5"],
     },
-    Opening { eco: "A04", name: "Reti Opening", ucis: &["g1f3"] },
-    Opening { eco: "A05", name: "Reti Opening: King's Indian Attack", ucis: &["g1f3", "g8f6"] },
-    Opening { eco: "A00", name: "Polish Opening", ucis: &["b2b4"] },
+    Opening {
+        eco: "A04",
+        name: "Reti Opening",
+        ucis: &["g1f3"],
+    },
+    Opening {
+        eco: "A05",
+        name: "Reti Opening: King's Indian Attack",
+        ucis: &["g1f3", "g8f6"],
+    },
+    Opening {
+        eco: "A00",
+        name: "Polish Opening",
+        ucis: &["b2b4"],
+    },
 ];
 
 /// The opening a move sequence belongs to: the longest table line that the
@@ -324,11 +400,8 @@ impl ExplorerReport {
 
     /// Sorted by frequency, the way an explorer lists continuations.
     pub fn sorted(&mut self) {
-        self.moves.sort_by(|a, b| {
-            b.games
-                .cmp(&a.games)
-                .then_with(|| a.san.cmp(&b.san))
-        });
+        self.moves
+            .sort_by(|a, b| b.games.cmp(&a.games).then_with(|| a.san.cmp(&b.san)));
     }
 }
 
@@ -532,8 +605,7 @@ mod tests {
     fn a_game_that_leaves_the_table_keeps_the_last_named_line() {
         // A Najdorf move order that then leaves the table at ply 11.
         let game = ucis(&[
-            "e2e4", "c7c5", "g1f3", "d7d6", "d2d4", "c5d4", "f3d4", "g8f6", "b1c3", "a7a6",
-            "c1e3",
+            "e2e4", "c7c5", "g1f3", "d7d6", "d2d4", "c5d4", "f3d4", "g8f6", "b1c3", "a7a6", "c1e3",
         ]);
         let opening = identify(&game).expect("the table line it did follow");
         assert_eq!(opening.name, "Sicilian Defense: Najdorf Variation");
@@ -559,7 +631,9 @@ mod tests {
     fn theory_is_a_prefix_not_a_shape() {
         assert!(is_theory(&ucis(&["e2e4", "e7e5", "g1f3"])));
         // Past the end of every line that starts this way.
-        assert!(!is_theory(&ucis(&["e2e4", "e7e5", "g1f3", "b8c6", "f1c4", "f8c5", "c2c3"])));
+        assert!(!is_theory(&ucis(&[
+            "e2e4", "e7e5", "g1f3", "b8c6", "f1c4", "f8c5", "c2c3"
+        ])));
         // Three plies of the King's Knight Opening, and no deeper line
         // continues that exact order.
         assert_eq!(theory_depth(&ucis(&["e2e4", "e7e5", "g1f3"])), 3);

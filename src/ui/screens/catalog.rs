@@ -14,7 +14,7 @@
 use std::collections::{HashMap, HashSet};
 
 use egui::{
-    pos2, vec2, Align2, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Stroke, Ui,
+    Align2, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Stroke, Ui, pos2, vec2,
 };
 use shakmaty::Color as PieceColour;
 
@@ -22,8 +22,8 @@ use crate::app::shell::page_header;
 use crate::app::{App, Route};
 use crate::assets::fonts;
 use crate::data::catalog::{
-    encode_favourites, filter_counts, move_count_label, parse_favourites, replay_final,
-    visible_indices, CatalogRow, CatalogSort, CatalogTab, Replay, FAVOURITES_KEY,
+    CatalogRow, CatalogSort, CatalogTab, FAVOURITES_KEY, Replay, encode_favourites, filter_counts,
+    move_count_label, parse_favourites, replay_final, visible_indices,
 };
 use crate::data::format_date;
 use crate::import::{Platform, PlayerResult};
@@ -202,15 +202,16 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         pump_catalog_jobs(app, &mut state);
     }
     if let Some(job) = state.fav_job.as_mut()
-        && let Some(result) = job.poll() {
-            state.fav_job = None;
-            match result {
-                Ok(favs) => state.favourites = favs,
-                Err(e) => {
-                    state.error.get_or_insert(e);
-                }
+        && let Some(result) = job.poll()
+    {
+        state.fav_job = None;
+        match result {
+            Ok(favs) => state.favourites = favs,
+            Err(e) => {
+                state.error.get_or_insert(e);
             }
         }
+    }
     if state.pieces_rev != Some(app.pieces_revision) {
         state.pieces.set_sources(app.pieces_custom.clone());
         state.pieces_rev = Some(app.pieces_revision);
@@ -235,10 +236,20 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                 theme.text_dim.c(),
             );
             if chesscom > 0 {
-                widgets::chip(ui, &theme, &format!("Chess.com {chesscom}"), theme.text_dim.c());
+                widgets::chip(
+                    ui,
+                    &theme,
+                    &format!("Chess.com {chesscom}"),
+                    theme.text_dim.c(),
+                );
             }
             if lichess > 0 {
-                widgets::chip(ui, &theme, &format!("Lichess {lichess}"), theme.text_dim.c());
+                widgets::chip(
+                    ui,
+                    &theme,
+                    &format!("Lichess {lichess}"),
+                    theme.text_dim.c(),
+                );
             }
         },
     );
@@ -289,8 +300,13 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
             });
             ui.add_space(18.0);
             ui.vertical_centered(|ui| {
-                if widgets::button(ui, &theme, "Import from Accounts & Import", ButtonKind::Primary)
-                    .clicked()
+                if widgets::button(
+                    ui,
+                    &theme,
+                    "Import from Accounts & Import",
+                    ButtonKind::Primary,
+                )
+                .clicked()
                 {
                     actions.goto_accounts = true;
                 }
@@ -338,9 +354,10 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         }
     }
     if let Some(id) = actions.toggle_sel
-        && !state.selected.remove(&id) {
-            state.selected.insert(id);
-        }
+        && !state.selected.remove(&id)
+    {
+        state.selected.insert(id);
+    }
     if actions.clear_filters {
         state.tab = CatalogTab::All;
         state.platform = None;
@@ -430,7 +447,9 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
 
 fn start_favourites_save(app: &mut App, state: &mut CatalogUi, favourites: HashSet<i64>) {
     let profile = app.active_profile;
-    let save_error = app.locale.pick("Could not save favourites", "Could not save favorites");
+    let save_error = app
+        .locale
+        .pick("Could not save favourites", "Could not save favorites");
     state.fav_save_job = Some(app.db_job(move |db| {
         db.set_setting(profile, FAVOURITES_KEY, &encode_favourites(&favourites))
             .map_err(|e| format!("{save_error}: {e}"))
@@ -440,52 +459,55 @@ fn start_favourites_save(app: &mut App, state: &mut CatalogUi, favourites: HashS
 /// Apply finished favourites, queue and replay results.
 fn pump_catalog_jobs(app: &mut App, state: &mut CatalogUi) {
     if let Some(job) = state.rows_job.as_mut()
-        && let Some(result) = job.poll() {
-            state.rows_job = None;
-            match result {
-                Ok(rows) => {
-                    state.rows = rows;
-                    state.rows_rev = state.rows_rev.wrapping_add(1);
-                    state.error = None;
-                    let ids: HashSet<i64> = state.rows.iter().map(|r| r.id).collect();
-                    state.selected.retain(|id| ids.contains(id));
-                    state.replays.retain(|id, _| ids.contains(id));
-                }
-                Err(e) => state.error = Some(e),
+        && let Some(result) = job.poll()
+    {
+        state.rows_job = None;
+        match result {
+            Ok(rows) => {
+                state.rows = rows;
+                state.rows_rev = state.rows_rev.wrapping_add(1);
+                state.error = None;
+                let ids: HashSet<i64> = state.rows.iter().map(|r| r.id).collect();
+                state.selected.retain(|id| ids.contains(id));
+                state.replays.retain(|id, _| ids.contains(id));
             }
+            Err(e) => state.error = Some(e),
         }
+    }
     if let Some(job) = state.fav_save_job.as_mut()
-        && let Some(result) = job.poll() {
-            state.fav_save_job = None;
-            if let Err(e) = result {
-                app.toast(e, true);
-            } else if let Some(next) = state.fav_dirty.take() {
-                start_favourites_save(app, state, next);
-            }
+        && let Some(result) = job.poll()
+    {
+        state.fav_save_job = None;
+        if let Err(e) = result {
+            app.toast(e, true);
+        } else if let Some(next) = state.fav_dirty.take() {
+            start_favourites_save(app, state, next);
         }
+    }
     if let Some(job) = state.queue_job.as_mut()
-        && let Some(result) = job.poll() {
-            state.queue_job = None;
-            match result {
-                Ok(0) => {
-                    let msg = "Those games are already in the review queue.".to_string();
-                    app.toast(msg.clone(), false);
-                    state.notice = Some(msg);
-                }
-                Ok(n) => {
-                    let msg = format!("{n} game(s) added to the review queue.");
-                    app.toast(msg.clone(), false);
-                    state.notice = Some(msg);
-                    state.selected.clear();
-                    state.rows_job = None;
-                    state.loaded = false;
-                }
-                Err(e) => {
-                    state.notice = None;
-                    app.toast(e, true);
-                }
+        && let Some(result) = job.poll()
+    {
+        state.queue_job = None;
+        match result {
+            Ok(0) => {
+                let msg = "Those games are already in the review queue.".to_string();
+                app.toast(msg.clone(), false);
+                state.notice = Some(msg);
+            }
+            Ok(n) => {
+                let msg = format!("{n} game(s) added to the review queue.");
+                app.toast(msg.clone(), false);
+                state.notice = Some(msg);
+                state.selected.clear();
+                state.rows_job = None;
+                state.loaded = false;
+            }
+            Err(e) => {
+                state.notice = None;
+                app.toast(e, true);
             }
         }
+    }
     let mut i = 0;
     while i < state.replay_jobs.len() {
         if let Some(result) = state.replay_jobs[i].1.poll() {
@@ -688,9 +710,11 @@ fn paint_tabs(
         } else {
             theme.text_dim.c()
         };
-        let label = ui
-            .painter()
-            .layout_no_wrap(tab.label_in(locale).to_owned(), fonts::heading(13.0), text_colour);
+        let label = ui.painter().layout_no_wrap(
+            tab.label_in(locale).to_owned(),
+            fonts::heading(13.0),
+            text_colour,
+        );
         let count = ui.painter().layout_no_wrap(
             counts.get(i).copied().unwrap_or(0).to_string(),
             fonts::mono(10.5),
@@ -714,8 +738,7 @@ fn paint_tabs(
             ui.painter()
                 .rect_filled(rect, cr, theme.accent.with_alpha(14));
         } else if resp.hovered() {
-            ui.painter()
-                .rect_filled(rect, cr, theme.text.with_alpha(8));
+            ui.painter().rect_filled(rect, cr, theme.text.with_alpha(8));
         }
         ui.painter().galley(
             pos2(rect.left() + pad_x, rect.center().y - text_size.y / 2.0),
@@ -828,8 +851,7 @@ fn view_toggle(ui: &mut Ui, theme: &Theme, grid: &mut bool) -> bool {
                     egui::StrokeKind::Inside,
                 );
             } else if resp.hovered() {
-                ui.painter()
-                    .rect_filled(rect, cr, theme.text.with_alpha(8));
+                ui.painter().rect_filled(rect, cr, theme.text.with_alpha(8));
             }
             let col = if active {
                 theme.accent.c()
@@ -874,12 +896,7 @@ fn view_toggle(ui: &mut Ui, theme: &Theme, grid: &mut bool) -> bool {
 
 /// Row indices whose fixed-pitch rects intersect `clip`, given the block's
 /// top edge. Used to skip off-screen rows without laying out or painting them.
-fn visible_row_range(
-    clip: Rect,
-    top: f32,
-    pitch: f32,
-    count: usize,
-) -> std::ops::Range<usize> {
+fn visible_row_range(clip: Rect, top: f32, pitch: f32, count: usize) -> std::ops::Range<usize> {
     if count == 0 || pitch <= 0.0 {
         return 0..0;
     }
@@ -888,11 +905,7 @@ fn visible_row_range(
         return 0..0;
     }
     let last = (((clip.bottom() - top) / pitch).ceil().max(0.0) as usize).min(count);
-    if last <= first {
-        0..0
-    } else {
-        first..last
-    }
+    if last <= first { 0..0 } else { first..last }
 }
 
 fn draw_list(ui: &mut Ui, theme: &Theme, state: &mut CatalogUi, actions: &mut Actions) {
@@ -914,7 +927,9 @@ fn draw_list(ui: &mut Ui, theme: &Theme, state: &mut CatalogUi, actions: &mut Ac
     let (_, block) = ui.allocate_space(vec2(width, total_h));
     let range = visible_row_range(ui.clip_rect(), block.top(), pitch, visible.len());
     for pos in range {
-        let Some(&idx) = visible.get(pos) else { continue };
+        let Some(&idx) = visible.get(pos) else {
+            continue;
+        };
         let Some(row) = rows.get(idx) else { continue };
         let rect = Rect::from_min_size(
             pos2(block.left(), block.top() + pos as f32 * pitch),
@@ -1024,12 +1039,18 @@ fn draw_list(ui: &mut Ui, theme: &Theme, state: &mut CatalogUi, actions: &mut Ac
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if let Some(st) = row.queue_state.as_deref()
-                            && st != "done" {
-                                let (label, colour) = queue_chip(theme, st);
-                                widgets::chip(ui, theme, &label, colour);
-                            }
+                            && st != "done"
+                        {
+                            let (label, colour) = queue_chip(theme, st);
+                            widgets::chip(ui, theme, &label, colour);
+                        }
                         if let Some(acc) = row.player_accuracy() {
-                            widgets::chip(ui, theme, &format!("{acc:.1}% accuracy"), theme.text_dim.c());
+                            widgets::chip(
+                                ui,
+                                theme,
+                                &format!("{acc:.1}% accuracy"),
+                                theme.text_dim.c(),
+                            );
                         }
                     });
                 });
@@ -1314,10 +1335,11 @@ fn draw_grid(ui: &mut Ui, theme: &Theme, state: &mut CatalogUi, actions: &mut Ac
                                     );
                                 }
                                 if let Some(st) = row.queue_state.as_deref()
-                                    && st != "done" {
-                                        let (label, colour) = queue_chip(theme, st);
-                                        widgets::chip(ui, theme, &label, colour);
-                                    }
+                                    && st != "done"
+                                {
+                                    let (label, colour) = queue_chip(theme, st);
+                                    widgets::chip(ui, theme, &label, colour);
+                                }
                             });
                         },
                     );
@@ -1698,7 +1720,8 @@ fn check_row(ui: &mut Ui, theme: &Theme, checked: bool, label: &str) -> bool {
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    let box_rect = Rect::from_center_size(pos2(rect.left() + 8.0, rect.center().y), vec2(16.0, 16.0));
+    let box_rect =
+        Rect::from_center_size(pos2(rect.left() + 8.0, rect.center().y), vec2(16.0, 16.0));
     let cr = CornerRadius::same(4);
     if checked {
         ui.painter().rect_filled(box_rect, cr, theme.accent.c());
@@ -1734,11 +1757,12 @@ fn check_row(ui: &mut Ui, theme: &Theme, checked: bool, label: &str) -> bool {
     } else {
         theme.text_dim.c()
     };
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), font, colour);
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font, colour);
     ui.painter().galley(
-        pos2(box_rect.right() + 7.0, rect.center().y - galley.size().y / 2.0),
+        pos2(
+            box_rect.right() + 7.0,
+            rect.center().y - galley.size().y / 2.0,
+        ),
         galley,
         colour,
     );
@@ -1823,7 +1847,9 @@ mod tests {
 
         // Reloading rows bumps the revision and rebuilds the view.
         state.rows_rev += 1;
-        state.rows.push(test_row(3, Some(TimeClass::Rapid), 300, "Italian Game"));
+        state
+            .rows
+            .push(test_row(3, Some(TimeClass::Rapid), 300, "Italian Game"));
         state.favourites.insert(3);
         state.refresh_view();
         assert_eq!(state.visible.len(), 2);

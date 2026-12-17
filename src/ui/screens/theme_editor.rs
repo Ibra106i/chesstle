@@ -56,17 +56,24 @@ fn core_tokens() -> Vec<TokenAccessor> {
 pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     let theme = app.theme().clone();
     let locale = app.locale;
-    let mut state = app
-        .take_editor_state();
+    let mut state = app.take_editor_state();
     pump_editor_jobs(app, &mut state, ui.ctx());
 
     page_header(
         ui,
         &theme,
         "Appearance",
-        locale.pick("Every colour, glass and geometry token in one place. Changes apply live.", "Every color, glass and geometry token in one place. Changes apply live."),
+        locale.pick(
+            "Every colour, glass and geometry token in one place. Changes apply live.",
+            "Every color, glass and geometry token in one place. Changes apply live.",
+        ),
         |ui| {
-            widgets::chip(ui, &theme, if theme.builtin { "preset" } else { "custom" }, theme.text_dim.c());
+            widgets::chip(
+                ui,
+                &theme,
+                if theme.builtin { "preset" } else { "custom" },
+                theme.text_dim.c(),
+            );
         },
     );
 
@@ -76,7 +83,13 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
             let names: Vec<String> = app.themes.themes.iter().map(|t| t.name.clone()).collect();
             let mut active = app.themes.active;
             let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
-            if widgets::segmented(ui, &theme, egui::Id::unique("editor-theme"), &refs, &mut active) {
+            if widgets::segmented(
+                ui,
+                &theme,
+                egui::Id::unique("editor-theme"),
+                &refs,
+                &mut active,
+            ) {
                 app.themes.set_active(active);
                 apply_and_save(app, ui.ctx());
             }
@@ -99,8 +112,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                 state.busy = Some("Exporting theme JSON…");
                 let failed = locale.pick("serialisation failed", "serialization failed");
                 state.export_job = Some(app.io_job(move || {
-                    serde_json::to_string_pretty(&current)
-                        .map_err(|e| format!("{failed}: {e}"))
+                    serde_json::to_string_pretty(&current).map_err(|e| format!("{failed}: {e}"))
                 }));
                 pump_editor_jobs(app, &mut state, ui.ctx());
             }
@@ -130,7 +142,11 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         }
         if let Some(err) = &state.last_error {
             ui.add_space(6.0);
-            ui.label(RichText::new(err).font(FontId::proportional(11.5)).color(theme.bad.c()));
+            ui.label(
+                RichText::new(err)
+                    .font(FontId::proportional(11.5))
+                    .color(theme.bad.c()),
+            );
         }
         if let Some(label) = state.busy {
             ui.add_space(6.0);
@@ -345,7 +361,9 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                 let width = ui.available_width();
                 widgets::text_area(ui, &theme, &mut import, 14, fonts::mono(11.0), width);
                 ui.horizontal(|ui| {
-                    if widgets::button(ui, &theme, "Validate and import", ButtonKind::Primary).clicked() {
+                    if widgets::button(ui, &theme, "Validate and import", ButtonKind::Primary)
+                        .clicked()
+                    {
                         let text = import.clone();
                         state.busy = Some("Validating theme JSON…");
                         state.import_job = Some(app.io_job(move || {
@@ -425,11 +443,7 @@ fn preview(theme: &Theme, pieces: &mut PieceArt, ui: &mut egui::Ui) {
 fn hex_field(ui: &mut egui::Ui, theme: &Theme, current: &str) -> Option<String> {
     let mut buf = current.to_string();
     let resp = widgets::text_field_sized(ui, theme, &mut buf, "", false, 78.0);
-    if resp.changed() {
-        Some(buf)
-    } else {
-        None
-    }
+    if resp.changed() { Some(buf) } else { None }
 }
 
 fn from_color32(c: Color32) -> Rgba {
@@ -445,34 +459,36 @@ fn apply_and_save(app: &mut App, ctx: &egui::Context) {
 /// Apply finished off-thread JSON export/import work.
 fn pump_editor_jobs(app: &mut App, state: &mut EditorState, ctx: &egui::Context) {
     if let Some(job) = state.export_job.as_mut()
-        && let Some(result) = job.poll() {
-            state.export_job = None;
-            state.busy = None;
-            match result {
-                Ok(text) => {
-                    state.export_text = text;
-                    state.export_open = true;
-                }
-                Err(e) => state.last_error = Some(e),
+        && let Some(result) = job.poll()
+    {
+        state.export_job = None;
+        state.busy = None;
+        match result {
+            Ok(text) => {
+                state.export_text = text;
+                state.export_open = true;
             }
+            Err(e) => state.last_error = Some(e),
         }
+    }
     if let Some(job) = state.import_job.as_mut()
-        && let Some(result) = job.poll() {
-            state.import_job = None;
-            state.busy = None;
-            match result {
-                Ok(t) => {
-                    app.themes.themes.push(t);
-                    app.themes.active = app.themes.themes.len() - 1;
-                    apply_and_save(app, ctx);
-                    app.toast("Theme imported", false);
-                    state.import_open = false;
-                    state.import_text.clear();
-                    state.last_error = None;
-                }
-                Err(e) => state.last_error = Some(e),
+        && let Some(result) = job.poll()
+    {
+        state.import_job = None;
+        state.busy = None;
+        match result {
+            Ok(t) => {
+                app.themes.themes.push(t);
+                app.themes.active = app.themes.themes.len() - 1;
+                apply_and_save(app, ctx);
+                app.toast("Theme imported", false);
+                state.import_open = false;
+                state.import_text.clear();
+                state.last_error = None;
             }
+            Err(e) => state.last_error = Some(e),
         }
+    }
 }
 
 /// Re-exported so the editor can be opened directly from other screens later.

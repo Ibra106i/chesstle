@@ -8,7 +8,9 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use egui::{Align2, Color32, CornerRadius, FontId, Key, Modifiers, RichText, Sense, Stroke, Ui, pos2, vec2};
+use egui::{
+    Align2, Color32, CornerRadius, FontId, Key, Modifiers, RichText, Sense, Stroke, Ui, pos2, vec2,
+};
 
 use crate::app::shell::page_header;
 use crate::app::{App, Route};
@@ -86,10 +88,7 @@ pub fn range_for(
             return Ok(DateRange::new(from, to));
         }
     };
-    Ok(DateRange::new(
-        Some(today - (days - 1) * 86_400),
-        None,
-    ))
+    Ok(DateRange::new(Some(today - (days - 1) * 86_400), None))
 }
 
 fn parse_bound(text: &str, end_of_day: bool) -> Result<Option<i64>, String> {
@@ -97,8 +96,8 @@ fn parse_bound(text: &str, end_of_day: bool) -> Result<Option<i64>, String> {
     if text.is_empty() {
         return Ok(None);
     }
-    let midnight = crate::data::parse_date(text)
-        .ok_or_else(|| "Use dates in YYYY-MM-DD form.".to_string())?;
+    let midnight =
+        crate::data::parse_date(text).ok_or_else(|| "Use dates in YYYY-MM-DD form.".to_string())?;
     Ok(Some(if end_of_day {
         midnight + 86_399
     } else {
@@ -362,12 +361,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
             draw_empty_state(ui, &theme, &state);
         } else {
             let mut side_white = state.repertoire_white;
-            draw_practice_card(
-                ui,
-                &theme,
-                snapshot,
-                &mut practice_request,
-            );
+            draw_practice_card(ui, &theme, snapshot, &mut practice_request);
             ui.add_space(widgets::GAP);
             draw_overview(ui, &theme, snapshot);
             ui.add_space(widgets::GAP);
@@ -465,7 +459,14 @@ fn draw_filters(ui: &mut Ui, theme: &Theme, state: &mut InsightsUi, now: i64) {
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
             filter_caption(ui, theme, "From");
-            widgets::text_field_sized(ui, theme, &mut state.custom_from, "YYYY-MM-DD", false, 130.0);
+            widgets::text_field_sized(
+                ui,
+                theme,
+                &mut state.custom_from,
+                "YYYY-MM-DD",
+                false,
+                130.0,
+            );
             ui.add_space(8.0);
             filter_caption(ui, theme, "To");
             widgets::text_field_sized(ui, theme, &mut state.custom_to, "YYYY-MM-DD", false, 130.0);
@@ -516,8 +517,7 @@ fn key_button(ui: &mut Ui, theme: &Theme, label: &str, kind: ButtonKind) -> bool
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     let activated_by_key = if response.has_focus() {
         ui.input_mut(|i| {
-            i.consume_key(Modifiers::NONE, Key::Enter)
-                || i.consume_key(Modifiers::NONE, Key::Space)
+            i.consume_key(Modifiers::NONE, Key::Enter) || i.consume_key(Modifiers::NONE, Key::Space)
         })
     } else {
         false
@@ -692,12 +692,9 @@ fn draw_overview(ui: &mut Ui, theme: &Theme, snapshot: &InsightsSnapshot) {
                             .color(theme.text.c()),
                     );
                     ui.label(
-                        RichText::new(format!(
-                            "Score {}",
-                            score_label(&snapshot.outcomes)
-                        ))
-                        .font(FontId::proportional(11.5))
-                        .color(theme.text_dim.c()),
+                        RichText::new(format!("Score {}", score_label(&snapshot.outcomes)))
+                            .font(FontId::proportional(11.5))
+                            .color(theme.text_dim.c()),
                     );
                     ui.add_space(10.0);
                     outcome_bar(ui, theme, &snapshot.outcomes, (width * 0.36).max(200.0));
@@ -931,10 +928,8 @@ fn line_chart(
             })
             .collect();
         for pair in screen.windows(2) {
-            ui.painter().line_segment(
-                [pair[0], pair[1]],
-                Stroke::new(1.5, colour),
-            );
+            ui.painter()
+                .line_segment([pair[0], pair[1]], Stroke::new(1.5, colour));
         }
         for point in screen {
             ui.painter().circle_filled(point, 2.4, colour);
@@ -980,7 +975,11 @@ fn draw_rating_history(ui: &mut Ui, theme: &Theme, snapshot: &InsightsSnapshot) 
             .iter()
             .map(|s| format!("{} ({} points)", s.source_label(), s.points.len()))
             .collect();
-        let summary = format!("Rating history chart with {} series: {}", names.len(), names.join("; "));
+        let summary = format!(
+            "Rating history chart with {} series: {}",
+            names.len(),
+            names.join("; ")
+        );
         line_chart(ui, theme, &series, None, "Rating", &summary, |v| {
             format!("{v:.0}")
         });
@@ -1054,8 +1053,16 @@ fn draw_accuracy_trend(ui: &mut Ui, theme: &Theme, snapshot: &InsightsSnapshot) 
         let summary = format!(
             "Accuracy trend chart across {} reviewed games, from {:.1}% to {:.1}%",
             snapshot.accuracy_trend.len(),
-            snapshot.accuracy_trend.iter().map(|p| p.accuracy).fold(f64::INFINITY, f64::min),
-            snapshot.accuracy_trend.iter().map(|p| p.accuracy).fold(f64::NEG_INFINITY, f64::max)
+            snapshot
+                .accuracy_trend
+                .iter()
+                .map(|p| p.accuracy)
+                .fold(f64::INFINITY, f64::min),
+            snapshot
+                .accuracy_trend
+                .iter()
+                .map(|p| p.accuracy)
+                .fold(f64::NEG_INFINITY, f64::max)
         );
         line_chart(
             ui,
@@ -1262,7 +1269,8 @@ fn accuracy_bar(ui: &mut Ui, theme: &Theme, accuracy: Option<f64>, width: f32) {
         .rect_filled(rect, cr, theme.text.with_alpha(14));
     if let Some(value) = accuracy {
         let fraction = (value / 100.0).clamp(0.0, 1.0) as f32;
-        let filled = egui::Rect::from_min_size(rect.min, vec2(rect.width() * fraction, rect.height()));
+        let filled =
+            egui::Rect::from_min_size(rect.min, vec2(rect.width() * fraction, rect.height()));
         ui.painter().rect_filled(filled, cr, theme.accent.c());
     }
 }
@@ -1504,12 +1512,9 @@ fn time_trouble_section(
                 .color(theme.text.c()),
         );
         ui.label(
-            RichText::new(format!(
-                "expected score lost {:.2}",
-                trouble.theme_win_loss
-            ))
-            .font(fonts::mono(11.5))
-            .color(theme.text.c()),
+            RichText::new(format!("expected score lost {:.2}", trouble.theme_win_loss))
+                .font(fonts::mono(11.5))
+                .color(theme.text.c()),
         );
     });
     if !trouble.sources.is_empty() {
@@ -1625,10 +1630,7 @@ fn repertoire_line(
         widgets::chip(
             ui,
             theme,
-            &format!(
-                "Accuracy {}",
-                accuracy_label(line.average_accuracy)
-            ),
+            &format!("Accuracy {}", accuracy_label(line.average_accuracy)),
             theme.text_dim.c(),
         );
     });
@@ -1646,11 +1648,9 @@ fn repertoire_line(
         Some(exit) => {
             ui.horizontal_wrapped(|ui| {
                 ui.label(
-                    RichText::new(format!(
-                        "First theory exit for {side_label}:"
-                    ))
-                    .font(FontId::proportional(11.5))
-                    .color(theme.text_dim.c()),
+                    RichText::new(format!("First theory exit for {side_label}:"))
+                        .font(FontId::proportional(11.5))
+                        .color(theme.text_dim.c()),
                 );
                 let label = format!("Open ply {}: {}", exit.ply + 1, exit.san);
                 if key_button(ui, theme, &label, ButtonKind::Ghost) {
@@ -1667,18 +1667,21 @@ fn repertoire_line(
             });
         }
         None => {
-            compact_stat(ui, theme, "Theory exit", "no player move left the shipped opening table");
+            compact_stat(
+                ui,
+                theme,
+                "Theory exit",
+                "no player move left the shipped opening table",
+            );
         }
     }
     match &line.first_evaluation_fall {
         Some(fall) => {
             ui.horizontal_wrapped(|ui| {
                 ui.label(
-                    RichText::new(format!(
-                        "First evaluation fall for {side_label}:"
-                    ))
-                    .font(FontId::proportional(11.5))
-                    .color(theme.text_dim.c()),
+                    RichText::new(format!("First evaluation fall for {side_label}:"))
+                        .font(FontId::proportional(11.5))
+                        .color(theme.text_dim.c()),
                 );
                 let label = format!("Open ply {}: {}", fall.ply + 1, fall.san);
                 if key_button(ui, theme, &label, ButtonKind::Ghost) {
@@ -1692,10 +1695,20 @@ fn repertoire_line(
             });
         }
         None if line.reviewed_games == 0 => {
-            compact_stat(ui, theme, "Evaluation fall", "no reviewed game for this opening yet");
+            compact_stat(
+                ui,
+                theme,
+                "Evaluation fall",
+                "no reviewed game for this opening yet",
+            );
         }
         None => {
-            compact_stat(ui, theme, "Evaluation fall", "no evaluated fall in the reviewed games");
+            compact_stat(
+                ui,
+                theme,
+                "Evaluation fall",
+                "no evaluated fall in the reviewed games",
+            );
         }
     }
 }
@@ -1704,10 +1717,11 @@ fn repertoire_line(
 mod tests {
     use super::*;
     use crate::data::{NewGame, ReviewInput, ReviewMoveInput};
-    use crate::review::commentary::Theme as NoteTheme;
     use crate::review::Classification;
+    use crate::review::commentary::Theme as NoteTheme;
 
-    const PGN: &str = "[White \"Player\"]\n[Black \"Pawn Sprout\"]\n[Result \"0-1\"]\n\n1. f3 e5 2. g4 Qh4# 0-1";
+    const PGN: &str =
+        "[White \"Player\"]\n[Black \"Pawn Sprout\"]\n[Result \"0-1\"]\n\n1. f3 e5 2. g4 Qh4# 0-1";
 
     fn test_app() -> App {
         crate::app::test_support::test_app()
@@ -1869,7 +1883,10 @@ mod tests {
         assert_eq!(snapshot.mistake_request.len(), 1);
         assert_eq!(snapshot.mistake_request.items[0].game_id, game_id);
         assert_eq!(snapshot.mistake_request.items[0].ply, 2);
-        assert_eq!(snapshot.mistake_request.items[0].theme, Some(NoteTheme::WeakKing));
+        assert_eq!(
+            snapshot.mistake_request.items[0].theme,
+            Some(NoteTheme::WeakKing)
+        );
         assert!(!snapshot.repertoire_white.is_empty());
         assert!(practice_enabled(&snapshot.mistake_request));
 
@@ -1922,13 +1939,18 @@ mod tests {
         start_mistake_practice(&mut app, &ctx, request.clone());
         assert_eq!(app.route, Route::Puzzles);
         assert_eq!(app.mistake_request.as_ref(), Some(&request));
-        assert!(!practice_enabled(&crate::data::analytics::MistakePracticeRequest::default()));
+        assert!(!practice_enabled(
+            &crate::data::analytics::MistakePracticeRequest::default()
+        ));
     }
 
     #[test]
     fn drawing_empty_and_populated_insights_does_not_panic() {
         let mut empty = test_app();
-        let out = empty.ctx.clone().run_ui(Default::default(), |ui| draw(&mut empty, ui));
+        let out = empty
+            .ctx
+            .clone()
+            .run_ui(Default::default(), |ui| draw(&mut empty, ui));
         out.drop_without_applying_deltas();
 
         let (mut app, _) = saved_game();
@@ -1938,6 +1960,9 @@ mod tests {
         let out = ctx.run_ui(Default::default(), |ui| draw(&mut app, ui));
         out.drop_without_applying_deltas();
         assert!(app.insights.loaded);
-        assert_eq!(app.insights.snapshot.as_ref().map(|s| s.games_total), Some(1));
+        assert_eq!(
+            app.insights.snapshot.as_ref().map(|s| s.games_total),
+            Some(1)
+        );
     }
 }

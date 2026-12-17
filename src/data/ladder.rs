@@ -9,7 +9,7 @@ use anyhow::Result;
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 
-use super::{now, Db, RatingCurve};
+use super::{Db, RatingCurve, now};
 use crate::engine::Personality;
 
 /// The five visible bands, plus the unrated maximum.
@@ -65,9 +65,7 @@ impl Band {
     pub fn blurb(self) -> &'static str {
         match self {
             Band::Beginner => "Below the engine's own minimum. A weakening layer picks the moves.",
-            Band::Intermediate => {
-                "Inside the engine's range, with strength limiting switched on."
-            }
+            Band::Intermediate => "Inside the engine's range, with strength limiting switched on.",
             Band::Advanced => "Solid club strength. Punishes loose pieces.",
             Band::Master => "Deep calculation. Small errors become lost endgames.",
             Band::Superhuman => "Full strength or beyond it. Nothing is held back.",
@@ -217,7 +215,11 @@ pub const LADDER: [BotSpec; 21] = [
 /// The top reference in the shipped catalog. Callers that must weaken against
 /// an engine advertising no `UCI_Elo` use this as their own scale top.
 pub fn top_reference() -> u32 {
-    LADDER.iter().map(|spec| spec.reference_elo).max().unwrap_or(3200)
+    LADDER
+        .iter()
+        .map(|spec| spec.reference_elo)
+        .max()
+        .unwrap_or(3200)
 }
 
 /// A ladder bot resolved against the rating curve: everything the UI needs.
@@ -391,25 +393,27 @@ impl Db {
                 },
             )
             .ok();
-        Ok(row.and_then(|(id, name, tagline, style, elo, owner, blunder, measured, games, config)| {
-            // Built-ins are shared; custom bots stay inside their profile.
-            if owner.is_some() && owner != Some(profile_id) {
-                return None;
-            }
-            Some(resolve(
-                id,
-                name,
-                tagline,
-                style,
-                elo as u32,
-                blunder as f32,
-                measured.map(|m| m as u32),
-                games as u32,
-                config.as_deref(),
-                curve,
-                owner.is_none(),
-            ))
-        }))
+        Ok(row.and_then(
+            |(id, name, tagline, style, elo, owner, blunder, measured, games, config)| {
+                // Built-ins are shared; custom bots stay inside their profile.
+                if owner.is_some() && owner != Some(profile_id) {
+                    return None;
+                }
+                Some(resolve(
+                    id,
+                    name,
+                    tagline,
+                    style,
+                    elo as u32,
+                    blunder as f32,
+                    measured.map(|m| m as u32),
+                    games as u32,
+                    config.as_deref(),
+                    curve,
+                    owner.is_none(),
+                ))
+            },
+        ))
     }
 }
 
@@ -479,8 +483,8 @@ fn initials(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::ratings::RatingPoint;
+    use super::*;
 
     fn db() -> Db {
         let db = Db::open_in_memory().unwrap();

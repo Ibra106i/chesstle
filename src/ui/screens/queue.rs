@@ -28,7 +28,7 @@ use crate::engine::{EngineOptions, EngineRole};
 use crate::import::ImportFilters;
 use crate::jobs::Job;
 use crate::review::pipeline::ReviewConfig;
-use crate::review::queue::{queue_budget, Phase, LOW_CPU_DEPTH};
+use crate::review::queue::{LOW_CPU_DEPTH, Phase, queue_budget};
 use crate::ui::screens::accounts::FILTERS_KEY;
 use crate::ui::widgets::{self, ButtonKind};
 
@@ -59,31 +59,33 @@ enum QueueDone {
 /// a result still lands if the player navigates away while it runs.
 pub fn pump(app: &mut App) {
     if let Some(job) = app.queue_ui.filters_job.as_mut()
-        && let Some(result) = job.poll() {
-            app.queue_ui.filters_job = None;
-            match result {
-                Ok((profile, filters)) if profile == app.active_profile => {
-                    app.queue_ui.filters = filters;
-                    app.queue_ui.filters_profile = profile;
-                    app.queue_ui.filters_loaded = true;
-                    app.queue_ui.filters_error = None;
-                }
-                Ok(_) => {}
-                Err(e) => {
-                    app.queue_ui.filters_loaded = true;
-                    app.queue_ui.filters_error = Some(e);
-                }
+        && let Some(result) = job.poll()
+    {
+        app.queue_ui.filters_job = None;
+        match result {
+            Ok((profile, filters)) if profile == app.active_profile => {
+                app.queue_ui.filters = filters;
+                app.queue_ui.filters_profile = profile;
+                app.queue_ui.filters_loaded = true;
+                app.queue_ui.filters_error = None;
+            }
+            Ok(_) => {}
+            Err(e) => {
+                app.queue_ui.filters_loaded = true;
+                app.queue_ui.filters_error = Some(e);
             }
         }
+    }
     if let Some(job) = app.queue_ui.action_job.as_mut()
-        && let Some(result) = job.poll() {
-            app.queue_ui.action_job = None;
-            app.queue_ui.busy = None;
-            match result {
-                Ok(done) => apply_done(app, done),
-                Err(e) => app.toast(e, true),
-            }
+        && let Some(result) = job.poll()
+    {
+        app.queue_ui.action_job = None;
+        app.queue_ui.busy = None;
+        match result {
+            Ok(done) => apply_done(app, done),
+            Err(e) => app.toast(e, true),
         }
+    }
 }
 
 fn apply_done(app: &mut App, done: QueueDone) {
@@ -357,26 +359,27 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         app.queue_ui.action_job = Some(job);
     }
     if let Some(id) = start_one
-        && !busy {
-            let low_cpu = app.queue.low_cpu;
-            let depth_cap = app.queue.depth_cap;
-            let job = app.queue_db_job(move |db| {
-                let item = db
-                    .queue_item(profile, id)
-                    .map_err(|e| e.to_string())?
-                    .ok_or("That game is no longer in the queue.")?;
-                db.set_queue_state(profile, item.id, QueueState::Pending, None)
-                    .map_err(|e| format!("could not reset the queue row: {e}"))?;
-                let mut config = ReviewConfig::load(db, profile);
-                config.budget = queue_budget(&config, low_cpu, depth_cap);
-                Ok(QueueDone::StartedOne {
-                    config,
-                    id: item.id,
-                })
-            });
-            app.queue_ui.busy = Some("Starting game…");
-            app.queue_ui.action_job = Some(job);
-        }
+        && !busy
+    {
+        let low_cpu = app.queue.low_cpu;
+        let depth_cap = app.queue.depth_cap;
+        let job = app.queue_db_job(move |db| {
+            let item = db
+                .queue_item(profile, id)
+                .map_err(|e| e.to_string())?
+                .ok_or("That game is no longer in the queue.")?;
+            db.set_queue_state(profile, item.id, QueueState::Pending, None)
+                .map_err(|e| format!("could not reset the queue row: {e}"))?;
+            let mut config = ReviewConfig::load(db, profile);
+            config.budget = queue_budget(&config, low_cpu, depth_cap);
+            Ok(QueueDone::StartedOne {
+                config,
+                id: item.id,
+            })
+        });
+        app.queue_ui.busy = Some("Starting game…");
+        app.queue_ui.action_job = Some(job);
+    }
     if stop {
         let stop_engine = app.queue.run.as_ref().is_some_and(|run| run.is_waiting());
         let item = app.queue.current_item;
@@ -447,7 +450,8 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         app.navigate(Route::Accounts, ui.ctx());
     }
 
-    ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+    ui.ctx()
+        .request_repaint_after(std::time::Duration::from_millis(100));
 }
 
 fn compact_stat(ui: &mut egui::Ui, theme: &crate::theme::Theme, label: &str, value: &str) {
@@ -458,7 +462,11 @@ fn compact_stat(ui: &mut egui::Ui, theme: &crate::theme::Theme, label: &str, val
                 .color(theme.text_dim.c()),
         );
         ui.add_space(10.0);
-        ui.label(RichText::new(value).font(fonts::mono(14.0)).color(theme.text.c()));
+        ui.label(
+            RichText::new(value)
+                .font(fonts::mono(14.0))
+                .color(theme.text.c()),
+        );
     });
 }
 
@@ -526,7 +534,10 @@ fn current_card(app: &App, ui: &mut egui::Ui, theme: &crate::theme::Theme) {
                     .color(theme.text_dim.c()),
                 );
                 ui.add_space(8.0);
-                let fraction = app.queue.current_progress().unwrap_or_else(|| run.progress());
+                let fraction = app
+                    .queue
+                    .current_progress()
+                    .unwrap_or_else(|| run.progress());
                 widgets::progress(ui, theme, fraction, 6.0);
                 ui.add_space(4.0);
                 ui.label(
@@ -580,12 +591,12 @@ fn current_card(app: &App, ui: &mut egui::Ui, theme: &crate::theme::Theme) {
             }
             (None, Phase::Idle) => {
                 ui.label(
-                    RichText::new(app.locale.pick(
-                        "Nothing is being analysed.",
-                        "Nothing is being analyzed.",
-                    ))
-                        .font(FontId::proportional(12.0))
-                        .color(theme.text_dim.c()),
+                    RichText::new(
+                        app.locale
+                            .pick("Nothing is being analysed.", "Nothing is being analyzed."),
+                    )
+                    .font(FontId::proportional(12.0))
+                    .color(theme.text_dim.c()),
                 );
             }
         }
@@ -804,8 +815,7 @@ fn controls_card(
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             ui.add_enabled_ui(filters_loaded && !busy, |ui| {
-                if widgets::button(ui, theme, "Queue unreviewed", ButtonKind::Secondary).clicked()
-                {
+                if widgets::button(ui, theme, "Queue unreviewed", ButtonKind::Secondary).clicked() {
                     *queue_unreviewed = true;
                 }
             });
@@ -894,14 +904,25 @@ fn row(
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
             ui.horizontal(|ui| {
-                widgets::chip(ui, theme, item.state.label(), state_colour(theme, item.state));
+                widgets::chip(
+                    ui,
+                    theme,
+                    item.state.label(),
+                    state_colour(theme, item.state),
+                );
                 ui.label(
                     RichText::new(item.title())
                         .font(FontId::proportional(12.5))
                         .color(theme.text.c()),
                 );
                 if let Some(date) = item.played_at {
-                    widgets::mono(ui, theme, &format_date(date), 10.5, Some(theme.text_dim.c()));
+                    widgets::mono(
+                        ui,
+                        theme,
+                        &format_date(date),
+                        10.5,
+                        Some(theme.text_dim.c()),
+                    );
                 }
                 if let Some(result) = &item.result {
                     widgets::mono(ui, theme, result, 10.5, Some(theme.text_dim.c()));

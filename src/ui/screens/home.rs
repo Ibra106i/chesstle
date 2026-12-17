@@ -7,9 +7,9 @@
 
 use egui::{Align2, CornerRadius, FontId, RichText, Stroke, vec2};
 
+use crate::app::shell::page_header;
 use crate::app::{App, Route};
 use crate::assets::fonts;
-use crate::app::shell::page_header;
 use crate::ui::widgets::{self, ButtonKind};
 
 pub fn draw(app: &mut App, ui: &mut egui::Ui) {
@@ -25,10 +25,14 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         &format!("Welcome back, {name}"),
         "Play, review and train from one place.",
         |ui| {
-            if widgets::button_with_icon(ui, &theme, "play", "New game", ButtonKind::Primary).clicked() {
+            if widgets::button_with_icon(ui, &theme, "play", "New game", ButtonKind::Primary)
+                .clicked()
+            {
                 app.navigate(Route::LiveGame, ui.ctx());
             }
-            if widgets::button_with_icon(ui, &theme, "sync", "Sync games", ButtonKind::Secondary).clicked() {
+            if widgets::button_with_icon(ui, &theme, "sync", "Sync games", ButtonKind::Secondary)
+                .clicked()
+            {
                 app.navigate(Route::Accounts, ui.ctx());
             }
         },
@@ -92,7 +96,14 @@ fn hero(app: &mut App, ui: &mut egui::Ui) {
             if widgets::button(ui, &theme, "Start game", ButtonKind::Primary).clicked() {
                 app.navigate(Route::LiveGame, ui.ctx());
             }
-            if widgets::button(ui, &theme, locale.pick("Analyse a game", "Analyze a game"), ButtonKind::Secondary).clicked() {
+            if widgets::button(
+                ui,
+                &theme,
+                locale.pick("Analyse a game", "Analyze a game"),
+                ButtonKind::Secondary,
+            )
+            .clicked()
+            {
                 app.navigate(Route::GameReview, ui.ctx());
             }
         });
@@ -160,8 +171,11 @@ fn sparkline(ui: &egui::Ui, theme: &crate::theme::Theme, rect: egui::Rect, pts: 
         let mut fill = line.clone();
         fill.push(egui::pos2(last.x, rect.bottom()));
         fill.push(egui::pos2(rect.left(), rect.bottom()));
-        ui.painter()
-            .add(egui::Shape::convex_polygon(fill, theme.text.with_alpha(12), Stroke::NONE));
+        ui.painter().add(egui::Shape::convex_polygon(
+            fill,
+            theme.text.with_alpha(12),
+            Stroke::NONE,
+        ));
     }
     for pair in line.windows(2) {
         ui.painter()
@@ -179,7 +193,12 @@ fn daily_puzzle(app: &mut App, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             widgets::section_label(ui, &theme, "Daily puzzle");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                widgets::chip(ui, &theme, if count == 0 { "no bank" } else { "ready" }, theme.text_dim.c());
+                widgets::chip(
+                    ui,
+                    &theme,
+                    if count == 0 { "no bank" } else { "ready" },
+                    theme.text_dim.c(),
+                );
             });
         });
         ui.add_space(10.0);
@@ -191,9 +210,11 @@ fn daily_puzzle(app: &mut App, ui: &mut egui::Ui) {
             );
             ui.add_space(4.0);
             ui.label(
-                RichText::new("Import the Lichess puzzle set to enable daily puzzles and theme training.")
-                    .font(FontId::proportional(12.0))
-                    .color(theme.text_dim.c()),
+                RichText::new(
+                    "Import the Lichess puzzle set to enable daily puzzles and theme training.",
+                )
+                .font(FontId::proportional(12.0))
+                .color(theme.text_dim.c()),
             );
         } else {
             ui.label(
@@ -203,7 +224,15 @@ fn daily_puzzle(app: &mut App, ui: &mut egui::Ui) {
             );
         }
         ui.add_space(12.0);
-        if widgets::button_with_icon(ui, &theme, "arrow-right", "Solve puzzle", ButtonKind::Primary).clicked() {
+        if widgets::button_with_icon(
+            ui,
+            &theme,
+            "arrow-right",
+            "Solve puzzle",
+            ButtonKind::Primary,
+        )
+        .clicked()
+        {
             app.navigate(Route::Puzzles, ui.ctx());
         }
     });
@@ -211,10 +240,7 @@ fn daily_puzzle(app: &mut App, ui: &mut egui::Ui) {
 
 fn review_card(app: &mut App, ui: &mut egui::Ui) {
     let theme = app.theme().clone();
-    let pending = app
-        .db
-        .unreviewed_count(app.active_profile)
-        .unwrap_or(0);
+    let pending = app.db.unreviewed_count(app.active_profile).unwrap_or(0);
 
     widgets::card(ui, &theme, 18.0, |ui| {
         widgets::section_label(ui, &theme, "Review queue");
@@ -223,14 +249,22 @@ fn review_card(app: &mut App, ui: &mut egui::Ui) {
             ui.label(
                 RichText::new(pending.to_string())
                     .font(fonts::mono(26.0))
-                    .color(if pending > 0 { theme.accent.c() } else { theme.text.c() }),
+                    .color(if pending > 0 {
+                        theme.accent.c()
+                    } else {
+                        theme.text.c()
+                    }),
             );
             ui.vertical(|ui| {
                 ui.add_space(4.0);
                 ui.label(
-                    RichText::new(if pending == 1 { "game awaiting review" } else { "games awaiting review" })
-                        .font(FontId::proportional(12.0))
-                        .color(theme.text_dim.c()),
+                    RichText::new(if pending == 1 {
+                        "game awaiting review"
+                    } else {
+                        "games awaiting review"
+                    })
+                    .font(FontId::proportional(12.0))
+                    .color(theme.text_dim.c()),
                 );
                 ui.label(
                     RichText::new("Local engine only")
@@ -259,18 +293,32 @@ fn training_card(app: &mut App, ui: &mut egui::Ui) {
         widgets::section_label(ui, &theme, "Resume training");
         ui.add_space(8.0);
         ui.label(
-            RichText::new(if courses == 0 { "No course yet" } else { "Course in progress" })
-                .font(fonts::heading(15.0))
-                .color(theme.text.c()),
+            RichText::new(if courses == 0 {
+                "No course yet"
+            } else {
+                "Course in progress"
+            })
+            .font(fonts::heading(15.0))
+            .color(theme.text.c()),
         );
         ui.add_space(4.0);
         ui.label(
-            RichText::new("Openings, tactics, endgames and your personal pathway all live in Learn.")
-                .font(FontId::proportional(12.0))
-                .color(theme.text_dim.c()),
+            RichText::new(
+                "Openings, tactics, endgames and your personal pathway all live in Learn.",
+            )
+            .font(FontId::proportional(12.0))
+            .color(theme.text_dim.c()),
         );
         ui.add_space(12.0);
-        if widgets::button_with_icon(ui, &theme, "arrow-right", "Go to Learn", ButtonKind::Secondary).clicked() {
+        if widgets::button_with_icon(
+            ui,
+            &theme,
+            "arrow-right",
+            "Go to Learn",
+            ButtonKind::Secondary,
+        )
+        .clicked()
+        {
             app.navigate(Route::LearnHome, ui.ctx());
         }
     });
@@ -303,9 +351,11 @@ fn recent_games(app: &mut App, ui: &mut egui::Ui) {
             );
             ui.add_space(3.0);
             ui.label(
-                RichText::new("Play a bot, or link a Chess.com or Lichess account to import your history.")
-                    .font(FontId::proportional(12.0))
-                    .color(theme.text_dim.c()),
+                RichText::new(
+                    "Play a bot, or link a Chess.com or Lichess account to import your history.",
+                )
+                .font(FontId::proportional(12.0))
+                .color(theme.text_dim.c()),
             );
             ui.add_space(10.0);
             if widgets::button(ui, &theme, "Link an account", ButtonKind::Secondary).clicked() {
@@ -316,12 +366,11 @@ fn recent_games(app: &mut App, ui: &mut egui::Ui) {
 
         for g in &games {
             ui.add_space(4.0);
-            let (rect, resp) = ui.allocate_exact_size(
-                vec2(ui.available_width(), 46.0),
-                egui::Sense::click(),
-            );
+            let (rect, resp) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 46.0), egui::Sense::click());
             if resp.hovered() {
-                ui.painter().rect_filled(rect, CornerRadius::same(8), theme.text.with_alpha(8));
+                ui.painter()
+                    .rect_filled(rect, CornerRadius::same(8), theme.text.with_alpha(8));
             }
             ui.painter().text(
                 rect.min + vec2(4.0, 15.0),
