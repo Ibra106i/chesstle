@@ -17,9 +17,7 @@ use rusqlite::{OptionalExtension, params};
 use shakmaty::Color;
 
 use super::{Db, now};
-use crate::import::{
-    GameFacts, ImportFilters, ImportedGame, Platform, PlayerResult, TimeClass,
-};
+use crate::import::{GameFacts, ImportFilters, ImportedGame, Platform, PlayerResult, TimeClass};
 
 /// One username linked to a profile.
 #[derive(Clone, Debug, PartialEq)]
@@ -269,12 +267,7 @@ impl Db {
     /// `(profile_id, platform)` makes that refusal a database rule too, not
     /// only a message from here. Removing the linked account is how a player
     /// switches usernames, and keeps the games already imported.
-    pub fn link_account(
-        &self,
-        profile_id: i64,
-        platform: Platform,
-        username: &str,
-    ) -> Result<i64> {
+    pub fn link_account(&self, profile_id: i64, platform: Platform, username: &str) -> Result<i64> {
         let existing: Option<(i64, String)> = self
             .conn
             .query_row(
@@ -397,11 +390,7 @@ impl Db {
 
     /// The latest value recorded for each category, scoped to the profile
     /// that owns the linked account.
-    pub fn latest_ratings(
-        &self,
-        profile_id: i64,
-        account_id: i64,
-    ) -> Result<Vec<(String, i64)>> {
+    pub fn latest_ratings(&self, profile_id: i64, account_id: i64) -> Result<Vec<(String, i64)>> {
         self.cached(("latest_ratings", profile_id, account_id), |conn| {
             let mut stmt = conn.prepare(
                 "SELECT r.category, r.rating FROM account_ratings r
@@ -575,8 +564,7 @@ impl Db {
                  FROM games WHERE profile_id = ?1 AND url IS NOT NULL
                  ORDER BY COALESCE(played_at, imported_at) DESC, id DESC LIMIT ?2",
             )?;
-            let rows = stmt
-                .query_map(params![profile_id, limit], row_to_filter)?;
+            let rows = stmt.query_map(params![profile_id, limit], row_to_filter)?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
         })
     }
@@ -782,9 +770,10 @@ impl Db {
     /// A `running` row means the app closed mid-game; it is picked up before
     /// anything newer so progress is never silently skipped.
     pub fn next_queue_item(&self, profile_id: i64) -> Result<Option<QueueItem>> {
-        Ok(self.queue(profile_id)?.into_iter().find(|item| {
-            matches!(item.state, QueueState::Pending | QueueState::Running)
-        }))
+        Ok(self
+            .queue(profile_id)?
+            .into_iter()
+            .find(|item| matches!(item.state, QueueState::Pending | QueueState::Running)))
     }
 
     /// Turn rows left `running` by a crash back into `pending`.
@@ -823,12 +812,7 @@ impl Db {
     ///
     /// Used by the queue to skip work rather than re-analyse a game it has
     /// already graded with the same engine and settings.
-    pub fn reviewed_at(
-        &self,
-        profile_id: i64,
-        game_id: i64,
-        settings_hash: &str,
-    ) -> Result<bool> {
+    pub fn reviewed_at(&self, profile_id: i64, game_id: i64, settings_hash: &str) -> Result<bool> {
         let exists: bool = self.conn.query_row(
             "SELECT EXISTS(
                  SELECT 1 FROM reviews r JOIN games g ON g.id = r.game_id
@@ -931,7 +915,9 @@ mod tests {
         assert_eq!(db.linked_accounts(profile).unwrap().len(), 1);
 
         // A different platform is a different account, even with one name.
-        let c = db.link_account(profile, Platform::Lichess, "Player").unwrap();
+        let c = db
+            .link_account(profile, Platform::Lichess, "Player")
+            .unwrap();
         assert_ne!(a, c);
         assert_eq!(db.linked_accounts(profile).unwrap().len(), 2);
     }
@@ -942,10 +928,7 @@ mod tests {
         let id = db
             .link_account(profile, Platform::ChessCom, "Player")
             .unwrap();
-        assert_eq!(
-            db.linked_accounts(profile).unwrap()[0].last_sync_at,
-            None
-        );
+        assert_eq!(db.linked_accounts(profile).unwrap()[0].last_sync_at, None);
         db.mark_account_synced(profile, id, 1_700_000_000).unwrap();
 
         // Re-linking the same username returns the existing row, still
@@ -980,9 +963,7 @@ mod tests {
     #[test]
     fn an_imported_game_is_stored_once() {
         let (db, profile) = db_with_profile();
-        let account = db
-            .link_account(profile, Platform::ChessCom, "Me")
-            .unwrap();
+        let account = db.link_account(profile, Platform::ChessCom, "Me").unwrap();
         let game = imported("https://www.chess.com/game/live/1", Color::White);
         let first = db
             .insert_imported_game(profile, account, Platform::ChessCom, &game)
@@ -998,9 +979,7 @@ mod tests {
     #[test]
     fn a_game_without_a_url_is_refused() {
         let (db, profile) = db_with_profile();
-        let account = db
-            .link_account(profile, Platform::Lichess, "Me")
-            .unwrap();
+        let account = db.link_account(profile, Platform::Lichess, "Me").unwrap();
         let mut game = imported("https://lichess.org/abcd1234", Color::White);
         game.url.clear();
         assert!(
@@ -1032,9 +1011,7 @@ mod tests {
     #[test]
     fn removing_an_account_keeps_its_games() {
         let (db, profile) = db_with_profile();
-        let account = db
-            .link_account(profile, Platform::ChessCom, "Me")
-            .unwrap();
+        let account = db.link_account(profile, Platform::ChessCom, "Me").unwrap();
         let id = match db
             .insert_imported_game(
                 profile,
@@ -1060,9 +1037,7 @@ mod tests {
     #[test]
     fn a_failed_sync_run_is_recorded_with_its_reason() {
         let (db, profile) = db_with_profile();
-        let account = db
-            .link_account(profile, Platform::ChessCom, "Me")
-            .unwrap();
+        let account = db.link_account(profile, Platform::ChessCom, "Me").unwrap();
         let run = db
             .start_sync_run(profile, account, Platform::ChessCom)
             .unwrap();
@@ -1098,18 +1073,19 @@ mod tests {
     fn ratings_keep_a_history_and_report_the_latest() {
         let (db, profile) = db_with_profile();
         let account = db.link_account(profile, Platform::Lichess, "Me").unwrap();
-        db.record_ratings(profile, account, &[("blitz".into(), 1800), ("rapid".into(), 1900)])
-            .unwrap();
+        db.record_ratings(
+            profile,
+            account,
+            &[("blitz".into(), 1800), ("rapid".into(), 1900)],
+        )
+        .unwrap();
         db.record_ratings(profile, account, &[("blitz".into(), 1850)])
             .unwrap();
         let latest = db.latest_ratings(profile, account).unwrap();
         assert!(latest.contains(&("blitz".to_string(), 1850)));
         assert!(latest.contains(&("rapid".to_string(), 1900)));
         // One value per category, never a duplicate row leaking through.
-        assert_eq!(
-            latest.iter().filter(|(c, _)| c == "blitz").count(),
-            1
-        );
+        assert_eq!(latest.iter().filter(|(c, _)| c == "blitz").count(), 1);
         // The history itself is kept.
         let history: i64 = db
             .conn()
@@ -1353,7 +1329,8 @@ mod tests {
             .unwrap();
         // Same name again: idempotent, not a second row.
         assert_eq!(
-            db.link_account(profile, Platform::ChessCom, "First").unwrap(),
+            db.link_account(profile, Platform::ChessCom, "First")
+                .unwrap(),
             first
         );
         // A different name on the same platform is refused, with a message
@@ -1382,9 +1359,11 @@ mod tests {
             .unwrap();
         let accounts = db.linked_accounts(profile).unwrap();
         assert_eq!(accounts.len(), 2);
-        assert!(accounts
-            .iter()
-            .any(|a| a.id == replacement && a.username == "Second"));
+        assert!(
+            accounts
+                .iter()
+                .any(|a| a.id == replacement && a.username == "Second")
+        );
     }
 
     #[test]
@@ -1408,7 +1387,10 @@ mod tests {
              VALUES (?1, 'lichess', 'Other', 1)",
             params![profile],
         );
-        assert!(raw.is_err(), "the unique index must reject a second Lichess row");
+        assert!(
+            raw.is_err(),
+            "the unique index must reject a second Lichess row"
+        );
     }
 
     #[test]
@@ -1419,7 +1401,20 @@ mod tests {
         // schema back to V4's shape, insert both, and give the second a game.
         db.conn()
             .execute_batch(
-                "DROP INDEX idx_linked_accounts_platform;
+                "DROP TABLE opening_library;
+                 DROP TABLE opening_pack_meta;
+                 DROP TABLE opening_pack_positions;
+                 DROP TABLE opening_pack_moves;
+                 DROP TABLE opening_eval_cache;
+                 ALTER TABLE lesson_progress DROP COLUMN ease;
+                 ALTER TABLE lesson_progress DROP COLUMN interval_days;
+                 ALTER TABLE lesson_progress DROP COLUMN due_at;
+                 ALTER TABLE lesson_progress DROP COLUMN state;
+                 ALTER TABLE lesson_progress DROP COLUMN reviews;
+                 ALTER TABLE lesson_progress DROP COLUMN lapses;
+                 ALTER TABLE repertoire_lines DROP COLUMN state;
+                 ALTER TABLE repertoire_lines DROP COLUMN last_reviewed_at;
+                 DROP INDEX idx_linked_accounts_platform;
                  ALTER TABLE review_moves DROP COLUMN themes;
                  PRAGMA user_version = 4;",
             )

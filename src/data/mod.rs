@@ -10,14 +10,15 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{Context, Result};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 
 pub mod analytics;
-pub mod puzzles;
 pub mod bots;
 pub mod calibration;
 pub mod catalog;
 pub(crate) mod demo;
+pub mod openings;
+pub mod puzzles;
 pub(crate) use demo::prepare_harness;
 pub mod ladder;
 pub mod library;
@@ -26,7 +27,80 @@ pub mod ratings;
 pub use ratings::RatingCurve;
 
 /// Schema version applied by [`Db::migrate`]. Bump alongside a new step.
-pub const SCHEMA_VERSION: i64 = 7;
+pub const SCHEMA_VERSION: i64 = 8;
+
+/// Step 9 schema: opening library, offline tree pack, repertoire SRS state
+/// and the coach's cached opening evaluations.
+///
+/// Shared dataset tables (`opening_library`, `opening_pack_*`,
+/// `opening_eval_cache`) hold no user data. The user-owned SRS columns live on
+/// `lesson_progress` and `repertoire_lines`, whose rows already cascade from a
+/// profile through their parent tables.
+const V8: &str = r#"
+ALTER TABLE lesson_progress ADD COLUMN ease REAL NOT NULL DEFAULT 2.5;
+ALTER TABLE lesson_progress ADD COLUMN interval_days INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE lesson_progress ADD COLUMN due_at INTEGER;
+ALTER TABLE lesson_progress ADD COLUMN state TEXT NOT NULL DEFAULT 'new';
+ALTER TABLE lesson_progress ADD COLUMN reviews INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE lesson_progress ADD COLUMN lapses INTEGER NOT NULL DEFAULT 0;
+
+ALTER TABLE repertoire_lines ADD COLUMN state TEXT NOT NULL DEFAULT 'new';
+ALTER TABLE repertoire_lines ADD COLUMN last_reviewed_at INTEGER;
+
+CREATE TABLE IF NOT EXISTS opening_library (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    eco TEXT NOT NULL,
+    name TEXT NOT NULL,
+    pgn TEXT NOT NULL,
+    moves TEXT NOT NULL,
+    hash INTEGER NOT NULL,
+    plies INTEGER NOT NULL,
+    UNIQUE (eco, name, moves)
+);
+CREATE INDEX IF NOT EXISTS idx_opening_library_hash ON opening_library(hash);
+CREATE INDEX IF NOT EXISTS idx_opening_library_eco ON opening_library(eco);
+
+CREATE TABLE IF NOT EXISTS opening_pack_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS opening_pack_positions (
+    hash INTEGER NOT NULL,
+    band INTEGER NOT NULL,
+    games INTEGER NOT NULL,
+    white_wins INTEGER NOT NULL,
+    draws INTEGER NOT NULL,
+    black_wins INTEGER NOT NULL,
+    PRIMARY KEY (hash, band)
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS opening_pack_moves (
+    hash INTEGER NOT NULL,
+    band INTEGER NOT NULL,
+    uci TEXT NOT NULL,
+    san TEXT NOT NULL,
+    games INTEGER NOT NULL,
+    white_wins INTEGER NOT NULL,
+    draws INTEGER NOT NULL,
+    black_wins INTEGER NOT NULL,
+    PRIMARY KEY (hash, band, uci)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_opening_pack_moves_san
+    ON opening_pack_moves(hash, band, games DESC);
+
+CREATE TABLE IF NOT EXISTS opening_eval_cache (
+    hash INTEGER PRIMARY KEY,
+    fen TEXT NOT NULL,
+    depth INTEGER NOT NULL,
+    cp INTEGER NOT NULL,
+    mate INTEGER,
+    best_uci TEXT,
+    pv_json TEXT NOT NULL,
+    engine TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+"#;
 
 /// Bumped on every statement that can modify data, on any connection. Cached
 /// screen reads compare this to their snapshot and clear when it moves, so a
@@ -182,9 +256,9 @@ impl Db {
 
     fn migrate(&mut self) -> Result<()> {
         crate::ui_thread_guard!("Db::migrate (schema)");
-        let version: i64 =
-            self.conn
-                .query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        let version: i64 = self
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if version >= SCHEMA_VERSION {
             return Ok(());
         }
@@ -209,6 +283,9 @@ impl Db {
         }
         if version < 7 {
             tx.execute_batch(V7)?;
+        }
+        if version < 8 {
+            tx.execute_batch(V8)?;
         }
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;
@@ -255,16 +332,22 @@ impl Db {
     pub fn rename_profile(&self, id: i64, name: &str) -> Result<()> {
         let name = name.trim();
         anyhow::ensure!(!name.is_empty(), "Profile name cannot be empty");
-        self.conn
-            .execute("UPDATE profiles SET name = ?1 WHERE id = ?2", params![name, id])?;
+        self.conn.execute(
+            "UPDATE profiles SET name = ?1 WHERE id = ?2",
+            params![name, id],
+        )?;
         Ok(())
     }
 
     /// Removes a profile and everything scoped to it. Callers must confirm with
     /// the user first; this is destructive.
     pub fn delete_profile(&self, id: i64) -> Result<()> {
-        anyhow::ensure!(self.profile_count()? > 1, "At least one profile must remain");
-        self.conn.execute("DELETE FROM profiles WHERE id = ?1", params![id])?;
+        anyhow::ensure!(
+            self.profile_count()? > 1,
+            "At least one profile must remain"
+        );
+        self.conn
+            .execute("DELETE FROM profiles WHERE id = ?1", params![id])?;
         Ok(())
     }
 
@@ -272,8 +355,7 @@ impl Db {
 
     fn settings_map(&self, profile_id: i64) -> Result<HashMap<String, String>> {
         self.cached(("settings_map", profile_id, 0), |conn| {
-            let mut stmt = conn
-                .prepare("SELECT key, value FROM settings WHERE profile_id = ?1")?;
+            let mut stmt = conn.prepare("SELECT key, value FROM settings WHERE profile_id = ?1")?;
             let rows = stmt
                 .query_map(params![profile_id], |r| {
                     Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
@@ -483,10 +565,7 @@ impl Db {
                         id,
                     ],
                 )?;
-                tx.execute(
-                    "DELETE FROM review_moves WHERE review_id = ?1",
-                    params![id],
-                )?;
+                tx.execute("DELETE FROM review_moves WHERE review_id = ?1", params![id])?;
                 id
             }
             None => {
@@ -575,11 +654,7 @@ impl Db {
 
     /// The most recent completed review of a game owned by `profile_id`, so
     /// reopening it shows the stored pass without recalculating.
-    pub fn latest_review(
-        &self,
-        profile_id: i64,
-        game_id: i64,
-    ) -> Result<Option<StoredReview>> {
+    pub fn latest_review(&self, profile_id: i64, game_id: i64) -> Result<Option<StoredReview>> {
         self.cached(("latest_review", profile_id, game_id), |conn| {
             Ok(conn
                 .query_row(
@@ -799,7 +874,12 @@ impl GameRow {
                 continue;
             }
             let t = tok.trim_end_matches('.');
-            if t.chars().all(|c| c.is_ascii_digit()) || t == "1-0" || t == "0-1" || t == "1/2-1/2" || t == "*" {
+            if t.chars().all(|c| c.is_ascii_digit())
+                || t == "1-0"
+                || t == "0-1"
+                || t == "1/2-1/2"
+                || t == "*"
+            {
                 continue;
             }
             if tok.contains('.') && tok.chars().next().is_some_and(|c| c.is_ascii_digit()) {
@@ -1433,8 +1513,14 @@ mod tests {
         assert_eq!(format_date(parse_date("2000-01-01").unwrap()), "2000-01-01");
         assert_eq!(parse_date("2024-03-02"), Some(1_709_337_600));
         // Anything malformed is refused rather than guessed at.
-        for bad in ["", "2024-13-01", "2024-03-32", "March 2", "2024-03", "2024-03-02 "]
-        {
+        for bad in [
+            "",
+            "2024-13-01",
+            "2024-03-32",
+            "March 2",
+            "2024-03",
+            "2024-03-02 ",
+        ] {
             let text = bad.trim();
             if text == "2024-03-02" {
                 continue;
@@ -1548,9 +1634,11 @@ mod tests {
         db.delete_profile(b).unwrap();
         let remaining: i64 = db
             .conn()
-            .query_row("SELECT COUNT(*) FROM settings WHERE profile_id = ?1", [b], |r| {
-                r.get(0)
-            })
+            .query_row(
+                "SELECT COUNT(*) FROM settings WHERE profile_id = ?1",
+                [b],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(remaining, 0);
         assert_eq!(db.profile_count().unwrap(), 1);
@@ -1786,7 +1874,11 @@ mod tests {
 
         let pass = live_pass(Vec::new());
         assert!(db.save_review(other, game, &pass).is_err());
-        assert!(db.review_id_for(owner, game, pass.settings_hash).unwrap().is_none());
+        assert!(
+            db.review_id_for(owner, game, pass.settings_hash)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
@@ -1888,24 +1980,25 @@ mod tests {
             "rows stored before V7 have no theme data"
         );
         // Writing and reading themes works after the migration.
-        let game = db.save_game(
-            1,
-            &NewGame {
-                white: "A",
-                black: "B",
-                white_elo: None,
-                black_elo: None,
-                result: "1-0",
-                time_control: None,
-                eco: None,
-                opening: None,
-                played_at: 0,
-                pgn: "1. d4 1-0",
-                time_class: None,
-                player_colour: Some("white"),
-            },
-        )
-        .unwrap();
+        let game = db
+            .save_game(
+                1,
+                &NewGame {
+                    white: "A",
+                    black: "B",
+                    white_elo: None,
+                    black_elo: None,
+                    result: "1-0",
+                    time_control: None,
+                    eco: None,
+                    opening: None,
+                    played_at: 0,
+                    pgn: "1. d4 1-0",
+                    time_class: None,
+                    player_colour: Some("white"),
+                },
+            )
+            .unwrap();
         let review = live_pass(vec![ReviewMoveInput {
             ply: 0,
             san: "d4",
@@ -1972,7 +2065,9 @@ mod tests {
         assert_eq!(db.get_setting(owner, "game.think_delay").unwrap(), None);
         db.set_setting(owner, "game.think_delay", "slow").unwrap();
         assert_eq!(
-            db.get_setting(owner, "game.think_delay").unwrap().as_deref(),
+            db.get_setting(owner, "game.think_delay")
+                .unwrap()
+                .as_deref(),
             Some("slow")
         );
     }
@@ -1989,8 +2084,13 @@ mod tests {
         assert_eq!(db.queue_counts(owner).unwrap().pending, 1);
         assert_eq!(db.queue(owner).unwrap().len(), 1);
         let item = db.queue(owner).unwrap()[0].id;
-        db.set_queue_state(owner, item, crate::data::library::QueueState::Failed, Some("bad"))
-            .unwrap();
+        db.set_queue_state(
+            owner,
+            item,
+            crate::data::library::QueueState::Failed,
+            Some("bad"),
+        )
+        .unwrap();
         assert_eq!(db.queue_failures(owner).unwrap().len(), 1);
         assert_eq!(db.queue_counts(owner).unwrap().failed, 1);
         assert_eq!(db.latest_ratings(owner, 999).unwrap().len(), 0);
