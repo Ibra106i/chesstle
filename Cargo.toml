@@ -7,6 +7,10 @@ edition = "2024"
 name = "build_opening_pack"
 path = "tools/build_opening_pack.rs"
 
+[[bin]]
+name = "verify_endgames"
+path = "tools/verify_endgames.rs"
+
 [dependencies]
 anyhow = "1.0.105"
 directories = "6.0.0"
