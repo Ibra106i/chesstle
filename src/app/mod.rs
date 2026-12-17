@@ -8,7 +8,9 @@ use tracing::{info, warn};
 
 use crate::assets::fonts;
 use crate::data::{Db, Profile};
-use crate::engine::{EngineManager, EngineMode, EngineEvent, EngineOptions, EngineRole, StrengthPlan};
+use crate::engine::{
+    EngineEvent, EngineManager, EngineMode, EngineOptions, EngineRole, StrengthPlan,
+};
 use crate::import::worker::SyncJob;
 use crate::perf::Monitor;
 use crate::session::{ColourChoice, Handicap, TimeControl};
@@ -148,7 +150,6 @@ impl Route {
             Route::GameCatalog => "Library",
         }
     }
-
 }
 
 /// Performance configuration (F4). Values are persisted per profile and later
@@ -465,6 +466,10 @@ pub struct App {
     pub insights: crate::ui::screens::insights::InsightsUi,
     /// Prepared mistake-practice request handed to the Puzzles screen (F31).
     pub mistake_request: Option<crate::data::analytics::MistakePracticeRequest>,
+    /// Opening and endgame training screen state, built on first visit.
+    pub training: Option<crate::ui::screens::training::TrainingUi>,
+    /// Coach engine events routed to the training screen while it is shown.
+    pub training_events: Vec<EngineEvent>,
     /// The database file, so the sync worker can open its own connection.
     pub db_path: PathBuf,
     /// Interface context, used by worker completions to request a repaint.
@@ -472,7 +477,8 @@ pub struct App {
     /// Background worker pool for blocking screen operations.
     pub io: crate::jobs::WorkerPool,
     /// Settings screen's piece-set import/reset job and its loading label.
-    pub settings_job: Option<crate::jobs::Job<Result<crate::ui::screens::settings::SettingsOutcome, String>>>,
+    pub settings_job:
+        Option<crate::jobs::Job<Result<crate::ui::screens::settings::SettingsOutcome, String>>>,
     pub settings_busy: Option<&'static str>,
     /// Ordered single-thread worker for fire-and-forget setting/theme writes.
     pub writer: crate::jobs::WorkerPool,
@@ -595,6 +601,8 @@ impl App {
             queue_ui: crate::ui::screens::queue::QueueUi::default(),
             insights: crate::ui::screens::insights::InsightsUi::default(),
             mistake_request: None,
+            training: None,
+            training_events: Vec::new(),
             sync_job: None,
             db_path: db_path.clone(),
             ctx: egui_ctx.clone(),
@@ -845,8 +853,7 @@ impl App {
 
     pub fn open_game_setup(&mut self, bot: Option<crate::data::ladder::Bot>, ctx: &egui::Context) {
         let profile = self.active_profile;
-        let mut job = self
-            .db_job(move |db| Ok(GameSetup::load(db, profile, bot)));
+        let mut job = self.db_job(move |db| Ok(GameSetup::load(db, profile, bot)));
         if let Some(result) = job.poll() {
             match result {
                 Ok(setup) => self.setup = Some(setup),
@@ -941,7 +948,8 @@ impl App {
     }
 
     pub fn toast(&mut self, msg: impl Into<String>, error: bool) {
-        self.toasts.push((msg.into(), std::time::Instant::now(), error));
+        self.toasts
+            .push((msg.into(), std::time::Instant::now(), error));
     }
 
     /// Drive the background review queue.
@@ -952,15 +960,14 @@ impl App {
     /// the same process, because two searches on one engine would corrupt each
     /// other's results.
     fn pump_queue(&mut self) {
-        use crate::review::queue::{NextRequest, Phase, QueueAction};
         use crate::review::pipeline::RunState;
+        use crate::review::queue::{NextRequest, Phase, QueueAction};
         let _span = tracing::trace_span!("queue_pump").entered();
 
         // Apply a finished worker step first, even if the batch was paused
         // while the worker was busy. A stopped batch or old profile discards
         // the result via the epoch.
-        if matches!(self.poll_queue_job(), PollQueue::Applied)
-            && self.queue.phase != Phase::Running
+        if matches!(self.poll_queue_job(), PollQueue::Applied) && self.queue.phase != Phase::Running
         {
             self.queue_events.clear();
             return;
@@ -982,7 +989,8 @@ impl App {
 
         let Some(info) = self.engine.engine_info().cloned() else {
             if let Some(error) = self.engine.last_error() {
-                let message = format!("The engine could not start, so the queue is waiting: {error}");
+                let message =
+                    format!("The engine could not start, so the queue is waiting: {error}");
                 self.queue.pause();
                 self.queue.error = Some(message);
             }
@@ -994,9 +1002,9 @@ impl App {
         // suspended inside App::db_job/queue_db_job).
         if self.db_path == std::path::Path::new(":memory:") {
             let events = std::mem::take(&mut self.queue_events);
-            let action =
-                self.queue
-                    .tick(&mut self.db, self.active_profile, Some(&info), &events);
+            let action = self
+                .queue
+                .tick(&mut self.db, self.active_profile, Some(&info), &events);
             if let QueueAction::Analyze(request) = action {
                 match self.engine.analyze(EngineRole::Coach, request) {
                     Some(id) => self.queue.began(id),
@@ -1054,9 +1062,12 @@ impl App {
             }
 
             // A failed pass is reported against its row and cleared.
-            if let Some(run) = self.queue.run.as_ref().filter(|run| {
-                matches!(run.state, RunState::Failed | RunState::Cancelled)
-            }) {
+            if let Some(run) = self
+                .queue
+                .run
+                .as_ref()
+                .filter(|run| matches!(run.state, RunState::Failed | RunState::Cancelled))
+            {
                 let reason = run
                     .error
                     .clone()
@@ -1210,7 +1221,7 @@ impl App {
     fn yield_engine_to(&mut self, route: Route) {
         let owns_coach = matches!(
             route,
-            Route::LiveGame | Route::LiveGameWood | Route::GameReview
+            Route::LiveGame | Route::LiveGameWood | Route::GameReview | Route::Training
         );
         if owns_coach && self.queue.pause() {
             self.engine.stop(EngineRole::Coach);
@@ -1223,10 +1234,20 @@ impl App {
         if route != self.route
             && matches!(self.route, Route::GameReview | Route::ReviewQueue)
             && !matches!(route, Route::GameReview | Route::ReviewQueue)
-            && let Some(mut screen) = self.review.take() {
-                screen.leave(self);
-                self.review = Some(screen);
+            && let Some(mut screen) = self.review.take()
+        {
+            screen.leave(self);
+            self.review = Some(screen);
+        }
+        // Leaving Training releases the coach engine and abandons any
+        // in-flight trainer verdict; stored SRS progress is already saved.
+        if route != Route::Training && self.route == Route::Training {
+            self.engine.stop(EngineRole::Coach);
+            self.training_events.clear();
+            if let Some(training) = self.training.as_mut() {
+                training.on_leave();
             }
+        }
         // The catalog reloads when it is entered again, so a finished import
         // or a fresh review shows up without restarting the application. Its
         // filters and favourites stay as they were left.
@@ -1283,8 +1304,11 @@ impl App {
         self.pieces_revision = self.pieces_revision.wrapping_add(1);
         self.themes.apply(ctx);
         let binary = data.binary;
-        self.engine
-            .restart(binary.clone(), engine_mode(&self.perf), engine_options(&self.perf));
+        self.engine.restart(
+            binary.clone(),
+            engine_mode(&self.perf),
+            engine_options(&self.perf),
+        );
         self.engine_status = describe_engine(binary);
         self.live_events.clear();
         self.review_events.clear();
@@ -1313,6 +1337,9 @@ impl App {
         // Insights and any prepared mistake session belong to the old profile.
         self.insights = crate::ui::screens::insights::InsightsUi::default();
         self.mistake_request = None;
+        // Repertoire progress and the builder draft belong to the old profile.
+        self.training = None;
+        self.training_events.clear();
         // A batch belongs to the profile that built it.
         self.engine.stop(EngineRole::Coach);
         self.queue_reset_epoch();
@@ -1355,16 +1382,17 @@ impl App {
                 self.profiles = profiles;
                 self.delete_confirm = None;
                 if let Some((id, data)) = next
-                    && let Some(data) = data {
-                        let name = self
-                            .profiles
-                            .iter()
-                            .find(|p| p.id == id)
-                            .map(|p| p.name.clone())
-                            .unwrap_or_else(|| "profile".into());
-                        self.apply_profile_switch(id, data, ctx);
-                        self.toast(format!("Switched to {name}"), false);
-                    }
+                    && let Some(data) = data
+                {
+                    let name = self
+                        .profiles
+                        .iter()
+                        .find(|p| p.id == id)
+                        .map(|p| p.name.clone())
+                        .unwrap_or_else(|| "profile".into());
+                    self.apply_profile_switch(id, data, ctx);
+                    self.toast(format!("Switched to {name}"), false);
+                }
                 self.toast("Profile deleted", false);
             }
         }
@@ -1518,6 +1546,7 @@ impl App {
                     push_engine_event(&mut self.live_events, event)
                 }
                 Route::GameReview => push_engine_event(&mut self.review_events, event),
+                Route::Training => push_engine_event(&mut self.training_events, event),
                 _ if self.queue.phase == crate::review::queue::Phase::Running => {
                     push_engine_event(&mut self.queue_events, event)
                 }
@@ -1575,8 +1604,10 @@ impl App {
         self.editor = Some(state);
     }
 
-    fn tick_toasts(&mut self) {        let now = std::time::Instant::now();
-        self.toasts.retain(|(_, t, _)| now.duration_since(*t) < Duration::from_secs(4));
+    fn tick_toasts(&mut self) {
+        let now = std::time::Instant::now();
+        self.toasts
+            .retain(|(_, t, _)| now.duration_since(*t) < Duration::from_secs(4));
     }
 }
 
@@ -1628,7 +1659,10 @@ impl App {
         // a flag must fall on time and a reply must land as soon as it arrives.
         let live_busy = self.live.as_ref().is_some_and(|s| {
             !s.finished()
-                && (!s.clock.is_untimed() || s.thinking || s.coach.is_waiting() || s.coach.analysing)
+                && (!s.clock.is_untimed()
+                    || s.thinking
+                    || s.coach.is_waiting()
+                    || s.coach.analysing)
         });
         // Repaint policy: only animate when something is actually moving. The
         // footer clock and toasts request their own repaints.
@@ -1665,7 +1699,11 @@ impl eframe::App for App {
                 warn!("could not write latency dump: {e}");
             }
         }
-        if let Err(e) = self.db.set_setting(self.active_profile, "profile.active", &self.active_profile.to_string()) {
+        if let Err(e) = self.db.set_setting(
+            self.active_profile,
+            "profile.active",
+            &self.active_profile.to_string(),
+        ) {
             warn!("persist active profile on exit: {e}");
         }
         info!("shutting down");
@@ -1707,10 +1745,7 @@ fn route_from_key(k: &str) -> Option<Route> {
 /// Read every per-profile choice on a background thread and persist the
 /// active profile id. The queue rows for the profile are reset at the same
 /// time so a review interrupted in the previous session returns to pending.
-fn prepare_profile_switch(
-    db: &mut Db,
-    id: i64,
-) -> Result<(String, ProfileSwitchData), String> {
+fn prepare_profile_switch(db: &mut Db, id: i64) -> Result<(String, ProfileSwitchData), String> {
     if let Err(e) = db.set_setting(id, "profile.active", &id.to_string()) {
         warn!("persist active profile: {e}");
     }
@@ -1755,7 +1790,7 @@ fn prepare_profile_switch(
 /// Read an imported piece set from the profile's blobs. A set that no longer
 /// validates is ignored, so a corrupt row can never break the board.
 fn load_piece_set(db: &Db, profile: i64) -> Option<crate::assets::pieces::PieceSources> {
-        crate::ui_thread_guard!("load_piece_set (DB and JSON)");
+    crate::ui_thread_guard!("load_piece_set (DB and JSON)");
     let bytes = db.get_bytes(profile, "pieces.custom").ok().flatten()?;
     let sources: crate::assets::pieces::PieceSources = serde_json::from_slice(&bytes).ok()?;
     match crate::assets::pieces::validate_sources(&sources) {
@@ -1768,27 +1803,34 @@ fn load_piece_set(db: &Db, profile: i64) -> Option<crate::assets::pieces::PieceS
 }
 
 fn load_themes(db: &Db, profile: i64) -> ThemeStore {
-        crate::ui_thread_guard!("load_themes (DB and JSON)");
+    crate::ui_thread_guard!("load_themes (DB and JSON)");
     let mut store = ThemeStore::new();
     // User themes live in blob settings so they travel with the profile.
     if let Ok(Some(bytes)) = db.get_bytes(profile, "theme.custom")
-        && let Ok(themes) = serde_json::from_slice::<Vec<crate::theme::Theme>>(&bytes) {
-            for t in themes {
-                if t.validate().is_ok() && !t.builtin {
-                    store.themes.push(t);
-                }
+        && let Ok(themes) = serde_json::from_slice::<Vec<crate::theme::Theme>>(&bytes)
+    {
+        for t in themes {
+            if t.validate().is_ok() && !t.builtin {
+                store.themes.push(t);
             }
         }
+    }
     if let Ok(Some(idx)) = db.get_setting(profile, "theme.active_index")
-        && let Ok(i) = idx.parse::<usize>() {
-            store.set_active(i);
-        }
+        && let Ok(i) = idx.parse::<usize>()
+    {
+        store.set_active(i);
+    }
     store
 }
 
 pub fn persist_theme(db: &Db, profile: i64, store: &ThemeStore) {
-        crate::ui_thread_guard!("persist_theme (JSON and DB)");
-    let custom: Vec<_> = store.themes.iter().filter(|t| !t.builtin).cloned().collect();
+    crate::ui_thread_guard!("persist_theme (JSON and DB)");
+    let custom: Vec<_> = store
+        .themes
+        .iter()
+        .filter(|t| !t.builtin)
+        .cloned()
+        .collect();
     if let Ok(bytes) = serde_json::to_vec(&custom) {
         let _ = db.set_bytes(profile, "theme.custom", &bytes);
     }
@@ -1809,10 +1851,7 @@ fn push_engine_event(buffer: &mut Vec<EngineEvent>, event: EngineEvent) {
     }
 }
 
-fn start_engine(
-    perf: &PerfConfig,
-    ctx: &egui::Context,
-) -> (EngineManager, EngineStatus) {
+fn start_engine(perf: &PerfConfig, ctx: &egui::Context) -> (EngineManager, EngineStatus) {
     let binary = crate::engine::discover();
     let wake_ctx = ctx.clone();
     let wake = std::sync::Arc::new(move || wake_ctx.request_repaint());
@@ -1838,7 +1877,6 @@ fn engine_options(perf: &PerfConfig) -> EngineOptions {
 }
 
 fn describe_engine(binary: Option<crate::engine::EngineBinary>) -> EngineStatus {
-    
     match binary {
         Some(b) => EngineStatus::Found {
             path: b.path.display().to_string(),
@@ -1961,11 +1999,7 @@ pub(crate) mod test_support {
             bot_think_delay: crate::engine::ThinkDelay::default(),
             monitor: Monitor::start(),
             engine_status: EngineStatus::NotFound("test".into()),
-            engine: EngineManager::start(
-                None,
-                EngineMode::Single,
-                EngineOptions::coach(64, 1),
-            ),
+            engine: EngineManager::start(None, EngineMode::Single, EngineOptions::coach(64, 1)),
             live_events: Vec::new(),
             review_events: Vec::new(),
             queue_events: Vec::new(),
@@ -1989,6 +2023,8 @@ pub(crate) mod test_support {
             queue_ui: crate::ui::screens::queue::QueueUi::default(),
             insights: crate::ui::screens::insights::InsightsUi::default(),
             mistake_request: None,
+            training: None,
+            training_events: Vec::new(),
             sync_job: None,
             db_path: PathBuf::from(":memory:"),
             ctx: egui::Context::default(),

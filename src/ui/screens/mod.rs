@@ -12,3 +12,4 @@ pub mod queue;
 pub mod settings;
 pub mod stub;
 pub mod theme_editor;
+pub mod training;

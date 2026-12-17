@@ -26,7 +26,9 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     // Whatever the panels leave behind is the content area. The rect is taken
     // explicitly so the inner layout cannot shrink-wrap its cards.
     let pad = 28.0;
-    let content_rect = ui.available_rect_before_wrap().shrink2(egui::vec2(pad, pad));
+    let content_rect = ui
+        .available_rect_before_wrap()
+        .shrink2(egui::vec2(pad, pad));
     let mut content = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(content_rect)
@@ -188,8 +190,13 @@ fn draw_game_setup(app: &mut App, ctx: &egui::Context) {
 
             widgets::section_label(ui, &theme, "Handicap");
             ui.add_space(2.0);
-            if widgets::toggle(ui, &theme, &mut setup.handicap_enabled, "Start from a handicap")
-                .changed()
+            if widgets::toggle(
+                ui,
+                &theme,
+                &mut setup.handicap_enabled,
+                "Start from a handicap",
+            )
+            .changed()
                 && setup.handicap_enabled
                 && setup.queen
                 && setup.rooks == 0
@@ -216,7 +223,8 @@ fn draw_game_setup(app: &mut App, ctx: &egui::Context) {
                 }
                 ui.add_space(6.0);
                 ui.horizontal_wrapped(|ui| {
-                    if widgets::button(ui, &theme, "No queen (preset)", ButtonKind::Ghost).clicked() {
+                    if widgets::button(ui, &theme, "No queen (preset)", ButtonKind::Ghost).clicked()
+                    {
                         let preset = Handicap::no_queen(setup.handicap_side);
                         setup.handicap_enabled = true;
                         setup.queen = preset.queen;
@@ -241,7 +249,17 @@ fn draw_game_setup(app: &mut App, ctx: &egui::Context) {
                     ("Knights removed", &mut setup.knights, 2),
                 ] {
                     let mut index = (*value).min(max as u8) as usize;
-                    let options: Vec<&str> = (0..=max).map(|n| if n == 0 { "0" } else if n == 1 { "1" } else { "2" }).collect();
+                    let options: Vec<&str> = (0..=max)
+                        .map(|n| {
+                            if n == 0 {
+                                "0"
+                            } else if n == 1 {
+                                "1"
+                            } else {
+                                "2"
+                            }
+                        })
+                        .collect();
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new(label)
@@ -306,7 +324,8 @@ fn draw_sidebar(app: &mut App, ui: &mut egui::Ui) {
             // Brand block.
             ui.horizontal(|ui| {
                 let (r, _) = ui.allocate_exact_size(vec2(34.0, 34.0), egui::Sense::hover());
-                ui.painter().rect_filled(r, CornerRadius::same(8), theme.accent.with_alpha(28));
+                ui.painter()
+                    .rect_filled(r, CornerRadius::same(8), theme.accent.with_alpha(28));
                 ui.painter().rect_stroke(
                     r,
                     CornerRadius::same(8),
@@ -367,7 +386,9 @@ fn draw_sidebar(app: &mut App, ui: &mut egui::Ui) {
                 });
 
             ui.add_space(6.0);
-            if widgets::button_with_icon(ui, &theme, "play", "New game", ButtonKind::Primary).clicked() {
+            if widgets::button_with_icon(ui, &theme, "play", "New game", ButtonKind::Primary)
+                .clicked()
+            {
                 app.open_game_setup(app.opponent.clone(), ui.ctx());
             }
             ui.add_space(6.0);
@@ -377,7 +398,8 @@ fn draw_sidebar(app: &mut App, ui: &mut egui::Ui) {
             // Active profile card opens the switcher.
             if let Some(p) = app.active_profile().cloned() {
                 let fill = theme.glass_tint.with_alpha(90);
-                let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), egui::Sense::click());
+                let (rect, resp) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 52.0), egui::Sense::click());
                 ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
                 ui.painter().rect_stroke(
                     rect,
@@ -386,7 +408,11 @@ fn draw_sidebar(app: &mut App, ui: &mut egui::Ui) {
                     egui::StrokeKind::Inside,
                 );
                 let avatar = egui::Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(36.0, 36.0));
-                ui.painter().rect_filled(avatar, CornerRadius::same(8), theme.accent.with_alpha(30));
+                ui.painter().rect_filled(
+                    avatar,
+                    CornerRadius::same(8),
+                    theme.accent.with_alpha(30),
+                );
                 ui.painter().text(
                     avatar.center(),
                     Align2::CENTER_CENTER,
@@ -427,41 +453,52 @@ fn draw_sidebar(app: &mut App, ui: &mut egui::Ui) {
             ui.add_space(8.0);
             if app.show_route_index {
                 ui.label(
-                    RichText::new(format!("{} routes", Route::SUPPLIED.len() + Route::ADDITIONAL.len()))
-                        .font(fonts::mono(10.0))
-                        .color(theme.text_dim.c()),
+                    RichText::new(format!(
+                        "{} routes",
+                        Route::SUPPLIED.len() + Route::ADDITIONAL.len()
+                    ))
+                    .font(fonts::mono(10.0))
+                    .color(theme.text_dim.c()),
                 );
             }
         });
 }
 
-fn nav_item(app: &mut App, ui: &mut egui::Ui, route: Route, compact: bool) {    let theme = app.theme().clone();
+fn nav_item(app: &mut App, ui: &mut egui::Ui, route: Route, compact: bool) {
+    let theme = app.theme().clone();
     let selected = app.route == route;
     let h = if compact { 30.0 } else { 34.0 };
-    let (rect, resp) =
-        ui.allocate_exact_size(vec2(ui.available_width(), h), egui::Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), egui::Sense::click());
 
     if selected {
-        ui.painter().rect_filled(rect, CornerRadius::same(6), theme.accent.with_alpha(26));
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(6), theme.accent.with_alpha(26));
         // Left accent bar.
         let bar = egui::Rect::from_min_size(rect.min + vec2(0.0, 7.0), vec2(3.0, h - 14.0));
-        ui.painter().rect_filled(bar, CornerRadius::same(2), theme.accent.c());
+        ui.painter()
+            .rect_filled(bar, CornerRadius::same(2), theme.accent.c());
     } else if resp.hovered() {
-        ui.painter().rect_filled(rect, CornerRadius::same(6), theme.text.with_alpha(10));
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(6), theme.text.with_alpha(10));
     }
 
-    let fg = if selected { theme.accent.c() } else { theme.text_dim.c() };
-    let icon_rect = egui::Rect::from_center_size(
-        rect.min + vec2(22.0, h / 2.0),
-        vec2(16.0, 16.0),
-    );
+    let fg = if selected {
+        theme.accent.c()
+    } else {
+        theme.text_dim.c()
+    };
+    let icon_rect = egui::Rect::from_center_size(rect.min + vec2(22.0, h / 2.0), vec2(16.0, 16.0));
     crate::assets::icons::paint(ui, route_icon(route), icon_rect, fg);
     ui.painter().text(
         rect.min + vec2(38.0, h / 2.0),
         Align2::LEFT_CENTER,
         route.title(),
         FontId::proportional(12.5),
-        if selected { theme.text.c() } else { theme.text_dim.c() },
+        if selected {
+            theme.text.c()
+        } else {
+            theme.text_dim.c()
+        },
     );
 
     // Reference keeps the additional Learn surfaces out of the main list; the
@@ -532,7 +569,15 @@ fn draw_topbar(app: &mut App, ui: &mut egui::Ui) {
                     // Theme quick toggle between the two presets.
                     let current = app.themes.active;
                     let label = app.theme().name.clone();
-                    if widgets::button_with_icon(ui, &theme, "route-theme-editor", &label, ButtonKind::Secondary).clicked() {
+                    if widgets::button_with_icon(
+                        ui,
+                        &theme,
+                        "route-theme-editor",
+                        &label,
+                        ButtonKind::Secondary,
+                    )
+                    .clicked()
+                    {
                         let next = (current + 1) % app.themes.themes.len();
                         app.themes.set_active(next);
                         app.themes.apply(ui.ctx());
@@ -595,17 +640,28 @@ fn draw_footer(app: &mut App, ui: &mut egui::Ui) {
                         ("engine missing".to_string(), theme.bad.c())
                     }
                 };
-                ui.label(RichText::new(engine_text).font(small.clone()).color(engine_colour));
+                ui.label(
+                    RichText::new(engine_text)
+                        .font(small.clone())
+                        .color(engine_colour),
+                );
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let mode = if app.perf.low_end_mode { "Low-end ON" } else { "Normal mode" };
+                    let mode = if app.perf.low_end_mode {
+                        "Low-end ON"
+                    } else {
+                        "Normal mode"
+                    };
                     let colour = dim;
                     ui.label(RichText::new(mode).font(small.clone()).color(colour));
                     ui.label(RichText::new("·").font(small.clone()).color(dim));
                     ui.label(
-                        RichText::new(format!("{} MB hash · {} thread(s)", app.perf.hash_mb, app.perf.threads))
-                            .font(small.clone())
-                            .color(dim),
+                        RichText::new(format!(
+                            "{} MB hash · {} thread(s)",
+                            app.perf.hash_mb, app.perf.threads
+                        ))
+                        .font(small.clone())
+                        .color(dim),
                     );
                     ui.label(RichText::new("·").font(small.clone()).color(dim));
                     if let Some(p) = app.active_profile() {
@@ -643,14 +699,20 @@ fn draw_profile_menu(app: &mut App, ctx: &egui::Context) {
             let profiles = app.profiles.clone();
             for p in &profiles {
                 let selected = p.id == app.active_profile;
-                let (rect, resp) = ui.allocate_exact_size(
-                    vec2(ui.available_width(), 38.0),
-                    egui::Sense::click(),
-                );
+                let (rect, resp) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 38.0), egui::Sense::click());
                 if selected {
-                    ui.painter().rect_filled(rect, CornerRadius::same(8), theme.accent.with_alpha(22));
+                    ui.painter().rect_filled(
+                        rect,
+                        CornerRadius::same(8),
+                        theme.accent.with_alpha(22),
+                    );
                 } else if resp.hovered() {
-                    ui.painter().rect_filled(rect, CornerRadius::same(8), theme.text.with_alpha(10));
+                    ui.painter().rect_filled(
+                        rect,
+                        CornerRadius::same(8),
+                        theme.text.with_alpha(10),
+                    );
                 }
                 ui.painter().text(
                     rect.min + vec2(10.0, 19.0),
@@ -703,10 +765,7 @@ fn draw_profile_menu(app: &mut App, ctx: &egui::Context) {
             }
 
             ui.horizontal(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut app.rename_buffer)
-                        .desired_width(180.0),
-                );
+                ui.add(egui::TextEdit::singleline(&mut app.rename_buffer).desired_width(180.0));
                 let unchanged = app.rename_buffer.trim() == active.name;
                 if widgets::button(ui, &theme, "Rename", ButtonKind::Secondary).clicked()
                     && !unchanged
@@ -738,9 +797,10 @@ fn draw_profile_menu(app: &mut App, ctx: &egui::Context) {
                 ui.horizontal(|ui| {
                     if widgets::button(ui, &theme, "Delete permanently", ButtonKind::Danger)
                         .clicked()
-                        && let Err(e) = app.delete_profile(active.id, ui.ctx()) {
-                            app.toast(format!("Delete failed: {e}"), true);
-                        }
+                        && let Err(e) = app.delete_profile(active.id, ui.ctx())
+                    {
+                        app.toast(format!("Delete failed: {e}"), true);
+                    }
                     if widgets::button(ui, &theme, "Cancel", ButtonKind::Ghost).clicked() {
                         app.delete_confirm = None;
                     }
@@ -764,14 +824,22 @@ fn draw_toasts(app: &mut App, ctx: &egui::Context) {
         .anchor(Align2::RIGHT_TOP, vec2(-20.0, 70.0))
         .show(ctx, |ui| {
             for (msg, _, error) in toasts.iter().rev().take(4) {
-                let colour = if *error { theme.bad.c() } else { theme.text.c() };
+                let colour = if *error {
+                    theme.bad.c()
+                } else {
+                    theme.text.c()
+                };
                 egui::Frame::NONE
                     .fill(theme.surface.c())
                     .stroke(Stroke::new(1.0, colour.gamma_multiply(0.6)))
                     .corner_radius(CornerRadius::same(8))
                     .inner_margin(egui::Margin::symmetric(14, 9))
                     .show(ui, |ui| {
-                        ui.label(RichText::new(msg).font(FontId::proportional(12.5)).color(colour));
+                        ui.label(
+                            RichText::new(msg)
+                                .font(FontId::proportional(12.5))
+                                .color(colour),
+                        );
                     });
             }
         });
@@ -793,6 +861,7 @@ fn route_content(app: &mut App, ui: &mut egui::Ui) {
         Route::Accounts => crate::ui::screens::accounts::draw(app, ui),
         Route::GameCatalog => crate::ui::screens::catalog::draw(app, ui),
         Route::Insights => crate::ui::screens::insights::draw(app, ui),
+        Route::Training => crate::ui::screens::training::draw(app, ui),
         other => crate::ui::screens::stub::draw(app, ui, other),
     }
 }

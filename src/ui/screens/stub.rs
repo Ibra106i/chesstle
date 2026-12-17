@@ -4,7 +4,7 @@
 //! header, toolbar and section structure, reports the real stored counts, and
 //! names the step and feature that fills it. Nothing here invents data.
 
-use egui::{FontId, RichText, vec2};
+use egui::{FontId, RichText};
 
 use crate::app::shell::page_header;
 use crate::app::{App, Route};
@@ -18,20 +18,17 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, route: Route) {
 
     page_header(ui, &theme, spec.title, spec.subtitle, |ui| {
         if let Some((label, target)) = spec.action
-            && widgets::button(ui, &theme, label, ButtonKind::Primary).clicked() {
-                app.navigate(target, ui.ctx());
-            }
+            && widgets::button(ui, &theme, label, ButtonKind::Primary).clicked()
+        {
+            app.navigate(target, ui.ctx());
+        }
         widgets::chip(ui, &theme, spec.status, theme.text_dim.c());
     });
 
-    match route {
-        Route::Puzzles => {
-            theme_grid(app, ui);
-            ui.add_space(widgets::GAP);
-            practice_session(app, ui);
-        }
-        Route::Training => training(app, ui),
-        _ => {}
+    if route == Route::Puzzles {
+        theme_grid(app, ui);
+        ui.add_space(widgets::GAP);
+        practice_session(app, ui);
     }
 
     ui.add_space(widgets::GAP);
@@ -41,7 +38,11 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, route: Route) {
         ui.add_space(widgets::GAP);
         ui.columns(2, |cols| {
             for (i, (name, note)) in spec.panels.iter().enumerate() {
-                let col = if i % 2 == 0 { &mut cols[0] } else { &mut cols[1] };
+                let col = if i % 2 == 0 {
+                    &mut cols[0]
+                } else {
+                    &mut cols[1]
+                };
                 widgets::card(col, &theme, 16.0, |ui| {
                     widgets::section_label(ui, &theme, name);
                     ui.add_space(6.0);
@@ -79,21 +80,14 @@ impl Spec {
                 step: "F32/F33/F43 arrive in Steps 10 and 12",
                 detail: "The Lichess puzzle set is imported into the puzzles table. Ratings, streaks and theme accuracy are per profile.",
                 panels: &[
-                    ("Theme mastery", "80% over the last 20 attempts unlocks the next band."),
-                    ("Daily puzzle", "Deterministic from date and rating band, identical for the same band."),
-                ],
-                action: None,
-            },
-            Route::Training => Self {
-                title: "Opening & Endgame Training",
-                subtitle: "Repertoire, line trainer and tablebase-backed endgame exercises.",
-                status: "no repertoire",
-                feature: "Opening library",
-                step: "F39–F41 and F34/F45 arrive in Steps 9–10",
-                detail: "The chess core and live engine are in place; the offline opening library, Zobrist position tree and spaced-repetition line trainer are built in the training steps.",
-                panels: &[
-                    ("Line trainer", "Learn, Drill and Test with deviation verdicts."),
-                    ("Endgames", "Convert the win and Defend the draw against Syzygy."),
+                    (
+                        "Theme mastery",
+                        "80% over the last 20 attempts unlocks the next band.",
+                    ),
+                    (
+                        "Daily puzzle",
+                        "Deterministic from date and rating band, identical for the same band.",
+                    ),
                 ],
                 action: None,
             },
@@ -105,8 +99,14 @@ impl Spec {
                 step: "F51–F55 arrive in Step 11",
                 detail: "Weakness score = frequency × average win-percentage lost × recency decay. Nodes stay locked until their prerequisites pass.",
                 panels: &[
-                    ("Nodes", "Opening, tactic, mistake, endgame and middlegame nodes."),
-                    ("Adaptation", "Re-profiling preserves pinned and skipped topics."),
+                    (
+                        "Nodes",
+                        "Opening, tactic, mistake, endgame and middlegame nodes.",
+                    ),
+                    (
+                        "Adaptation",
+                        "Re-profiling preserves pinned and skipped topics.",
+                    ),
                 ],
                 action: None,
             },
@@ -119,7 +119,10 @@ impl Spec {
                 detail: "Courses are ZIP archives with a manifest, annotated PGN, quizzes and assets. The format is defined with the course engine in Step 9.",
                 panels: &[
                     ("Lessons", "Read, watch, find the move, play it out, quiz."),
-                    ("Export", "No absolute asset paths: archives open on any platform."),
+                    (
+                        "Export",
+                        "No absolute asset paths: archives open on any platform.",
+                    ),
                 ],
                 action: None,
             },
@@ -132,7 +135,10 @@ impl Spec {
                 detail: "Lesson progress is stored per profile in lesson_progress, so switching profiles never mixes completion.",
                 panels: &[
                     ("Lesson types", "All five specified lesson types."),
-                    ("Progress", "Completed lessons and quiz results per profile."),
+                    (
+                        "Progress",
+                        "Completed lessons and quiz results per profile.",
+                    ),
                 ],
                 action: None,
             },
@@ -158,8 +164,17 @@ fn theme_grid(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(10.0);
         ui.horizontal_wrapped(|ui| {
             for t in [
-                "fork", "pin", "skewer", "discovered", "deflection", "decoy", "interference",
-                "removing defender", "back rank", "smothered", "zwischenzug",
+                "fork",
+                "pin",
+                "skewer",
+                "discovered",
+                "deflection",
+                "decoy",
+                "interference",
+                "removing defender",
+                "back rank",
+                "smothered",
+                "zwischenzug",
             ] {
                 widgets::chip(ui, &theme, &format!("{t} · 0"), theme.text_dim.c());
             }
@@ -259,32 +274,14 @@ fn practice_session(app: &mut App, ui: &mut egui::Ui) {
     });
 }
 
-fn training(app: &mut App, ui: &mut egui::Ui) {
-    let theme = app.theme().clone();
-    widgets::card(ui, &theme, 18.0, |ui| {
-        ui.horizontal(|ui| {
-            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), egui::Sense::hover());
-            let _ = r;
-        });
-        widgets::section_label(ui, &theme, "Repertoire");
-        ui.add_space(8.0);
-        ui.label(
-            RichText::new("No repertoire lines stored. The builder needs the opening tree, which needs the chess core.")
-                .font(FontId::proportional(12.0))
-                .color(theme.text_dim.c()),
-        );
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn stub_specs_only_describe_routes_still_waiting_on_a_step() {
-        for route in [Route::Puzzles, Route::Training] {
-            assert_ne!(Spec::for_route(route).status, "pending");
-        }
+        let route = Route::Puzzles;
+        assert_ne!(Spec::for_route(route).status, "pending");
         // Screens that now have dedicated modules must not fall back to stale
         // "arrives in Step N" copy.
         for route in [
@@ -294,6 +291,7 @@ mod tests {
             Route::ReviewQueue,
             Route::BotBuilder,
             Route::Calibration,
+            Route::Training,
         ] {
             assert_eq!(Spec::for_route(route).status, "pending");
         }

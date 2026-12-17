@@ -6,13 +6,17 @@
 
 use std::time::Duration;
 
-use egui::{Align2, Context, CornerRadius, Event, FontId, Key, Modifiers, MouseWheelUnit, RichText, Stroke, vec2};
+use egui::{
+    Align2, Context, CornerRadius, Event, FontId, Key, Modifiers, MouseWheelUnit, RichText, Stroke,
+    vec2,
+};
 
 use crate::app::{App, Route};
 use crate::assets::fonts;
-use crate::chess_core::tree::AnalysisTree;
 use crate::chess_core::PgnTags;
+use crate::chess_core::tree::AnalysisTree;
 use crate::ui::screens::game_review::{FreeStep, ReviewScreen};
+use crate::ui::screens::training::{self, TrainingKey};
 use crate::ui::widgets::{self, ButtonKind};
 
 /// Rows for the cheat-sheet and Settings > Keyboard, in display order.
@@ -45,7 +49,10 @@ pub const SHORTCUTS: &[ShortcutSection] = &[
             ("Down / End", "End of the line"),
             ("Hold Left / Right", "Repeat navigation about 30 steps/s"),
             ("Mouse wheel over board", "Step backwards / forwards"),
-            ("Shift+Left / Shift+Right", "Previous / next key moment (Review)"),
+            (
+                "Shift+Left / Shift+Right",
+                "Previous / next key moment (Review)",
+            ),
             ("Up / Down", "Previous / next variation (analysis board)"),
             ("Delete", "Delete the current variation (analysis board)"),
         ],
@@ -66,6 +73,18 @@ pub const SHORTCUTS: &[ShortcutSection] = &[
             ("Left / Right", "Browse history read-only"),
             ("End", "Return to the live position"),
             ("Ctrl+Z", "Take back the last two plies"),
+        ],
+    },
+    ShortcutSection {
+        title: "Training",
+        rows: &[
+            ("Space", "Start / stop the training session"),
+            ("Left / Right", "Step through the line in Learn mode"),
+            ("Enter", "Next move in Learn, or continue after a verdict"),
+            ("H", "Show / hide the move hint in Drill"),
+            ("R", "Retry the current line"),
+            ("1 … 5", "Rate recall when a line finishes"),
+            ("Esc", "Back out of Endgames or a session"),
         ],
     },
     ShortcutSection {
@@ -163,6 +182,10 @@ pub fn handle(app: &mut App, ctx: &Context) {
             app.delete_confirm = None;
             return;
         }
+        if app.route == Route::Training {
+            training::handle_escape(app, crate::data::now());
+            return;
+        }
         cancel_board_interaction(app);
         return;
     }
@@ -239,9 +262,8 @@ pub fn handle(app: &mut App, ctx: &Context) {
         i.events.retain(|e| !matches!(e, Event::Copy));
         had
     });
-    let copy_pgn_key = ctx.input_mut(|i| {
-        i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::C)
-    });
+    let copy_pgn_key =
+        ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::C));
     let copy_fen_key = if copy_pgn_key {
         false
     } else {
@@ -336,6 +358,34 @@ pub fn handle(app: &mut App, ctx: &Context) {
         }
     }
 
+    // Training keys: Space toggle, H hint, R retry, Enter next, 1 to 5 rate.
+    if app.route == Route::Training {
+        let unix_now = crate::data::now();
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Space)) {
+            training::handle_shortcut(app, TrainingKey::Toggle, unix_now);
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::H)) {
+            training::handle_shortcut(app, TrainingKey::Hint, unix_now);
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::R)) {
+            training::handle_shortcut(app, TrainingKey::Retry, unix_now);
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter)) {
+            training::handle_shortcut(app, TrainingKey::Enter, unix_now);
+        }
+        for (key, quality) in [
+            (Key::Num1, 1u8),
+            (Key::Num2, 2),
+            (Key::Num3, 3),
+            (Key::Num4, 4),
+            (Key::Num5, 5),
+        ] {
+            if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, key)) {
+                training::handle_shortcut(app, TrainingKey::Rate(quality), unix_now);
+            }
+        }
+    }
+
     // Wheel over the active board steps the history instead of scrolling the
     // outer page.
     handle_wheel(app, ctx);
@@ -355,9 +405,7 @@ fn with_review<R>(app: &mut App, f: impl FnOnce(&mut App, &mut ReviewScreen) -> 
 
 fn active_board_rect(app: &App) -> Option<egui::Rect> {
     match app.route {
-        Route::LiveGame | Route::LiveGameWood => {
-            app.live.as_ref().and_then(|s| s.board.last_rect)
-        }
+        Route::LiveGame | Route::LiveGameWood => app.live.as_ref().and_then(|s| s.board.last_rect),
         Route::GameReview => app.review.as_ref().and_then(|s| {
             if s.tab == 0 {
                 s.board.last_rect
@@ -365,6 +413,7 @@ fn active_board_rect(app: &App) -> Option<egui::Rect> {
                 s.free.board.last_rect
             }
         }),
+        Route::Training => training::active_board_rect(app),
         _ => None,
     }
 }
@@ -372,7 +421,7 @@ fn active_board_rect(app: &App) -> Option<egui::Rect> {
 fn board_routes(app: &App) -> bool {
     matches!(
         app.route,
-        Route::LiveGame | Route::LiveGameWood | Route::GameReview
+        Route::LiveGame | Route::LiveGameWood | Route::GameReview | Route::Training
     )
 }
 
@@ -548,6 +597,7 @@ fn apply_nav(app: &mut App, key: Key, shift: bool) -> bool {
             app.review = Some(screen);
             changed
         }
+        Route::Training => training::apply_nav(app, key, crate::data::now()),
         _ => false,
     }
 }
@@ -568,6 +618,7 @@ fn flip_active(app: &mut App) {
                 }
             }
         }
+        Route::Training => training::flip_active(app),
         _ => {}
     }
 }
@@ -588,16 +639,19 @@ fn cancel_board_interaction(app: &mut App) {
                 }
             }
         }
+        Route::Training => training::cancel_board_interaction(app),
         _ => {}
     }
 }
 
 fn copy_fen(app: &mut App, ctx: &Context) {
     let fen = match app.route {
-        Route::LiveGame | Route::LiveGameWood => app.live.as_ref().map(|state| match state.browse_ply {
-            Some(ply) => state.game.position_at(ply).fen(),
-            None => state.game.fen(),
-        }),
+        Route::LiveGame | Route::LiveGameWood => {
+            app.live.as_ref().map(|state| match state.browse_ply {
+                Some(ply) => state.game.position_at(ply).fen(),
+                None => state.game.fen(),
+            })
+        }
         Route::GameReview => app.review.as_ref().and_then(|screen| {
             if screen.tab == 1 {
                 Some(screen.free.tree.current_fen())
@@ -610,6 +664,7 @@ fn copy_fen(app: &mut App, ctx: &Context) {
                 })
             }
         }),
+        Route::Training => training::current_fen(app),
         _ => None,
     }
     .or_else(|| app.live.as_ref().map(|state| state.game.fen()))
@@ -637,22 +692,24 @@ fn copy_fen(app: &mut App, ctx: &Context) {
 
 fn copy_pgn(app: &mut App, ctx: &Context) {
     let pgn = match app.route {
-        Route::LiveGame | Route::LiveGameWood => {
-            crate::ui::screens::live_game::current_pgn(app)
-        }
-        Route::GameReview => app.review.as_ref().map(|screen| {
-            if screen.tab == 1 {
-                screen
-                    .free
-                    .tree
-                    .to_pgn(&PgnTags::with_players("Player", "Analysis"))
-            } else if let Some(view) = screen.view.as_ref() {
-                let game = view.position_at(view.last_ply());
-                game.to_pgn(&PgnTags::with_players("White", "Black"))
-            } else {
-                String::new()
-            }
-        }).unwrap_or_default(),
+        Route::LiveGame | Route::LiveGameWood => crate::ui::screens::live_game::current_pgn(app),
+        Route::GameReview => app
+            .review
+            .as_ref()
+            .map(|screen| {
+                if screen.tab == 1 {
+                    screen
+                        .free
+                        .tree
+                        .to_pgn(&PgnTags::with_players("Player", "Analysis"))
+                } else if let Some(view) = screen.view.as_ref() {
+                    let game = view.position_at(view.last_ply());
+                    game.to_pgn(&PgnTags::with_players("White", "Black"))
+                } else {
+                    String::new()
+                }
+            })
+            .unwrap_or_default(),
         _ => String::new(),
     };
     if pgn.trim().is_empty() {
@@ -849,8 +906,8 @@ pub fn render_keyboard_list(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::test_support::test_app;
     use crate::app::Route;
+    use crate::app::test_support::test_app;
     use crate::chess_core::Game;
     use crate::ui::screens::game_review::ReviewScreen;
     use crate::ui::screens::live_game::LiveGameState;
@@ -909,9 +966,31 @@ mod tests {
             .flat_map(|s| s.rows.iter().map(|(k, _)| *k))
             .collect();
         for expected in [
-            "F1", "F2", "F3", "F6", "F8", "F", "N", "?", "Esc", "Left / Right", "Up / Home",
-            "Down / End", "Shift+Left / Shift+Right", "Delete", "Space", "H", "B", "R", "A",
-            "Ctrl+Z", "Ctrl+C", "Ctrl+Shift+C", "Ctrl+V",
+            "F1",
+            "F2",
+            "F3",
+            "F6",
+            "F8",
+            "F",
+            "N",
+            "?",
+            "Esc",
+            "Left / Right",
+            "Up / Home",
+            "Down / End",
+            "Shift+Left / Shift+Right",
+            "Delete",
+            "Space",
+            "H",
+            "B",
+            "R",
+            "A",
+            "Enter",
+            "1 … 5",
+            "Ctrl+Z",
+            "Ctrl+C",
+            "Ctrl+Shift+C",
+            "Ctrl+V",
         ] {
             assert!(keys.contains(&expected), "missing shortcut {expected}");
         }
@@ -974,11 +1053,9 @@ mod tests {
     fn ctrl_shift_c_copies_pgn_while_ctrl_c_copies_fen() {
         let mut app = test_app();
         let mut screen = ReviewScreen::default();
-        let tree = AnalysisTree::from_pgn(
-            "[White \"A\"]\n[Black \"B\"]\n\n1. e4 e5 2. Nf3 Nc6 *",
-        )
-        .expect("pgn tree")
-        .0;
+        let tree = AnalysisTree::from_pgn("[White \"A\"]\n[Black \"B\"]\n\n1. e4 e5 2. Nf3 Nc6 *")
+            .expect("pgn tree")
+            .0;
         screen.free.tree = tree;
         screen.tab = 1;
         app.review = Some(screen);
@@ -992,7 +1069,10 @@ mod tests {
                 ..Default::default()
             },
         );
-        let pgn = copy_texts(&commands).into_iter().next().expect("copy command");
+        let pgn = copy_texts(&commands)
+            .into_iter()
+            .next()
+            .expect("copy command");
         assert!(pgn.contains("1. e4 e5 2. Nf3 Nc6"), "got {pgn:?}");
         assert!(!looks_like_fen(&pgn));
 
@@ -1004,7 +1084,10 @@ mod tests {
                 ..Default::default()
             },
         );
-        let fen = copy_texts(&commands).into_iter().next().expect("copy command");
+        let fen = copy_texts(&commands)
+            .into_iter()
+            .next()
+            .expect("copy command");
         assert!(looks_like_fen(&fen), "got {fen:?}");
     }
 

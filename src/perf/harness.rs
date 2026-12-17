@@ -12,16 +12,18 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use egui::{
-    pos2, vec2, Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2,
-    RawInput, Rect, TouchPhase,
+    Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2, RawInput, Rect,
+    TouchPhase, pos2, vec2,
 };
 
 use crate::app::{App, Route};
 use crate::assets::fonts;
+use crate::data::openings::CachedEval;
 use crate::engine::{EngineRole, ThinkDelay};
 use crate::perf::latency::{self, Kind};
 use crate::ui::screens::game_review::ReviewScreen;
 use crate::ui::screens::live_game::LiveGameState;
+use crate::ui::screens::training::{self, TrainingKey};
 
 const WIDTH: f32 = 1920.0;
 const HEIGHT: f32 = 1080.0;
@@ -34,6 +36,7 @@ const DEFAULT_SCENARIOS: &[&str] = &[
     "review_open",
     "scroll_catalog",
     "scroll_moves",
+    "training_explore",
 ];
 
 /// Run the harness if `CT_PERF_OUT` is set. Returns true when the process
@@ -83,7 +86,10 @@ fn run(out_path: std::ffi::OsString) -> anyhow::Result<()> {
             "catalog_open" => scenario_catalog_open(&ctx, &mut app, frames),
             "scroll_catalog" => scenario_scroll_catalog(&ctx, &mut app, frames),
             "scroll_moves" => scenario_scroll_moves(&ctx, &mut app, frames),
+            "training_explore" => scenario_training_explore(&ctx, &mut app, frames),
+            "training_drill" => scenario_training_drill(&ctx, &mut app, frames),
             "latency_arrow_step" => scenario_latency_arrow(&ctx, &mut app),
+            "latency_training_step" => scenario_latency_training_step(&ctx, &mut app),
             "latency_drag_start" => scenario_latency_drag_start(&ctx, &mut app),
             "latency_drop_placed" => scenario_latency_drop(&ctx, &mut app),
             "latency_bot_reply" => scenario_latency_bot_reply(&ctx, &mut app),
@@ -177,6 +183,7 @@ fn run(out_path: std::ffi::OsString) -> anyhow::Result<()> {
 fn latency_kinds_for(scenario: &str) -> &'static [Kind] {
     match scenario {
         "latency_arrow_step" => &[Kind::ArrowStep],
+        "latency_training_step" => &[Kind::ArrowStep],
         "latency_drag_start" => &[Kind::DragStart],
         "latency_drop_placed" => &[Kind::DropPlaced],
         "latency_bot_reply" => &[Kind::BotReply, Kind::BotReplyDraw],
@@ -358,7 +365,12 @@ fn scenario_drag(
     let e2 = rect.min + vec2((4.0 + 0.5) * sq, (6.0 + 0.5) * sq);
     let e3 = rect.min + vec2((4.0 + 0.5) * sq, (5.0 + 0.5) * sq);
     // Start the drag and let the board own the piece.
-    frame(ctx, app, advance_clock(start), vec![pointer_moved(e2), pointer_button(e2, true)]);
+    frame(
+        ctx,
+        app,
+        advance_clock(start),
+        vec![pointer_moved(e2), pointer_button(e2, true)],
+    );
     rename_live_state(app);
     reset_tracker(app);
     for i in 0..=frames {
@@ -387,12 +399,17 @@ fn load_review(app: &mut App) -> anyhow::Result<i64> {
     let mut best: Option<(i64, usize)> = None;
     for g in games {
         if let Ok(Some(stored)) = app.db.latest_review(app.active_profile, g.id)
-            && stored.accuracy_white.is_some() {
-                let plies = app.db.review_moves(app.active_profile, stored.id).map(|m| m.len()).unwrap_or(0);
-                if best.is_none_or(|(_, n)| plies > n) {
-                    best = Some((g.id, plies));
-                }
+            && stored.accuracy_white.is_some()
+        {
+            let plies = app
+                .db
+                .review_moves(app.active_profile, stored.id)
+                .map(|m| m.len())
+                .unwrap_or(0);
+            if best.is_none_or(|(_, n)| plies > n) {
+                best = Some((g.id, plies));
             }
+        }
     }
     best.map(|(id, _)| id)
         .ok_or_else(|| anyhow::anyhow!("no stored review found for this profile"))
@@ -411,7 +428,10 @@ fn open_review_screen(app: &mut App, id: i64) -> anyhow::Result<()> {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     if screen.view.is_none() {
-        anyhow::bail!("review game {id} did not open a stored view: {:?}", screen.error);
+        anyhow::bail!(
+            "review game {id} did not open a stored view: {:?}",
+            screen.error
+        );
     }
     app.review = Some(screen);
     Ok(())
@@ -577,6 +597,161 @@ fn scenario_scroll_moves(
     Ok(measure(app))
 }
 
+/// Put a stable cached evaluation on the explorer's starting position so the
+/// Training scenarios measure the screen rather than a Stockfish search.
+fn prime_opening_eval(app: &mut App) -> anyhow::Result<()> {
+    let game = crate::chess_core::Game::new();
+    let hash = game.hash();
+    let eval = CachedEval {
+        hash,
+        fen: game.fen(),
+        depth: 14,
+        cp: 18,
+        mate: None,
+        best_uci: Some("e2e4".into()),
+        pv: vec!["e2e4".into(), "e7e5".into()],
+        engine: "perf-fixture".into(),
+        updated_at: 1_700_000_000,
+    };
+    let _guard = crate::ui_thread::suspend_ui_thread();
+    app.db.save_opening_eval(&eval)?;
+    Ok(())
+}
+
+/// Drive Training frames until seeding, pack import, library parsing and the
+/// explorer reads have settled. Poll sleeps only between frames.
+fn wait_training_ready(ctx: &egui::Context, app: &mut App, start: Instant) -> anyhow::Result<()> {
+    let wait_from = Instant::now();
+    loop {
+        frame(ctx, app, advance_clock(start), Vec::new());
+        let ready = app
+            .training
+            .as_ref()
+            .is_some_and(|state| state.perf_ready());
+        if ready {
+            return Ok(());
+        }
+        if wait_from.elapsed() > Duration::from_secs(30) {
+            anyhow::bail!("training screen did not finish seeding within 30 s");
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Stop a session left running by an earlier scenario, so the next scenario's
+/// Toggle starts its own session rather than ending the previous one.
+fn stop_training_session(app: &mut App) {
+    for _ in 0..2 {
+        let active = app
+            .training
+            .as_ref()
+            .is_some_and(|state| state.perf_has_active_session());
+        if !active {
+            return;
+        }
+        training::handle_shortcut(app, TrainingKey::Toggle, crate::data::now());
+    }
+}
+
+fn scenario_training_explore(
+    ctx: &egui::Context,
+    app: &mut App,
+    frames: usize,
+) -> anyhow::Result<crate::perf::FrameSummary> {
+    prime_opening_eval(app)?;
+    app.route = Route::Training;
+    let start = clock_origin();
+    wait_training_ready(ctx, app, start)?;
+    for _ in 0..20 {
+        frame(ctx, app, advance_clock(start), Vec::new());
+    }
+    reset_tracker(app);
+    for _ in 0..=frames {
+        frame(ctx, app, advance_clock(start), Vec::new());
+    }
+    Ok(measure(app))
+}
+
+fn scenario_training_drill(
+    ctx: &egui::Context,
+    app: &mut App,
+    frames: usize,
+) -> anyhow::Result<crate::perf::FrameSummary> {
+    prime_opening_eval(app)?;
+    app.route = Route::Training;
+    let start = clock_origin();
+    wait_training_ready(ctx, app, start)?;
+    if let Some(state) = app.training.as_mut() {
+        state.perf_prepare_drill();
+    }
+    stop_training_session(app);
+    training::handle_shortcut(app, TrainingKey::Toggle, crate::data::now());
+    for _ in 0..4 {
+        frame(ctx, app, advance_clock(start), Vec::new());
+    }
+    if !app
+        .training
+        .as_ref()
+        .is_some_and(|state| state.perf_has_active_session())
+    {
+        anyhow::bail!(
+            "training_drill needs a profile with at least one repertoire line; \
+             point XDG_DATA_HOME at a seeded fixture"
+        );
+    }
+    for _ in 0..20 {
+        frame(ctx, app, advance_clock(start), Vec::new());
+    }
+    reset_tracker(app);
+    for _ in 0..=frames {
+        frame(ctx, app, advance_clock(start), Vec::new());
+    }
+    Ok(measure(app))
+}
+
+fn scenario_latency_training_step(
+    ctx: &egui::Context,
+    app: &mut App,
+) -> anyhow::Result<crate::perf::FrameSummary> {
+    prime_opening_eval(app)?;
+    app.route = Route::Training;
+    let start = clock_origin();
+    wait_training_ready(ctx, app, start)?;
+    if let Some(state) = app.training.as_mut() {
+        state.perf_prepare_learn();
+    }
+    stop_training_session(app);
+    training::handle_shortcut(app, TrainingKey::Toggle, crate::data::now());
+    for _ in 0..4 {
+        frame(ctx, app, advance_clock(start), Vec::new());
+    }
+    if !app
+        .training
+        .as_ref()
+        .is_some_and(|state| state.perf_has_active_session())
+    {
+        anyhow::bail!("latency_training_step needs a profile with at least one repertoire line");
+    }
+    for _ in 0..5 {
+        frame(ctx, app, advance_clock(start), Vec::new());
+    }
+    reset_tracker(app);
+    let iterations = latency_iterations().max(4);
+    for i in 0..iterations {
+        let key = if i % 2 == 0 {
+            Key::ArrowRight
+        } else {
+            Key::ArrowLeft
+        };
+        frame(ctx, app, advance_clock(start), vec![key_event(key, true)]);
+        frame(ctx, app, advance_clock(start), vec![key_event(key, false)]);
+    }
+    let got = latency_samples(Kind::ArrowStep);
+    if got != iterations {
+        anyhow::bail!("training step recorded {got}/{iterations} samples");
+    }
+    Ok(measure(app))
+}
 
 fn scenario_latency_arrow(
     ctx: &egui::Context,
@@ -599,18 +774,8 @@ fn scenario_latency_arrow(
         } else {
             Key::ArrowLeft
         };
-        frame(
-            ctx,
-            app,
-            advance_clock(start),
-            vec![key_event(key, true)],
-        );
-        frame(
-            ctx,
-            app,
-            advance_clock(start),
-            vec![key_event(key, false)],
-        );
+        frame(ctx, app, advance_clock(start), vec![key_event(key, true)]);
+        frame(ctx, app, advance_clock(start), vec![key_event(key, false)]);
     }
     let got = latency_samples(Kind::ArrowStep);
     if got != iterations {
@@ -640,12 +805,7 @@ fn scenario_latency_drag_start(
             advance_clock(start),
             vec![pointer_moved(e2), pointer_button(e2, true)],
         );
-        frame(
-            ctx,
-            app,
-            advance_clock(start),
-            vec![pointer_moved(drag_to)],
-        );
+        frame(ctx, app, advance_clock(start), vec![pointer_moved(drag_to)]);
         // Release over the origin so no move is played and the drag resets.
         frame(
             ctx,
@@ -686,12 +846,7 @@ fn scenario_latency_drop(
             advance_clock(start),
             vec![pointer_moved(e2), pointer_button(e2, true)],
         );
-        frame(
-            ctx,
-            app,
-            advance_clock(start),
-            vec![pointer_moved(e3)],
-        );
+        frame(ctx, app, advance_clock(start), vec![pointer_moved(e3)]);
         frame(
             ctx,
             app,
@@ -752,12 +907,7 @@ fn scenario_latency_bot_reply(
             advance_clock(start),
             vec![pointer_moved(e2), pointer_button(e2, true)],
         );
-        frame(
-            ctx,
-            app,
-            advance_clock(start),
-            vec![pointer_moved(e3)],
-        );
+        frame(ctx, app, advance_clock(start), vec![pointer_moved(e3)]);
         frame(
             ctx,
             app,
@@ -813,12 +963,7 @@ fn scenario_latency_sidebar(
             .data(|d| d.get_temp(egui::Id::unique(("nav-item-rect", target))))
             .ok_or_else(|| anyhow::anyhow!("sidebar item {target:?} has no rect"))?;
         let c = rect.center();
-        frame(
-            ctx,
-            app,
-            advance_clock(start),
-            vec![pointer_moved(c)],
-        );
+        frame(ctx, app, advance_clock(start), vec![pointer_moved(c)]);
         frame(
             ctx,
             app,
