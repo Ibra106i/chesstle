@@ -270,6 +270,7 @@ fn seed_demo(db: &mut Db) -> Result<i64> {
             best_move: best_moves[i],
             comment: comments[i],
             themes: None,
+            alternatives: None,
         });
     }
     db.save_review(

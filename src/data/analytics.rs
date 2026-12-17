@@ -1598,7 +1598,7 @@ impl Db {
 
         let mut move_stmt = self.conn.prepare(
             "SELECT r.game_id, m.ply, m.san, m.classification, m.cp_before, m.cp_after,
-                    m.win_loss, m.accuracy, m.best_move, m.comment, m.themes
+                    m.win_loss, m.accuracy, m.best_move, m.comment, m.themes, m.alternatives
              FROM review_moves m
              JOIN reviews r ON r.id = m.review_id
              JOIN games g ON g.id = r.game_id
@@ -1612,6 +1612,7 @@ impl Db {
         {
             let rows = move_stmt.query_map(params![profile_id], |r| {
                 let stored_themes: Option<String> = r.get(10)?;
+                let stored_alternatives: Option<String> = r.get(11)?;
                 Ok((
                     r.get::<_, i64>(0)?,
                     StoredReviewMove {
@@ -1625,6 +1626,7 @@ impl Db {
                         best_move: r.get(8)?,
                         comment: r.get(9)?,
                         themes: super::parse_themes(stored_themes.as_deref()),
+                        alternatives: super::parse_alternatives(stored_alternatives.as_deref()),
                     },
                 ))
             })?;
@@ -1879,6 +1881,7 @@ mod tests {
                 best_move: None,
                 comment: None,
                 themes: s.themes,
+                alternatives: None,
             })
             .collect();
         let input = ReviewInput {
@@ -1924,6 +1927,7 @@ mod tests {
             best_move: None,
             comment: None,
             themes,
+            alternatives: Vec::new(),
         }
     }
 

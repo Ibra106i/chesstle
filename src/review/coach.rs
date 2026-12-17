@@ -741,6 +741,7 @@ mod tests {
                 best_move: g.best_move.as_deref(),
                 comment: Some(g.comment.as_str()),
                 themes: None,
+                alternatives: None,
             })
             .collect();
         let review = crate::data::ReviewInput {

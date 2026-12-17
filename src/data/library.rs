@@ -1424,6 +1424,22 @@ mod tests {
                  ALTER TABLE repertoire_lines DROP COLUMN last_reviewed_at;
                  DROP INDEX idx_linked_accounts_platform;
                  ALTER TABLE review_moves DROP COLUMN themes;
+                 DROP TABLE puzzle_profile;
+                 DROP TABLE puzzle_band_mastery;
+                 DROP TABLE mistake_puzzles;
+                 DROP INDEX idx_attempts_profile_puzzle;
+                 DROP INDEX idx_pathway_nodes_source;
+                 DROP INDEX idx_pathway_edges_child;
+                 ALTER TABLE puzzles DROP COLUMN rating_deviation;
+                 ALTER TABLE puzzles DROP COLUMN opening_tags;
+                 ALTER TABLE puzzle_attempts DROP COLUMN attempted_move;
+                 ALTER TABLE puzzle_attempts DROP COLUMN source;
+                 ALTER TABLE review_moves DROP COLUMN alternatives;
+                 ALTER TABLE pathway_nodes DROP COLUMN source_key;
+                 ALTER TABLE pathway_nodes DROP COLUMN layer;
+                 ALTER TABLE pathway_nodes DROP COLUMN sort_order;
+                 ALTER TABLE player_profile DROP COLUMN reviewed_games;
+                 ALTER TABLE player_profile DROP COLUMN recompute_count;
                  PRAGMA user_version = 4;",
             )
             .unwrap();

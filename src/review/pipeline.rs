@@ -190,6 +190,8 @@ pub struct GradedMove {
     /// Whether the played move was judged a true sacrifice.
     #[allow(dead_code)] // classification diagnostic carried on every graded move.
     pub sacrifice: bool,
+    /// MultiPV lines the engine reported for this position, best first.
+    pub alternatives: Vec<crate::review::Line>,
     // Written on every graded move; Move detail shows `comment`, which is this
     // note's paragraphs joined, so only the tests read the structured form.
     #[allow(dead_code)] // structured note kept alongside the joined comment.
@@ -339,11 +341,31 @@ impl ReviewOutcome {
                 }
             })
             .collect();
+        // Store the top three engine lines with their expected score from the
+        // mover's point of view, so mistake puzzles can accept any move within
+        // three win percent of the best one without the engine.
+        let alternative_json: Vec<Option<String>> = self
+            .moves
+            .iter()
+            .map(|m| {
+                let list: Vec<crate::data::ReviewAlternative> = m
+                    .alternatives
+                    .iter()
+                    .take(3)
+                    .map(|line| crate::data::ReviewAlternative {
+                        uci: line.uci.clone(),
+                        win: super::expectation(line.score.centipawns()),
+                    })
+                    .collect();
+                crate::data::encode_alternatives(&list)
+            })
+            .collect();
         let moves: Vec<ReviewMoveInput<'_>> = self
             .moves
             .iter()
             .zip(theme_keys.iter())
-            .map(|(m, themes)| ReviewMoveInput {
+            .zip(alternative_json.iter())
+            .map(|((m, themes), alternatives)| ReviewMoveInput {
                 ply: m.ply,
                 san: &m.san,
                 classification: m.class.key(),
@@ -354,6 +376,7 @@ impl ReviewOutcome {
                 best_move: m.best_uci.as_deref(),
                 comment: Some(m.comment.as_str()),
                 themes: themes.as_deref(),
+                alternatives: alternatives.as_deref(),
             })
             .collect();
         let input = ReviewInput {
@@ -853,6 +876,7 @@ impl ReviewRun {
                 best_san,
                 played_pv,
                 sacrifice,
+                alternatives: before_eval.lines.clone(),
                 note,
                 comment,
             });
