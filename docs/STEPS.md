@@ -16,10 +16,10 @@ forward plan lives in `docs/PLAN.md`.
 | Catalog | Game catalog addendum, one account per platform | Complete | D60 to D61, catalog tests |
 | Design pass | Patterns 1 to 20, lint gate, Terms, Privacy | Complete | `docs/DESIGN_AUDIT.md` |
 | 8 | F28 to F31 Insights, weakness report, player statistics, Screen 6 | Complete | `docs/AUDIT.md` Step 8 section, D81 to D85, 441 tests |
-| 9 | Puzzles (F32, F33) and Openings: library/explorer (F39), line trainer (F40), repertoire builder (F41), offline opening tree pack (F50), shared SM-2 SRS | Openings complete; puzzle trainer blocked | `docs/AUDIT.md` Step 9 Openings section, D87 to D93, 496 tests |
+| 9 | Puzzles (F32, F33) and Openings: library/explorer (F39), line trainer (F40), repertoire builder (F41), offline opening tree pack (F50), shared SM-2 SRS | Openings complete; F32/F33 delivered in Step 11 | `docs/AUDIT.md` Step 9 Openings section and Step 11 section, D87 to D93, D100+ |
 | 10 | Training and courses (F34 to F47): course format and creator (F42, F47), lesson player, auto-commentary (F46), Syzygy endgame drills (F45, F34), Learn hub | Complete | `docs/AUDIT.md` Step 10 section, D94 to D99, 538 tests |
-| 11 | Pathway map and personalised mistake puzzles (F51 to F55) | Not started | Same blocker; F54 consumes `MistakePracticeRequest` from Step 8 |
-| 12 | Remaining puzzles and training features (F43 and others named by the route shells) | Not started | Same blocker |
+| 11 | Puzzles (F32 Standard mode, F43 tactics curriculum, F54 mistake puzzles), player profile (F51), pathway generator (F52), Pathway Map (F53), re-profile and adapt (F55) | Complete; F33 Rush and Daily wait for Step 12 | `docs/AUDIT.md` Step 11 section, D100 to D109 |
+| 12 | Remaining puzzles and training features (F33 Rush and Daily, others named by the route shells) | Not started | Step 12 text not supplied |
 
 ## Inputs missing for Steps 9 to 12
 
@@ -27,18 +27,16 @@ forward plan lives in `docs/PLAN.md`.
 workspace carries the remaining Steps 9 to 12 text: there is no `docs/SPEC.md`,
 no `design/` reference directory, and `artifacts/` has no reference
 screenshots for Puzzles, Training, Pathway Map, Course Creator or Lesson
-Player. The Step 9 openings specification and the Step 10 course, creator,
-player, commentary, Syzygy and endgame drill text were supplied separately in
-working briefs and are delivered. The puzzle trainer interface text (F32, F33)
-and the feature text for Steps 11 to 12 (F51 to F55) are still absent.
+Player. The Step 9 openings specification, the Step 10 course, creator,
+player, commentary, Syzygy and endgame drill text, and the Step 11 puzzle
+pack, trainer, tactics curriculum, profile and pathway text were supplied
+separately in working briefs and are delivered. Only the Step 12 text (F33
+Rush and Daily puzzles and whatever else the remaining route shells name)
+is still absent.
 
-Until that text arrives, Phase 3 work is limited to what the brief, the
-existing schema and the route copy fix: the tables created in V1 (`puzzles`,
-`puzzle_attempts`, `puzzle_stats`, `courses`, `lessons`, `lesson_progress`,
-`repertoires`, `repertoire_lines`, `pathway_nodes`, `pathway_edges`), the
-Step 9 openings rules, and the `MistakePracticeRequest` contract from Step 8.
-No behavior, scoring rule or screen layout for the missing features is
-inferred.
+Until that text arrives, Phase 3 work is limited to what the briefs, the
+existing schema and the route copy define. No behavior, scoring rule or screen
+layout for the missing Step 12 features is inferred.
 
 ## Step 9 Openings delivered
 
@@ -113,6 +111,81 @@ Verification evidence is in the Step 10 section of `docs/AUDIT.md` and
 `docs/PERF.md`: 538 tests passed, clippy and fmt clean, design lint exit 0,
 and perf p99 at or below 3.290 ms with lesson-step input to presented p99
 2.864 ms.
+
+## Step 11 Puzzles, tactics, profile and Pathway Map delivered
+
+Features F32 (puzzle engine, Standard mode only), F43 (tactics curriculum),
+F54 (personalised mistake puzzles), F51 (player profile), F52 (pathway
+generator), F53 (Pathway Map) and F55 (re-profile and adapt) replace the
+Puzzles and Pathway Map route shells. Rush and Daily puzzles (F33) wait for
+Step 12, and the existing Insights `MistakePracticeRequest` handoff is now
+consumed by the Puzzles screen.
+
+- Puzzle pack: `tools/build_puzzle_pack.rs` streams the CC0 Lichess puzzle CSV
+  (`.zst` or plain), filters popularity 80, plays 100 and deviation 90, balances
+  by primary theme and 400-point rating band, and writes a standalone SQLite
+  pack with the rating, theme and opening indexes plus metadata. The bundled
+  starter pack at `assets/puzzles/lichess_db_puzzle.sqlite` keeps 300,000 of
+  3,834,400 matched rows, is labelled `SAMPLE lichess_db_puzzle.csv.zst`, and
+  imports on a worker on first visit. `--full` builds the complete pack. The
+  source, licence and rebuild commands are in `THIRD-PARTY.md`.
+- Puzzle engine (F32): unlimited offline puzzles filtered by theme, rating and
+  opening tag; rating starts 1500 with an Elo update (K 32, 16 after 30
+  attempts); selection stays within about 100 points of the user rating, weights
+  themes at 2x where accuracy from `theme_accuracy_json` is weak, and avoids
+  repeats for 30 days; the solution accepts the stored move or any move that
+  checkmates, following the Lichess order (FEN is before the opponent's
+  reply, `Moves[0]` is the opponent's move, solver moves alternate). Hint,
+  solution, retry, next and streak, with `puzzle_attempts` and `puzzle_stats`
+  recorded per profile.
+- Tactics curriculum (F43): 21 original theme lessons in `content/tactics/`
+  under 150 words each, expanded to four rating bands (under 1200, 1200 to 1600,
+  1600 to 2000, 2000 plus) as 84 Read lessons in `chesstle-tactics`; a band is
+  mastered at 80% accuracy over the last 20 attempts in that band (configurable)
+  and unlocks the next; per-profile theme accuracy appears in Insights.
+- Mistake puzzles (F54): when Insights sends a `MistakePracticeRequest` or the
+  Pathway Map opens a Mistake node, the builder reads `review_moves` for the
+  user's moves that lost at least 20 win percentage points, sets the puzzle
+  before the mistake, and accepts the engine best move plus every move within 3
+  win percentage points stored from MultiPV 3. It skips decided positions
+  (under 10 or over 90 win percentage before the move), single-legal-move
+  positions and duplicate position hashes, shows the source game, move number
+  and date with Open in Review, and schedules reviews with the shared SM-2
+  module. Generated puzzles persist and keep their SRS state on rebuild.
+- Player profile (F51): `player_profile` aggregates reviewed games into
+  openings by colour with score and accuracy, first move out of theory, first
+  big evaluation drop, accuracy by phase, missed tactic themes mapped to Lichess
+  theme names, endgame types and conversion, time-trouble behaviour and rating
+  band, recomputed on a worker.
+- Pathway generator (F52): `pathway_nodes` and `pathway_edges` hold a directed
+  graph per account with Opening, Tactic, Mistake, Endgame and Middlegame
+  nodes. Weakness is frequency times average win percentage lost times a
+  recency weight with a 90-day half-life; the top 12 by default are linked with
+  prerequisite edges (lesson before puzzles, line before test). Openings come
+  from the most-played lines through the Step 9 repertoire builder, Tactic nodes
+  use the F43 bands, Mistake nodes use F54, Endgame nodes appear only for
+  types that occurred, and Middlegame nodes link to pawn-structure lessons that
+  are flagged placeholders until Step 12 adds that content.
+- Pathway Map (F53): a layered directed-graph layout drawn with a custom
+  painter, virtualized so only visible nodes are painted, pan and zoom with
+  mouse and keyboard, node states (locked, available, in progress, mastered,
+  needs work), pinned and skipped markers, next recommended step panel and a
+  details card; clicking a node opens its trainer (lesson, puzzle band, mistake
+  session, endgame drill, opening line/test, or placeholder notice). Keyboard
+  shortcuts are registered in `shortcuts.rs`, the `?` sheet and Settings >
+  Keyboard. The screen opens under a second with 300 nodes in the perf fixture.
+- Re-profile and adapt (F55): profile and path recompute after each sync and
+  every 10 newly reviewed games, or on demand from Insights or the Pathway Map.
+  Mastered nodes stay mastered, failed nodes return sooner, new weaknesses add
+  nodes and old strengths fade; the path is automatic by default while pinned
+  topics and skipped nodes survive regeneration.
+- Schema V11 adds pack metadata and puzzle columns, `puzzle_profile`,
+  `puzzle_band_mastery`, `mistake_puzzles`, pathway node keys and layers,
+  `review_moves.alternatives` and the `player_profile` recompute counters, with
+  profile isolation and adversarial file tests.
+
+Verification evidence is in the Step 11 section of `docs/AUDIT.md` and
+`docs/PERF.md`.
 
 ## Phase 3 rules
 

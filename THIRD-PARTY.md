@@ -35,20 +35,57 @@ directory, so they ship with every source release and installer.
 
 ## Puzzle data
 
-No puzzle rows are bundled with the application. The Puzzles screen imports a
-puzzle CSV that the user supplies, using the column format of the Lichess puzzle
-database (PuzzleId, FEN, Moves, Rating, RatingDeviation, Popularity, NbPlays,
-Themes, GameUrl, OpeningTags).
+### Bundled puzzle pack
 
-- Source: Lichess open puzzle database, https://database.lichess.org/#puzzles
-- Licence: CC0 1.0 public domain dedication (the export is published as CC0)
-- Date checked: 2026-12-17
-- Build script: none, because nothing is downloaded or committed at build time.
-  The importer parses whatever file the user opens and stores it in the local
-  database; no data leaves the machine.
+- File: `assets/puzzles/lichess_db_puzzle.sqlite` (88 MB), imported into the
+  active profile database on the first visit to Puzzles, on a worker thread.
+- Source: the Lichess open puzzle database,
+  <https://database.lichess.org/lichess_db_puzzle.csv.zst>
+  (`PuzzleId, FEN, Moves, Rating, RatingDeviation, Popularity, NbPlays, Themes,
+  GameUrl, OpeningTags`), downloaded 2026-12-17.
+- Licence: CC0 1.0 public domain dedication (the export is published as CC0).
+- Filter (the brief's defaults): `Popularity >= 80`, `NbPlays >= 100`,
+  `RatingDeviation <= 90`, then balanced by primary theme and 400-point rating
+  band. 3,834,400 rows matched the filter; the bundled starter pack keeps
+  300,000 of them across ratings 400 to 2997.
+- Label: the pack metadata labels it `SAMPLE lichess_db_puzzle.csv.zst`, and
+  the Puzzles screen shows that label with the bundled counts. A full pack
+  built with `--full` from a file named `lichess_db_puzzle.csv[.zst]` drops
+  the prefix and is labelled with just that file name; any partial pack
+  (`--limit N`) is always prefixed `SAMPLE`.
+- Build script: `tools/build_puzzle_pack.rs`, a standalone two-pass streaming
+  CLI. Rebuild the starter pack or a full pack with:
 
-Demo screenshots and tests use three clearly labelled sample rows generated in
-`src/data/demo.rs` and inline CSV fixtures, not Lichess content.
+  ```sh
+  cargo build --release --bin build_puzzle_pack
+  ./target/release/build_puzzle_pack lichess_db_puzzle.csv.zst \
+    assets/puzzles/lichess_db_puzzle.sqlite --limit 300000
+  # full pack: same command with --full
+  ```
+
+  The builder accepts the `.zst` download or an uncompressed `.csv`, writes a
+  standalone SQLite file with the `puzzles` table, the rating, theme and
+  opening indexes, and a `puzzle_pack_meta` row recording source, limits and
+  counts. The app reads that metadata to show the pack label and version.
+
+Users can still import other files in the same CSV format; nothing is
+downloaded at build or first-run time. Demo screenshots and tests use three
+clearly labelled sample rows generated in `src/data/demo.rs` and inline CSV
+fixtures, not Lichess content.
+
+### Tactics curriculum
+
+`content/tactics/*.md` holds 21 authored lessons, one for each Lichess puzzle
+theme, with a short explanation under 150 words and per-band focus notes. The
+lesson text is original to Chesstle and licensed CC BY-NC-SA 4.0 like the rest
+of the learning content; the theme names and their Lichess identifiers are
+facts from the Lichess puzzle database's published theme list, not copied text.
+`src/learn/tactics.rs` compiles the files into the `chesstle-tactics` course
+(84 Read lessons: four rating bands per theme) and seeds it into each profile
+once, in the Step 10 course format.
+
+Lichess is a trademark of Lichess.org; the app is not affiliated with or
+endorsed by Lichess.
 
 ## Opening data
 

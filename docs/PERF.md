@@ -287,3 +287,71 @@ development of `tools/verify_endgames.rs` but is not timed in this perf run.
 The Learn fixture has two installed courses and the Lesson Player scenario
 measures one 12-ply Read lesson, so large course libraries and Play-it-out
 engine exchanges are not covered end to end here.
+
+## Step 11 puzzles and pathway
+
+Fixture: a scratch `XDG_DATA_HOME=/tmp/ct-perf/data` re-seeded from the Step 11
+demo profile database (schema V11, three sample puzzle rows, three demo pathway
+nodes), with the five 3-piece Syzygy stems still in `data_dir()/syzygy`. The
+first run imports the bundled 300,000-row starter pack
+(`assets/puzzles/lichess_db_puzzle.sqlite`) on a worker; the harness waits for
+that import and for the screen to reload before measuring, so the measured run
+has 300,003 puzzle rows in the database. The `pathway_*` scenarios seed 300
+nodes over 25 layers (12 per layer, every node kind and state, placeholder
+middlegame payloads) through `Db::save_pathway_plan` on a worker before the
+graph loads, and the `pathway_open_300` scenario fails if fewer than 300 nodes
+are loaded. Command:
+
+```sh
+XDG_DATA_HOME=/tmp/ct-perf/data CT_PERF_OUT=/tmp/ct-perf/step11.txt \
+  CT_LATENCY_OUT=/tmp/ct-perf/step11.latency \
+  CT_PERF_SCENARIOS=puzzles_open,pathway_open_300,pathway_pan_zoom,latency_puzzles_action,latency_pathway_command \
+  target/release/chess-trainer
+```
+
+Release binary, 1920x1080, 600 frames for the frame scenarios and 120 key
+actions for the latency scenarios:
+
+| Scenario | Frames | p50 | p95 | p99 | UI ms | DB/f | Textures/f | Repaints/f | Target p99 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| puzzles_open | 600 | 0.437 | 0.850 | 2.331 | 0.198 | 0.70 | 0.000 | 1.1 | <=16.7 |
+| pathway_open_300 | 600 | 0.396 | 0.509 | 0.572 | 0.176 | 0.00 | 0.000 | 1.0 | <=16.7 |
+| pathway_pan_zoom | 600 | 0.401 | 1.107 | 1.201 | 0.149 | 0.00 | 0.000 | 2.0 | <=16.7 |
+| latency_puzzles_action | 239 | 0.491 | 1.200 | 3.425 | 0.216 | 1.64 | 0.000 | 2.5 | <=16.7 |
+| latency_pathway_command | 239 | 0.421 | 1.302 | 2.671 | 0.179 | 0.00 | 0.000 | 2.0 | <=16.7 |
+
+Input to presented latency:
+
+| Kind | Samples | p50 | p95 | p99 | Max |
+|---|---:|---:|---:|---:|---:|
+| puzzle_action (H, S, R, Enter or Space) | 120 | 0.525 | 1.239 | 3.430 | 5.000 |
+| pathway_command (arrows, +, -, 0) | 120 | 0.532 | 1.625 | 2.977 | 5.484 |
+
+Both are well inside two 60 Hz frames (33.3 ms) in the headless release
+harness. Note the latency scenario frames are not counted in the `Frames`
+column as interactions: each of the 120 samples is a key press to the updated
+board, feedback, pan or zoom being presented.
+
+All file, JSON, decompression, SQLite and pack work runs on the worker pool:
+the pack lookup, metadata read and chunked row copy run on `db_job`, puzzle
+selection and result recording on `db_job` and `spawn_db_bg`, the profile and
+pathway recompute on `db_job`, and the Pathway Map graph read and pin/skip
+writes on `db_job`. The `0.70` and `1.64` DB/f readings are those worker
+connections running during the measured frames; the process-global SQLite
+trace counter includes background connections, and no interface-thread
+statement runs in any measured frame. Opening the Pathway Map with 300 nodes
+is measured by `pathway_open_300` (the graph loads before the 600 measured
+frames; the load itself runs on a worker and the first frame is not blocked).
+
+Honest limits: the frame and latency numbers come from the headless release
+harness only; a paced native X11 run and a visual review of the rendered
+Pathway Map and Puzzles screens were not performed (no `design/` reference
+image was supplied). The bundled pack is the 300,000-row SAMPLE starter pack,
+not the 3.8 million-row full export; the first import took roughly 14 seconds
+on this machine and is done once per profile database. The 300-node pathway
+fixture is synthetic and exercises layout, culling, pan/zoom and selection,
+not the full profile-derived graph of a real account; the middlegame nodes in
+it are placeholders until Step 12 adds pawn-structure content. Puzzle
+selection is measured here from a 300,003-row bank; a full-pack database has
+about 12.7 times as many rows and its candidate query was not timed in this
+harness.
