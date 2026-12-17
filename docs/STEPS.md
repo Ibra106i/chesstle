@@ -17,7 +17,7 @@ forward plan lives in `docs/PLAN.md`.
 | Design pass | Patterns 1 to 20, lint gate, Terms, Privacy | Complete | `docs/DESIGN_AUDIT.md` |
 | 8 | F28 to F31 Insights, weakness report, player statistics, Screen 6 | Complete | `docs/AUDIT.md` Step 8 section, D81 to D85, 441 tests |
 | 9 | Puzzles (F32, F33) and Openings: library/explorer (F39), line trainer (F40), repertoire builder (F41), offline opening tree pack (F50), shared SM-2 SRS | Openings complete; puzzle trainer blocked | `docs/AUDIT.md` Step 9 Openings section, D87 to D93, 496 tests |
-| 10 | Training and courses (F34 to F47) | Not started | Specification text for Steps 9 to 12 is absent from `PROMPT-BUNDLE.txt` |
+| 10 | Training and courses (F34 to F47): course format and creator (F42, F47), lesson player, auto-commentary (F46), Syzygy endgame drills (F45, F34), Learn hub | Complete | `docs/AUDIT.md` Step 10 section, D94 to D99, 538 tests |
 | 11 | Pathway map and personalised mistake puzzles (F51 to F55) | Not started | Same blocker; F54 consumes `MistakePracticeRequest` from Step 8 |
 | 12 | Remaining puzzles and training features (F43 and others named by the route shells) | Not started | Same blocker |
 
@@ -27,9 +27,10 @@ forward plan lives in `docs/PLAN.md`.
 workspace carries the remaining Steps 9 to 12 text: there is no `docs/SPEC.md`,
 no `design/` reference directory, and `artifacts/` has no reference
 screenshots for Puzzles, Training, Pathway Map, Course Creator or Lesson
-Player. The Step 9 openings specification was supplied separately in the
-working brief and is delivered; the puzzle trainer interface text (F32, F33)
-and the feature text for Steps 10 to 12 (F42 to F55) are still absent.
+Player. The Step 9 openings specification and the Step 10 course, creator,
+player, commentary, Syzygy and endgame drill text were supplied separately in
+working briefs and are delivered. The puzzle trainer interface text (F32, F33)
+and the feature text for Steps 11 to 12 (F51 to F55) are still absent.
 
 Until that text arrives, Phase 3 work is limited to what the brief, the
 existing schema and the route copy fix: the tables created in V1 (`puzzles`,
@@ -75,6 +76,43 @@ scheduler replace the old Openings route shell in `Route::Training`.
 Verification evidence is in the Step 9 Openings section of `docs/AUDIT.md` and
 `docs/PERF.md`: 496 tests passed, clippy clean, design lint exit 0, perf
 harness p99 5.012 ms for explore and 0.430 ms for drill.
+
+## Step 10 Courses, auto-commentary and endgames delivered
+
+Features F42 (course format and engine), F47 (course creator), the shared
+Lesson Player, F46 (auto-commentary), F45/F34 (Syzygy manager and endgame
+drills) and the Learn hub replace the Learn, Lesson Player and Course Creator
+shells and the Endgames shell in Training.
+
+- `.course` archive: zip with manifest, content SHA-256, annotated PGN
+  lessons, quiz JSON and assets; validation rejects bad manifests, path
+  traversal, duplicate names, symlinks, oversized entries and illegal lines;
+  import and export are reversible; schema V9/V10 store courses, drafts and
+  resume position per profile; a newer version keeps progress by lesson key.
+- Lesson Player: all five lesson types on the shared board, step playback with
+  comments and arrows, Find the move with any accepted answer, hint and
+  explanation, Play it out against coach defences, Quiz with SM-2 review and
+  resume where the learner left off.
+- Course Creator: record lines, edit comments, arrows and highlights, build
+  Find-the-move quizzes, reorder lessons, preview, validate, export, autosave
+  drafts, insert generated notes and send a line to the line trainer.
+- Auto-commentary: 20 themes including pawn structure, king safety and piece
+  activity; short plain notes on eval swings over 15 win percentage points
+  naming the idea and engine-preferred move.
+- Endgames: Settings > Endgames downloads and verifies the optional 3 to 5
+  piece Syzygy set with resume, SHA-256 check, delete and a `NOT VERIFIED`
+  label; probing runs on workers with a cache and a clear install prompt when
+  tables are missing; 11 verified drills in Convert the win and Defend the
+  draw modes, with a Mistake for a WDL bucket drop and extra moves lost on
+  wins; bundled endgame course seeded per profile; verification tool with a
+  self-test that fails on a deliberately wrong definition.
+- Learn hub: installed courses with progress, featured continue item, due
+  reviews, expandable lessons, import and create entry points.
+
+Verification evidence is in the Step 10 section of `docs/AUDIT.md` and
+`docs/PERF.md`: 538 tests passed, clippy and fmt clean, design lint exit 0,
+and perf p99 at or below 3.290 ms with lesson-step input to presented p99
+2.864 ms.
 
 ## Phase 3 rules
 

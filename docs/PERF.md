@@ -237,3 +237,53 @@ repeated. The Training fixture has one repertoire line, so drill and Learn
 latency cover one line and do not exercise a large repertoire tree. Background
 coach evaluation of many built positions is wired with a progress bar and
 persistent cache but was not measured end to end in this perf run.
+
+## Step 10 courses, lesson player, endgames
+
+Fixture: a scratch `XDG_DATA_HOME=/tmp/ct-perf/data` seeded with the demo
+profile database (evolved to schema V10 on open), the five 3-piece stems from
+`tests/fixtures/syzygy-3/` copied into `data_dir()/syzygy`, and one harness
+course (`perf-step10`, a 12-ply Read lesson whose first move carries a green
+arrow and a square highlight) imported through `Db::import_course`. The
+`endgames_tab` scenario switches Training to Endgames and waits for the first
+drill (`kqk`) probe. Command:
+
+```sh
+XDG_DATA_HOME=/tmp/ct-perf/data CT_PERF_OUT=/tmp/ct-perf/step10.txt \
+  CT_LATENCY_OUT=/tmp/ct-perf/step10.latency \
+  CT_PERF_SCENARIOS=learn_home,lesson_player,endgames_tab,latency_lesson_step \
+  target/release/chess-trainer
+```
+
+Release binary, 1920x1080, 600 frames for the frame scenarios and 120 arrow
+steps for the latency scenario:
+
+| Scenario | Frames | p50 | p95 | p99 | UI ms | DB/f | Textures/f | Repaints/f | Target p99 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| learn_home | 600 | 0.294 | 0.838 | 3.191 | 0.189 | 0.00 | 0.000 | 1.0 | <=16.7 |
+| lesson_player | 600 | 0.356 | 1.198 | 3.290 | 0.135 | 0.00 | 0.000 | 1.0 | <=16.7 |
+| endgames_tab | 600 | 0.317 | 0.746 | 1.739 | 0.137 | 0.00 | 0.000 | 1.0 | <=16.7 |
+| latency_lesson_step | 239 | 0.486 | 1.638 | 2.875 | 0.172 | 0.91 | 0.050 | 3.0 | <=16.7 |
+
+Input to presented latency, `arrow_step` (Lesson Player step via Left/Right,
+120 samples): p50 0.562 ms, p95 1.651 ms, p99 2.864 ms, max 3.570 ms. This is
+well inside two 60 Hz frames (33.3 ms) in the headless release harness.
+
+All file, zip, JSON, PGN replay, database, SHA-256 and tablebase work runs on
+the worker pool: the Learn hub loads courses and the bundled curriculum seed on
+`db_job`, archive import reads and parses in `io_job` and stores in `db_job`,
+the Lesson Player loads and saves on workers, and the Endgames tab opens the
+tablebase directory and probes in `io_job`. The `0.91` DB/f in
+`latency_lesson_step` is the worker connection saving the resume position
+during stepping; the process-global SQLite trace counter includes background
+connections, and no interface-thread statement runs in any measured frame.
+
+Honest limits: the frame and latency numbers were measured in the headless
+release harness only; a paced native X11 run for these routes was not repeated.
+The Endgames scenario uses the committed 3-piece fixture, not the full 3-5
+piece set, and probes the KQK drill only; the roughly 1 GB download, resume and
+SHA-256 verification flow was exercised against real Lichess tables during
+development of `tools/verify_endgames.rs` but is not timed in this perf run.
+The Learn fixture has two installed courses and the Lesson Player scenario
+measures one 12-ply Read lesson, so large course libraries and Play-it-out
+engine exchanges are not covered end to end here.

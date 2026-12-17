@@ -93,6 +93,43 @@ data.
   claimed to represent all Lichess history. The app never extrapolates
   positions or counts below the minimum threshold.
 
+## Endgame tablebases (Syzygy)
+
+The Endgames tab and the bundled endgame course can use Ronald de Man's
+Syzygy endgame tablebases. They are not bundled with the application; the user
+chooses in Settings > Endgames whether to download them.
+
+- Source: the Lichess tablebase mirror at
+  <https://tablebase.lichess.ovh/tables/standard/> (`bytes.tsv`, `sha256` and
+  `download.txt` list every 3-5 piece file; the base URL is configurable in
+  Settings > Endgames).
+- Licence: CC0 1.0 public domain dedication.
+- Date checked: 2026-12-17.
+- Scope: the app offers only files with at most 5 pieces (`.rtbw` and `.rtbz`),
+  290 files totalling 983,957,920 bytes at the date checked. Every file is
+  downloaded to a `.part` file with HTTP Range resume, checked against the
+  published size and SHA-256 before it is kept, and listed in
+  `.verified.json`. A file or set that fails verification is labelled
+  `NOT VERIFIED` and is never used for probing.
+- Test fixture: `tests/fixtures/syzygy-3/` commits the five 3-piece stems
+  `KQvK`, `KRvK`, `KBvK`, `KNvK` and `KPvK` (`.rtbw` and `.rtbz`, 80 to 272
+  bytes each) so `learn::syzygy` tests can probe known positions without a
+  network or a 1 GB download. Rebuild it with `tools/fetch_syzygy_fixture.sh`,
+  which fetches those five stems from the same CC0 mirror.
+- Verification tool: `tools/verify_endgames.rs` (binary
+  `verify_endgames`) replays every definition in `src/learn/endgames.rs`
+  against a real tablebase directory with `--tables <dir>`, and `--self-test`
+  proves it fails when given a deliberately wrong definition.
+
+### Bundled endgame curriculum
+
+`src/learn/curriculum.rs` builds the course `chesstle-endgames` in code from
+the eleven drill definitions in `src/learn/endgames.rs` plus one authored
+intro lesson. The positions are standard chess endgame theory, and the lesson
+text and drill definitions were written for Chesstle; no third-party course
+file is bundled or downloaded. The course is seeded into each profile once and
+plays in the Lesson Player like any imported `.course`.
+
 ## Rust crates
 
 Every crate compiled into the binary is declared in `Cargo.toml` with its

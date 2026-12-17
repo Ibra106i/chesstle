@@ -1,20 +1,20 @@
 # Chesstle implementation plan: remaining phases
 
-Status: Step 8 complete; Phase 3 started (WP5 puzzle bank only, feature text for
-Steps 9 to 12 still absent). Baseline commit `e6cd06b` had 420 tests passing;
-at the WP4 verification commit `cargo test --bin chess-trainer` reports 441
-passed, 0 failed, 0 ignored, `cargo clippy --all-targets -- -D warnings` is
-clean, `python3 scripts/design_lint.py` exits 0 with total failures 0, and the
-release build succeeds. Earlier phases (Steps 1 to 7 and the Game Catalog
-addendum) are complete and recorded in `docs/AUDIT.md` and `docs/DECISIONS.md`
-(D1 to D80). Step 8 (F28 to F31) landed in WP0 to WP3 (`57e5508`, `5c3faee`,
-`b2406bd`, `e093d85`) and this WP4 commit completes verification and records
-D85.
+Status: Steps 1 to 8 and Step 9 Openings complete; Step 10 (F42, F47, F46,
+F45, F34 and the Learn hub) complete. The Step 10 specification was supplied
+separately and delivered; the puzzle trainer text (F32, F33) and Steps 11 to
+12 text remain absent. As of Step 10 `cargo test --bin chess-trainer` reports
+538 passed, 0 failed, 0 ignored, `cargo clippy --all-targets -- -D warnings`
+and `cargo fmt --check` are clean, `python3 scripts/design_lint.py` exits 0
+with 0 failures, and the release build succeeds. Earlier phases (Steps 1 to 7
+and the Game Catalog addendum) are complete and recorded in `docs/AUDIT.md`
+and `docs/DECISIONS.md` (D1 to D80). Step 8 landed in WP0 to WP3 (`57e5508`,
+`5c3faee`, `b2406bd`, `e093d85`); Steps 9 and 10 are recorded in D87 to D99.
 
 This document is the single plan for the remaining work. It covers Step 8/12
 (F28 to F31) in executable detail and keeps a reserved section for Phase 3
-(Steps 9 to 12, F32 to F55), whose specification text is not present in
-`PROMPT-BUNDLE.txt` and must be supplied before those features are built.
+(Steps 9 to 12, F32 to F55), whose remaining specification text is not present
+in `PROMPT-BUNDLE.txt` and must be supplied before those features are built.
 
 ## 1. Scope and hard constraints
 
@@ -26,7 +26,9 @@ This document is the single plan for the remaining work. It covers Step 8/12
 | Game Catalog addendum | catalog, one account per platform | Complete |
 | Design pass | patterns 1 to 20, lint gate, Terms, Privacy | Complete |
 | Step 8/12 | F28 to F31, Screen 6 | Complete (D81 to D85), 441 tests passing |
-| Steps 9 to 12 | F32 to F55 (puzzles, training, courses, pathway, mistake puzzles) | WP5 puzzle bank done; feature text missing |
+| Step 9 | F32, F33, F39, F40, F41, F50 | Openings complete (D87 to D93); puzzle trainer text missing |
+| Step 10 | F34, F42, F45, F46, F47, Learn hub | Complete (D94 to D99), 538 tests passing |
+| Steps 11 to 12 | F32, F33, F51 to F55 (puzzle trainer, pathway, mistake puzzles) | Feature text missing |
 
 `PROMPT-BUNDLE.txt` ends at the Step 8 acceptance criteria and explicitly notes
 that Steps 9 to 12 were not supplied. The route shells for Puzzles, Training,
@@ -290,11 +292,12 @@ and its honest limits.
 ## 6. Phase 3: Steps 9 to 12 (F32 to F55)
 
 Status: started. The Step 9 openings brief (F39, F40, F41, F50 and shared SM-2
-SRS) was supplied separately and WP7 is done. `PROMPT-BUNDLE.txt` still ends at
-the Step 8 acceptance criteria, so the puzzle trainer text (F32, F33) and the
-Steps 10 to 12 text (F42 to F55) remain unavailable; `docs/STEPS.md` records the
-exact missing-input marker. No scoring rule, screen layout or acceptance
-criterion for those features is invented.
+SRS) and the Step 10 brief (F42, F47, F46, F45, F34 and the Learn hub) were
+supplied separately and are done. `PROMPT-BUNDLE.txt` still ends at the Step 8
+acceptance criteria, so the puzzle trainer text (F32, F33) and the Steps 11 to
+12 text (F51 to F55) remain unavailable; `docs/STEPS.md` records the exact
+missing-input marker. No scoring rule, screen layout or acceptance criterion
+for those features is invented.
 
 Work packages:
 
@@ -303,7 +306,7 @@ Work packages:
 | WP5 Puzzle bank and attempt storage | `src/data/puzzles.rs`: parse the published puzzle CSV, write the existing `puzzles` table in bounded batches, read back by id and by rating/theme index without loading the bank, record per-profile `puzzle_attempts` and fold them into `puzzle_stats` per theme, with profile isolation tests. No rating algorithm and no UI. | Done (D87) |
 | WP6 Puzzle trainer interface (F32, F33) | Solving flow, board interaction, theme practice, per-profile ratings and streaks. | Blocked: needs the Step 9 or 10 text that defines what counts as solved, the scoring rule and the screen layout |
 | WP7 Training (F39, F40, F41, F50) | Offline opening tree pack builder, CC0 opening library and explorer, repertoire builder, line trainer, shared SM-2 SRS and the Openings workspace on `Route::Training`; Endgames labelled for Step 10. | Done (D88 to D93) |
-| WP8 Courses (F42, F47) | `.course` archive format, lesson playback and progress using `courses`, `lessons`, `lesson_progress`. | Blocked: same |
+| WP8 Courses and endgames (F34, F42, F45, F46, F47) | `.course` archive format, course creator, lesson player, auto-commentary, Syzygy manager and endgame drills, bundled curriculum and Learn hub. | Done (D94 to D99) |
 | WP9 Pathway and mistake puzzles (F51 to F55) | Dependency graph over `pathway_nodes`, `pathway_edges`; F54 consumes the Step 8 `MistakePracticeRequest`. | Blocked: same |
 
 WP5 was the first package that could be built without inventing behavior: every
@@ -329,6 +332,19 @@ repertoire builder and SM-2 storage; F40 trainer state machine and full
 session UI; docs and verification. The harness readiness fix keeps pending
 worker jobs across polls and adds scenarios `training_explore`,
 `training_drill` and `latency_training_step`.
+
+### 6.2 Step 10 Courses, auto-commentary and endgames (WP8, F34 F42 F45 F46 F47)
+
+| Deliverable | Implementation | Evidence |
+| --- | --- | --- |
+| F42 course format and storage | `src/learn/course.rs` zip manifest, SHA-256 content hash, annotated PGN lessons, quiz JSON and assets; validation and replay; schema V9/V10 and `src/data/courses.rs` profile-scoped store with progress-preserving upgrade | Zip round trip, malformed and malicious archive tests, upgrade keeping progress test, profile isolation tests; v4 migration fixture covers the new schema objects |
+| F42/F47 Lesson Player | `src/learn/player.rs` pure session for Read, Watch the line, Find the move, Play it out and Quiz; `src/ui/screens/lesson.rs` board, coach defence jobs, SM-2 grading and resume position; shortcuts registered | 8 player tests; screen tests; `latency_lesson_step` p99 2.875 ms and input to presented p99 2.864 ms |
+| F47 Course Creator | `src/ui/screens/creator.rs` draft autosave, line recording, comments, arrows, highlights, Find-the-move quizzes, reorder, preview, validate, export and trainer handoff | `three_lesson_course_export_delete_reimport_and_play` builds a Read/FindMove/Quiz course, exports, deletes, re-imports and plays it |
+| F46 auto-commentary | `src/review/commentary.rs` 20 themes including pawn structure, king safety and piece activity; `generated_comment` at a 15 win percentage point swing | 11 commentary tests with SAN-replayed fixtures; creator inserts notes as editable comments |
+| F45 Syzygy manager and prober | `src/learn/syzygy.rs` plan for 5 pieces or fewer, resumable `.part` downloads, SHA-256 verification, delete, `NOT VERIFIED`, worker `Prober` with cache and install prompt; Settings > Endgames | Plan parsing, status label, probe cache and missing-table prompt tests; known 3-piece positions checked against the committed fixture |
+| F34 endgame drills and curriculum | `src/learn/endgames.rs` 11 verified drills in Convert the win and Defend the draw modes; `judge_move` WDL bucket mistakes and extra moves lost; `src/learn/curriculum.rs` bundled course; Training Endgames tab | Known-position and Lucena mistake tests; `tools/verify_endgames.rs` verifies all definitions against real tables and `--self-test` rejects a deliberately wrong one |
+| Learn hub | `src/ui/screens/learn.rs` installed courses with progress, featured continue item, due reviews, expandable lessons, import and create entry points, async delete | Headless draw and state tests; `learn_home` p99 3.191 ms |
+| Gates and ledger | fmt, clippy, tests, design lint, perf scenarios and docs | 538 tests passed, clippy and fmt clean, design lint exit 0; `docs/PERF.md` Step 10 numbers; `THIRD-PARTY.md` Syzygy and curriculum entries |
 
 ## 7. Risks and honest limits
 

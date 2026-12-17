@@ -88,8 +88,12 @@ fn run(out_path: std::ffi::OsString) -> anyhow::Result<()> {
             "scroll_moves" => scenario_scroll_moves(&ctx, &mut app, frames),
             "training_explore" => scenario_training_explore(&ctx, &mut app, frames),
             "training_drill" => scenario_training_drill(&ctx, &mut app, frames),
+            "learn_home" => scenario_learn_home(&ctx, &mut app, frames),
+            "lesson_player" => scenario_lesson_player(&ctx, &mut app, frames),
+            "endgames_tab" => scenario_endgames_tab(&ctx, &mut app, frames),
             "latency_arrow_step" => scenario_latency_arrow(&ctx, &mut app),
             "latency_training_step" => scenario_latency_training_step(&ctx, &mut app),
+            "latency_lesson_step" => scenario_latency_lesson_step(&ctx, &mut app),
             "latency_drag_start" => scenario_latency_drag_start(&ctx, &mut app),
             "latency_drop_placed" => scenario_latency_drop(&ctx, &mut app),
             "latency_bot_reply" => scenario_latency_bot_reply(&ctx, &mut app),
@@ -137,6 +141,10 @@ fn run(out_path: std::ffi::OsString) -> anyhow::Result<()> {
         // touching the database records.
         app.review = None;
         app.live = None;
+        app.lesson_player = None;
+        app.creator = None;
+        app.lesson_events.clear();
+        app.creator_events.clear();
     }
 
     std::fs::write(&out_path, out)?;
@@ -184,6 +192,7 @@ fn latency_kinds_for(scenario: &str) -> &'static [Kind] {
     match scenario {
         "latency_arrow_step" => &[Kind::ArrowStep],
         "latency_training_step" => &[Kind::ArrowStep],
+        "latency_lesson_step" => &[Kind::ArrowStep],
         "latency_drag_start" => &[Kind::DragStart],
         "latency_drop_placed" => &[Kind::DropPlaced],
         "latency_bot_reply" => &[Kind::BotReply, Kind::BotReplyDraw],
@@ -698,6 +707,224 @@ fn scenario_training_drill(
             "training_drill needs a profile with at least one repertoire line; \
              point XDG_DATA_HOME at a seeded fixture"
         );
+    }
+    for _ in 0..20 {
+        frame(ctx, app, advance_clock(start), Vec::new());
+    }
+    reset_tracker(app);
+    for _ in 0..=frames {
+        frame(ctx, app, advance_clock(start), Vec::new());
+    }
+    Ok(measure(app))
+}
+
+/// Import a small read lesson (with an arrow and a highlight) once so the
+/// Learn and Lesson Player scenarios measure installed content and stepping.
+fn ensure_perf_course(app: &mut App) -> anyhow::Result<i64> {
+    use crate::learn::course::{Arrow, Course, Highlight, Lesson, LessonKind, LessonMove};
+    let profile = app.active_profile;
+    let _guard = crate::ui_thread::suspend_ui_thread();
+    let courses = app.db.list_courses(profile)?;
+    if let Some(course) = courses.iter().find(|c| c.slug == "perf-step10") {
+        let lessons = app.db.course_lessons(profile, course.id)?;
+        if let Some(lesson) = lessons.into_iter().find(|l| l.key == "perf-line") {
+            return Ok(lesson.id);
+        }
+    }
+    let plies = [
+        ("e4", "White takes the centre."),
+        ("e5", "Black answers in the centre."),
+        ("Nf3", "White develops a knight."),
+        ("Nc6", "Black develops a knight."),
+        ("Bc4", "The bishop aims at f7."),
+        ("Bc5", "Black mirrors the bishop."),
+        ("c3", "White prepares d4."),
+        ("Nf6", "Black attacks e4."),
+        ("d4", "White opens the centre."),
+        ("exd4", "Black captures the pawn."),
+        ("cxd4", "White recaptures."),
+        ("Bb4+", "Black gives check."),
+    ];
+    let moves = plies
+        .iter()
+        .enumerate()
+        .map(|(i, (san, comment))| {
+            let mut mv = LessonMove {
+                san: (*san).into(),
+                comment: (*comment).into(),
+                ..Default::default()
+            };
+            if i == 0 {
+                mv.arrows = Arrow::parse_list("Ge2e4");
+                mv.highlights = Highlight::parse_list("Ge4");
+            }
+            mv
+        })
+        .collect();
+    let course = Course {
+        id: "perf-step10".into(),
+        title: "Performance sample".into(),
+        author: "Chesstle".into(),
+        version: "1.0".into(),
+        language: "en".into(),
+        licence: "CC-BY-4.0".into(),
+        created: "2026-12-17".into(),
+        description: "Small course used by the performance harness.".into(),
+        lessons: vec![Lesson {
+            key: "perf-line".into(),
+            order: 0,
+            kind: LessonKind::Read,
+            title: "Italian Game line".into(),
+            intro: "Step through the opening moves.".into(),
+            moves,
+            ..Lesson::default()
+        }],
+        assets: Default::default(),
+    };
+    app.db.import_course(profile, &course)?;
+    let courses = app.db.list_courses(profile)?;
+    let course = courses
+        .iter()
+        .find(|c| c.slug == "perf-step10")
+        .ok_or_else(|| anyhow::anyhow!("perf course did not import"))?;
+    let lessons = app.db.course_lessons(profile, course.id)?;
+    lessons
+        .into_iter()
+        .find(|l| l.key == "perf-line")
+        .map(|l| l.id)
+        .ok_or_else(|| anyhow::anyhow!("perf lesson missing"))
+}
+
+/// Drive Learn frames until the course list (including the bundled endgame
+/// curriculum seed) has loaded.
+fn wait_learn_ready(ctx: &egui::Context, app: &mut App, start: Instant) -> anyhow::Result<()> {
+    let from = Instant::now();
+    loop {
+        frame(ctx, app, advance_clock(start), Vec::new());
+        let ready = app.learn_ui.error.is_some() || !app.learn_ui.courses.is_empty();
+        if ready {
+            return Ok(());
+        }
+        if from.elapsed() > Duration::from_secs(30) {
+            anyhow::bail!("learn hub did not finish loading within 30 s");
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+fn scenario_learn_home(
+    ctx: &egui::Context,
+    app: &mut App,
+    frames: usize,
+) -> anyhow::Result<crate::perf::FrameSummary> {
+    ensure_perf_course(app)?;
+    app.learn_ui = crate::ui::screens::learn::LearnUi::default();
+    app.route = Route::LearnHome;
+    let start = clock_origin();
+    wait_learn_ready(ctx, app, start)?;
+    for _ in 0..20 {
+        frame(ctx, app, advance_clock(start), Vec::new());
+    }
+    reset_tracker(app);
+    for _ in 0..=frames {
+        frame(ctx, app, advance_clock(start), Vec::new());
+    }
+    Ok(measure(app))
+}
+
+fn open_perf_lesson(ctx: &egui::Context, app: &mut App, lesson_id: i64) -> anyhow::Result<()> {
+    crate::ui::screens::lesson::open_lesson(app, lesson_id, ctx);
+    let start = clock_origin();
+    let from = Instant::now();
+    loop {
+        frame(ctx, app, advance_clock(start), Vec::new());
+        let ready = app
+            .lesson_player
+            .as_ref()
+            .is_some_and(|s| s.session.is_some() || s.error.is_some());
+        if ready {
+            break;
+        }
+        if from.elapsed() > Duration::from_secs(30) {
+            anyhow::bail!("lesson player did not finish loading within 30 s");
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    if let Some(error) = app.lesson_player.as_ref().and_then(|s| s.error.clone()) {
+        anyhow::bail!("lesson player failed: {error}");
+    }
+    Ok(())
+}
+
+fn scenario_lesson_player(
+    ctx: &egui::Context,
+    app: &mut App,
+    frames: usize,
+) -> anyhow::Result<crate::perf::FrameSummary> {
+    let lesson_id = ensure_perf_course(app)?;
+    open_perf_lesson(ctx, app, lesson_id)?;
+    let start = clock_origin();
+    for _ in 0..20 {
+        frame(ctx, app, advance_clock(start), Vec::new());
+    }
+    reset_tracker(app);
+    for _ in 0..=frames {
+        frame(ctx, app, advance_clock(start), Vec::new());
+    }
+    Ok(measure(app))
+}
+
+fn scenario_latency_lesson_step(
+    ctx: &egui::Context,
+    app: &mut App,
+) -> anyhow::Result<crate::perf::FrameSummary> {
+    let lesson_id = ensure_perf_course(app)?;
+    open_perf_lesson(ctx, app, lesson_id)?;
+    let start = clock_origin();
+    for _ in 0..5 {
+        frame(ctx, app, advance_clock(start), Vec::new());
+    }
+    reset_tracker(app);
+    let iterations = latency_iterations().max(4);
+    for i in 0..iterations {
+        let key = if i % 2 == 0 {
+            Key::ArrowRight
+        } else {
+            Key::ArrowLeft
+        };
+        frame(ctx, app, advance_clock(start), vec![key_event(key, true)]);
+        frame(ctx, app, advance_clock(start), vec![key_event(key, false)]);
+    }
+    let got = latency_samples(Kind::ArrowStep);
+    if got != iterations {
+        anyhow::bail!("lesson step recorded {got}/{iterations} samples");
+    }
+    Ok(measure(app))
+}
+
+fn scenario_endgames_tab(
+    ctx: &egui::Context,
+    app: &mut App,
+    frames: usize,
+) -> anyhow::Result<crate::perf::FrameSummary> {
+    prime_opening_eval(app)?;
+    app.route = Route::Training;
+    let start = clock_origin();
+    frame(ctx, app, advance_clock(start), Vec::new());
+    if let Some(state) = app.training.as_mut() {
+        state.perf_prepare_endgames();
+    }
+    wait_training_ready(ctx, app, start)?;
+    let from = Instant::now();
+    loop {
+        frame(ctx, app, advance_clock(start), Vec::new());
+        if app.endgames.perf_ready() {
+            break;
+        }
+        if from.elapsed() > Duration::from_secs(30) {
+            anyhow::bail!("endgames tab did not finish probing within 30 s");
+        }
+        std::thread::sleep(Duration::from_millis(1));
     }
     for _ in 0..20 {
         frame(ctx, app, advance_clock(start), Vec::new());
