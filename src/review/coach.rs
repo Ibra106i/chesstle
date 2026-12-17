@@ -11,10 +11,10 @@
 
 use shakmaty::{Chess, Position, Square};
 
-use crate::engine::{SearchInfo, Score};
+use crate::engine::{Score, SearchInfo};
 
 use super::commentary::{self, Note};
-use super::{captures_equal_or_lesser, Classification, Judgement, Line, PositionEval};
+use super::{Classification, Judgement, Line, PositionEval, captures_equal_or_lesser};
 
 /// MultiPV width for the live coach. Three lines is enough to tell "best"
 /// from "only good move" without spending the whole second on analysis.
@@ -297,11 +297,7 @@ impl CoachState {
         }
         self.request = None;
         self.analysing = false;
-        let lines: Vec<Line> = self
-            .pending
-            .drain(..)
-            .flatten()
-            .collect();
+        let lines: Vec<Line> = self.pending.drain(..).flatten().collect();
         let depth = self.pending_depth;
         if lines.is_empty() {
             return false;
@@ -366,7 +362,10 @@ impl CoachState {
             .unwrap_or_else(|| vec![record.uci.clone()]);
         let legal_moves = position.legal_moves().len();
         let is_capture = super::is_capture(mv);
-        let prev_record = self.records.get(ply.wrapping_sub(2)).and_then(|r| r.as_ref());
+        let prev_record = self
+            .records
+            .get(ply.wrapping_sub(2))
+            .and_then(|r| r.as_ref());
         let prev_to = prev_record.and_then(|r| r.to);
         let prev_captured = prev_record.is_some_and(|r| r.captured);
         let is_recapture = is_capture
@@ -374,8 +373,14 @@ impl CoachState {
             && crate::chess_core::move_to(mv).is_some_and(|to| Some(to) == prev_to);
         let prev_loss = if ply >= 2 {
             match (
-                self.evals.get(ply - 2).and_then(|e| e.as_ref()).and_then(|e| e.score()),
-                self.evals.get(ply - 1).and_then(|e| e.as_ref()).and_then(|e| e.score()),
+                self.evals
+                    .get(ply - 2)
+                    .and_then(|e| e.as_ref())
+                    .and_then(|e| e.score()),
+                self.evals
+                    .get(ply - 1)
+                    .and_then(|e| e.as_ref())
+                    .and_then(|e| e.score()),
             ) {
                 (Some(before_prev), Some(after_prev)) => Some(
                     (super::expectation(before_prev.centipawns())
@@ -583,18 +588,17 @@ mod tests {
     /// to Kxf7. The coach must classify it, explain it and name a better move.
     #[test]
     fn a_real_blunder_is_classified_explained_and_corrected() {
-        use crate::engine::{AnalyzeRequest, EngineEvent, EngineManager, EngineMode, EngineOptions, EngineRole};
+        use crate::engine::{
+            AnalyzeRequest, EngineEvent, EngineManager, EngineMode, EngineOptions, EngineRole,
+        };
         use std::time::{Duration, Instant};
 
         let Some(binary) = crate::engine::discover() else {
             eprintln!("no Stockfish found; skipping live coach test");
             return;
         };
-        let mut manager = EngineManager::start(
-            Some(binary),
-            EngineMode::Split,
-            EngineOptions::coach(32, 1),
-        );
+        let mut manager =
+            EngineManager::start(Some(binary), EngineMode::Split, EngineOptions::coach(32, 1));
         // Handshake.
         let deadline = Instant::now() + Duration::from_secs(20);
         let mut ready = false;
@@ -619,9 +623,9 @@ mod tests {
 
         let mut coach = CoachState::new();
         let run = |coach: &mut CoachState,
-                       manager: &mut EngineManager,
-                       ply: usize,
-                       moves: Vec<String>| {
+                   manager: &mut EngineManager,
+                   ply: usize,
+                   moves: Vec<String>| {
             let mut request = AnalyzeRequest::new(0, start_fen.clone());
             request.moves = moves;
             request.movetime_ms = Some(400);
@@ -676,7 +680,10 @@ mod tests {
             "queen sacrifice graded as {:?}",
             report.class
         );
-        assert!(report.note.engine.is_some(), "the note must name a better move");
+        assert!(
+            report.note.engine.is_some(),
+            "the note must name a better move"
+        );
         assert!(report.note.engine.as_deref().unwrap().contains("Stockfish"));
         assert!(report.note.swing.contains("%"));
         assert!(!report.note.consequence.is_empty());
@@ -689,7 +696,10 @@ mod tests {
         assert_eq!(grades.len(), 1);
         assert_eq!(grades[0].san, "Qxf7+");
         assert_eq!(grades[0].classification, report.class.key());
-        assert!(grades[0].cp_after > grades[0].cp_before.abs(), "the swing is stored");
+        assert!(
+            grades[0].cp_after > grades[0].cp_before.abs(),
+            "the swing is stored"
+        );
         assert!((0.0..=1.0).contains(&grades[0].win_loss));
         assert!(grades[0].best_move.is_some());
         assert!(grades[0].comment.contains("Stockfish"));

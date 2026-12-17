@@ -42,7 +42,6 @@ impl BookChoice {
         }
     }
 
-
     pub fn label(self) -> &'static str {
         match self {
             BookChoice::Style => "Style repertoire",
@@ -66,16 +65,26 @@ const BOOK_DEPTH: usize = 24;
 
 /// Rehearsed lines per opening style, in UCI.
 const E4_LINES: &[&[&str]] = &[
-    &["e2e4", "e7e5", "g1f3", "b8c6", "f1c4", "f8c5", "c2c3", "g8f6"],
-    &["e2e4", "c7c5", "g1f3", "d7d6", "d2d4", "c5d4", "f3d4", "g8f6"],
-    &["e2e4", "e7e5", "g1f3", "b8c6", "d2d4", "e5d4", "f3d4", "g8f6"],
-    &["e2e4", "e7e5", "g1f3", "b8c6", "f1c4", "g8f6", "d2d3", "f8c5"],
+    &[
+        "e2e4", "e7e5", "g1f3", "b8c6", "f1c4", "f8c5", "c2c3", "g8f6",
+    ],
+    &[
+        "e2e4", "c7c5", "g1f3", "d7d6", "d2d4", "c5d4", "f3d4", "g8f6",
+    ],
+    &[
+        "e2e4", "e7e5", "g1f3", "b8c6", "d2d4", "e5d4", "f3d4", "g8f6",
+    ],
+    &[
+        "e2e4", "e7e5", "g1f3", "b8c6", "f1c4", "g8f6", "d2d3", "f8c5",
+    ],
     &["e2e4", "e7e6", "d2d4", "d7d5", "b1c3", "g8f6"],
 ];
 
 const GAMBIT_LINES: &[&[&str]] = &[
     &["e2e4", "e7e5", "f2f4", "e5f4", "g1f3", "g7g5", "h2h4"],
-    &["e2e4", "e7e5", "g1f3", "b8c6", "f1c4", "f8c5", "b2b4", "c5b4"],
+    &[
+        "e2e4", "e7e5", "g1f3", "b8c6", "f1c4", "f8c5", "b2b4", "c5b4",
+    ],
     &["e2e4", "e7e5", "d2d4", "e5d4", "c2c3", "d4c3", "f1c4"],
     &["d2d4", "g8f6", "c2c4", "c7c5", "d4d5", "b7b5"],
     &["e2e4", "c7c5", "b1c3", "d7d6", "f2f4"],
@@ -90,7 +99,9 @@ const D4_LINES: &[&[&str]] = &[
 ];
 
 const HYPERMODERN_LINES: &[&[&str]] = &[
-    &["d2d4", "g8f6", "c2c4", "g7g6", "b1c3", "f8g7", "e2e4", "d7d6"],
+    &[
+        "d2d4", "g8f6", "c2c4", "g7g6", "b1c3", "f8g7", "e2e4", "d7d6",
+    ],
     &["d2d4", "g8f6", "c2c4", "g7g6", "b1c3", "d7d5"],
     &["b2b3", "e7e5", "c1b2", "b8c6"],
     &["e2e4", "d7d6", "d2d4", "g8f6", "b1c3", "g7g6"],
@@ -185,8 +196,8 @@ pub fn lines_for(style: OpeningStyle) -> &'static [&'static [&'static str]] {
 /// counters are deliberately excluded so the same position matches at any
 /// move number.
 pub fn position_key(position: &Chess) -> String {
-    let fen = shakmaty::fen::Fen::from_position(position, shakmaty::EnPassantMode::Legal)
-        .to_string();
+    let fen =
+        shakmaty::fen::Fen::from_position(position, shakmaty::EnPassantMode::Legal).to_string();
     fen.split(' ').take(4).collect::<Vec<_>>().join(" ")
 }
 
@@ -228,7 +239,9 @@ mod tests {
             position = position.play(mv).unwrap();
         }
         let mut rng = Rng::new(3);
-        let uci = book.choice(&position, 3, &mut rng).expect("book reply to 2.Nf3");
+        let uci = book
+            .choice(&position, 3, &mut rng)
+            .expect("book reply to 2.Nf3");
         assert!(chess_core::parse_uci(&position, &uci).is_some());
     }
 

@@ -58,7 +58,6 @@ impl OpeningStyle {
         }
     }
 
-
     pub fn label(self) -> &'static str {
         match self {
             OpeningStyle::Balanced => "Balanced",
@@ -132,7 +131,6 @@ impl SignatureTrait {
             SignatureTrait::Grinder => "grinder",
         }
     }
-
 
     pub fn label(self) -> &'static str {
         match self {
@@ -255,8 +253,7 @@ impl Personality {
         };
         let aggression = self.aggression;
         let mut score = 0.0;
-        score += aggression
-            * (0.50 * on(f.check) + 0.40 * f.king_approach + 0.20 * f.pawn_push);
+        score += aggression * (0.50 * on(f.check) + 0.40 * f.king_approach + 0.20 * f.pawn_push);
         score += (self.trade_preference - 0.5) * 2.0 * 0.55 * on(f.capture);
         score += 0.10 * f.centre * aggression;
         score += 0.08 * on(f.promotion);
@@ -319,10 +316,7 @@ impl Personality {
         if candidates.len() < 2 || !self.deviates() {
             return None;
         }
-        let best = candidates
-            .iter()
-            .map(|c| c.score.centipawns())
-            .max()?;
+        let best = candidates.iter().map(|c| c.score.centipawns()).max()?;
         let mut options: Vec<(usize, f32)> = Vec::new();
         for (i, candidate) in candidates.iter().enumerate() {
             if best - candidate.score.centipawns() > STYLE_WINDOW_CP {
@@ -381,7 +375,13 @@ fn features(position: &Chess, mv: Move) -> Option<Features> {
         _ => false,
     };
     let check = after.is_check();
-    let promotion = matches!(mv, Move::Normal { promotion: Some(_), .. });
+    let promotion = matches!(
+        mv,
+        Move::Normal {
+            promotion: Some(_),
+            ..
+        }
+    );
     let role = mv.role();
     let to = mv.to();
     let pawn_push = if role == Role::Pawn {
@@ -421,9 +421,7 @@ fn features(position: &Chess, mv: Move) -> Option<Features> {
 }
 
 fn chebyshev(a: Square, b: Square) -> u32 {
-    a.file()
-        .distance(b.file())
-        .max(a.rank().distance(b.rank()))
+    a.file().distance(b.file()).max(a.rank().distance(b.rank()))
 }
 
 #[cfg(test)]

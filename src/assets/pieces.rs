@@ -24,18 +24,78 @@ pub type PieceSources = HashMap<String, String>;
 
 /// Source artwork, embedded so a release binary has no external asset paths.
 const FILES: [(Color, Role, &str, &str); 12] = [
-    (Color::White, Role::King, "wk", include_str!("../../assets/pieces/cburnett/wk.svg")),
-    (Color::White, Role::Queen, "wq", include_str!("../../assets/pieces/cburnett/wq.svg")),
-    (Color::White, Role::Rook, "wr", include_str!("../../assets/pieces/cburnett/wr.svg")),
-    (Color::White, Role::Bishop, "wb", include_str!("../../assets/pieces/cburnett/wb.svg")),
-    (Color::White, Role::Knight, "wn", include_str!("../../assets/pieces/cburnett/wn.svg")),
-    (Color::White, Role::Pawn, "wp", include_str!("../../assets/pieces/cburnett/wp.svg")),
-    (Color::Black, Role::King, "bk", include_str!("../../assets/pieces/cburnett/bk.svg")),
-    (Color::Black, Role::Queen, "bq", include_str!("../../assets/pieces/cburnett/bq.svg")),
-    (Color::Black, Role::Rook, "br", include_str!("../../assets/pieces/cburnett/br.svg")),
-    (Color::Black, Role::Bishop, "bb", include_str!("../../assets/pieces/cburnett/bb.svg")),
-    (Color::Black, Role::Knight, "bn", include_str!("../../assets/pieces/cburnett/bn.svg")),
-    (Color::Black, Role::Pawn, "bp", include_str!("../../assets/pieces/cburnett/bp.svg")),
+    (
+        Color::White,
+        Role::King,
+        "wk",
+        include_str!("../../assets/pieces/cburnett/wk.svg"),
+    ),
+    (
+        Color::White,
+        Role::Queen,
+        "wq",
+        include_str!("../../assets/pieces/cburnett/wq.svg"),
+    ),
+    (
+        Color::White,
+        Role::Rook,
+        "wr",
+        include_str!("../../assets/pieces/cburnett/wr.svg"),
+    ),
+    (
+        Color::White,
+        Role::Bishop,
+        "wb",
+        include_str!("../../assets/pieces/cburnett/wb.svg"),
+    ),
+    (
+        Color::White,
+        Role::Knight,
+        "wn",
+        include_str!("../../assets/pieces/cburnett/wn.svg"),
+    ),
+    (
+        Color::White,
+        Role::Pawn,
+        "wp",
+        include_str!("../../assets/pieces/cburnett/wp.svg"),
+    ),
+    (
+        Color::Black,
+        Role::King,
+        "bk",
+        include_str!("../../assets/pieces/cburnett/bk.svg"),
+    ),
+    (
+        Color::Black,
+        Role::Queen,
+        "bq",
+        include_str!("../../assets/pieces/cburnett/bq.svg"),
+    ),
+    (
+        Color::Black,
+        Role::Rook,
+        "br",
+        include_str!("../../assets/pieces/cburnett/br.svg"),
+    ),
+    (
+        Color::Black,
+        Role::Bishop,
+        "bb",
+        include_str!("../../assets/pieces/cburnett/bb.svg"),
+    ),
+    (
+        Color::Black,
+        Role::Knight,
+        "bn",
+        include_str!("../../assets/pieces/cburnett/bn.svg"),
+    ),
+    (
+        Color::Black,
+        Role::Pawn,
+        "bp",
+        include_str!("../../assets/pieces/cburnett/bp.svg"),
+    ),
 ];
 
 /// Rendered textures, keyed by piece and the pixel size they were rendered at.
@@ -209,7 +269,6 @@ impl PieceArt {
         }
     }
 
-
     /// The texture for a piece at (at least) `px` device pixels per square.
     ///
     /// The returned handle stays owned by the cache; callers only draw it.
@@ -243,7 +302,6 @@ impl PieceArt {
         let clamped = px.clamp(16.0, 192.0);
         ((clamped / self.step as f32).ceil() * self.step as f32) as u32
     }
-
 }
 
 fn colour_index(colour: Color) -> u8 {
@@ -288,8 +346,8 @@ pub fn validate_sources(sources: &PieceSources) -> Result<(), String> {
         if !svg.contains("<svg") {
             return Err(format!("{key}.svg is not an SVG file"));
         }
-        let image = render_piece(svg, 48)
-            .ok_or_else(|| format!("{key}.svg could not be rendered"))?;
+        let image =
+            render_piece(svg, 48).ok_or_else(|| format!("{key}.svg could not be rendered"))?;
         let opaque = image.pixels().iter().filter(|p| p.a() > 0).count();
         if opaque < 64 {
             return Err(format!("{key}.svg rendered almost empty"));
@@ -299,13 +357,18 @@ pub fn validate_sources(sources: &PieceSources) -> Result<(), String> {
 }
 
 /// Rasterise one piece into a square RGBA image.
-fn render(sources: Option<&PieceSources>, colour: Color, role: Role, size: u32) -> Option<ColorImage> {
+fn render(
+    sources: Option<&PieceSources>,
+    colour: Color,
+    role: Role,
+    size: u32,
+) -> Option<ColorImage> {
     let svg = svg_for(sources, colour, role)?;
     render_piece(svg, size)
 }
 
 fn render_piece(svg: &str, size: u32) -> Option<ColorImage> {
-        crate::ui_thread_guard!("piece rasterisation (resvg)");
+    crate::ui_thread_guard!("piece rasterisation (resvg)");
     let options = resvg::usvg::Options::default();
     // `Resolvers::default()` has no font resolver and no external image
     // resolver, so the embedded artwork cannot pull anything off disk.
@@ -370,7 +433,8 @@ mod tests {
     fn every_piece_has_artwork_and_rasterises() {
         for (colour, role, name, svg) in FILES {
             assert!(svg.contains("<svg"), "{name}.svg is not an SVG");
-            let image = render(None, colour, role, 48).unwrap_or_else(|| panic!("{name}.svg failed"));
+            let image =
+                render(None, colour, role, 48).unwrap_or_else(|| panic!("{name}.svg failed"));
             assert_eq!(image.resolution(), [48, 48]);
             let pixels = image.pixels();
             let opaque = pixels.iter().filter(|p| p.a() > 0).count();
@@ -388,7 +452,10 @@ mod tests {
                 .unwrap_or_else(|| panic!("knight failed at {size}"));
             assert_eq!(image.resolution(), [size as usize; 2]);
             let opaque = image.pixels().iter().filter(|p| p.a() > 0).count();
-            assert!(opaque > 8, "knight rendered nearly empty at {size} ({opaque} px)");
+            assert!(
+                opaque > 8,
+                "knight rendered nearly empty at {size} ({opaque} px)"
+            );
         }
     }
 

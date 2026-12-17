@@ -77,10 +77,12 @@ impl AnnotatedGame {
         for (name, value) in &self.tags {
             out.push_str(&format!("[{name} \"{}\"]\n", escape(value)));
         }
-        if self.start_fen.is_some() && !self.tags.contains_key("FEN")
-            && let Some(fen) = &self.start_fen {
-                out.push_str(&format!("[FEN \"{}\"]\n[SetUp \"1\"]\n", escape(fen)));
-            }
+        if self.start_fen.is_some()
+            && !self.tags.contains_key("FEN")
+            && let Some(fen) = &self.start_fen
+        {
+            out.push_str(&format!("[FEN \"{}\"]\n[SetUp \"1\"]\n", escape(fen)));
+        }
         out.push('\n');
         if !self.comment.is_empty() {
             out.push_str(&format!("{{{}}} ", self.comment));
@@ -169,7 +171,7 @@ fn write_line(out: &mut String, moves: &[AnnotatedMove], start_ply: usize, varia
 
 /// Read every game in a PGN file with its comments, NAGs and variations.
 pub fn parse_annotated(pgn: &str) -> Result<Vec<AnnotatedGame>, CoreError> {
-        crate::ui_thread_guard!("parse_annotated (PGN parse)");
+    crate::ui_thread_guard!("parse_annotated (PGN parse)");
     /// One open line. The first frame is the mainline; each `(` pushes another.
     #[derive(Default)]
     struct Frame {
@@ -200,9 +202,10 @@ pub fn parse_annotated(pgn: &str) -> Result<Vec<AnnotatedGame>, CoreError> {
             name: &[u8],
             value: RawTag<'_>,
         ) -> ControlFlow<Self::Output> {
-            if let (Ok(name), Ok(value)) =
-                (std::str::from_utf8(name), std::str::from_utf8(&value.decode()))
-            {
+            if let (Ok(name), Ok(value)) = (
+                std::str::from_utf8(name),
+                std::str::from_utf8(&value.decode()),
+            ) {
                 tags.push((name.to_string(), value.to_string()));
             }
             ControlFlow::Continue(())
@@ -250,7 +253,9 @@ pub fn parse_annotated(pgn: &str) -> Result<Vec<AnnotatedGame>, CoreError> {
             movetext: &mut Self::Movetext,
             comment: RawComment<'_>,
         ) -> ControlFlow<Self::Output> {
-            let text = String::from_utf8_lossy(comment.as_bytes()).trim().to_string();
+            let text = String::from_utf8_lossy(comment.as_bytes())
+                .trim()
+                .to_string();
             if text.is_empty() {
                 return ControlFlow::Continue(());
             }
@@ -288,9 +293,7 @@ pub fn parse_annotated(pgn: &str) -> Result<Vec<AnnotatedGame>, CoreError> {
         ) -> ControlFlow<Self::Output, Skip> {
             let (frames, _) = movetext;
             let parent_line = frames.len().saturating_sub(1);
-            let parent_move = frames
-                .last()
-                .and_then(|f| f.moves.len().checked_sub(1));
+            let parent_move = frames.last().and_then(|f| f.moves.len().checked_sub(1));
             frames.push(Frame {
                 parent_line,
                 parent_move,
@@ -316,9 +319,10 @@ pub fn parse_annotated(pgn: &str) -> Result<Vec<AnnotatedGame>, CoreError> {
                 return ControlFlow::Continue(());
             };
             if let Some(parent) = frames.get_mut(frame.parent_line)
-                && let Some(mv) = parent.moves.get_mut(parent_move) {
-                    mv.variations.push(frame.moves);
-                }
+                && let Some(mv) = parent.moves.get_mut(parent_move)
+            {
+                mv.variations.push(frame.moves);
+            }
             ControlFlow::Continue(())
         }
 
@@ -333,7 +337,11 @@ pub fn parse_annotated(pgn: &str) -> Result<Vec<AnnotatedGame>, CoreError> {
             }
             game.start_fen = game.tags.get("FEN").cloned();
             game.result = game.tags.get("Result").cloned();
-            game.moves = frames.into_iter().next().map(|f| f.moves).unwrap_or_default();
+            game.moves = frames
+                .into_iter()
+                .next()
+                .map(|f| f.moves)
+                .unwrap_or_default();
             game
         }
     }
@@ -410,7 +418,9 @@ mod tests {
 
     #[test]
     fn the_common_nags_round_trip_as_glyphs() {
-        let game = parse_annotated("1. e4! e5? 2. Nf3!! 1-0\n").unwrap().remove(0);
+        let game = parse_annotated("1. e4! e5? 2. Nf3!! 1-0\n")
+            .unwrap()
+            .remove(0);
         assert_eq!(game.moves[0].nags, vec!["$1".to_string()]);
         assert_eq!(game.moves[1].nags, vec!["$2".to_string()]);
         assert_eq!(game.moves[2].nags, vec!["$3".to_string()]);
@@ -423,7 +433,9 @@ mod tests {
     fn a_variation_that_starts_before_the_first_move_is_ignored_not_invented() {
         // A stray `(` before any move has nothing to attach to; reading it must
         // not lose the mainline or panic.
-        let game = parse_annotated("1. e4 (1... c5) e5 1-0\n").unwrap().remove(0);
+        let game = parse_annotated("1. e4 (1... c5) e5 1-0\n")
+            .unwrap()
+            .remove(0);
         assert_eq!(game.moves[0].san, "e4");
         assert_eq!(game.moves[1].san, "e5");
         // It attached to e4 as an alternative to e5, which is where PGN puts it.

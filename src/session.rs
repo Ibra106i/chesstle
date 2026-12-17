@@ -27,11 +27,41 @@ impl TimeControl {
     /// The presets offered in the game setup, cheapest first.
     pub const PRESETS: [(&'static str, TimeControl); 6] = [
         ("Untimed", UNTIMED),
-        ("1 + 0", TimeControl { base_ms: 60_000, increment_ms: 0 }),
-        ("3 + 2", TimeControl { base_ms: 180_000, increment_ms: 2_000 }),
-        ("5 + 0", TimeControl { base_ms: 300_000, increment_ms: 0 }),
-        ("10 + 0", TimeControl { base_ms: 600_000, increment_ms: 0 }),
-        ("15 + 10", TimeControl { base_ms: 900_000, increment_ms: 10_000 }),
+        (
+            "1 + 0",
+            TimeControl {
+                base_ms: 60_000,
+                increment_ms: 0,
+            },
+        ),
+        (
+            "3 + 2",
+            TimeControl {
+                base_ms: 180_000,
+                increment_ms: 2_000,
+            },
+        ),
+        (
+            "5 + 0",
+            TimeControl {
+                base_ms: 300_000,
+                increment_ms: 0,
+            },
+        ),
+        (
+            "10 + 0",
+            TimeControl {
+                base_ms: 600_000,
+                increment_ms: 0,
+            },
+        ),
+        (
+            "15 + 10",
+            TimeControl {
+                base_ms: 900_000,
+                increment_ms: 10_000,
+            },
+        ),
     ];
 
     pub fn is_untimed(&self) -> bool {
@@ -276,7 +306,11 @@ pub enum ColourChoice {
 }
 
 impl ColourChoice {
-    pub const ALL: [ColourChoice; 3] = [ColourChoice::White, ColourChoice::Black, ColourChoice::Random];
+    pub const ALL: [ColourChoice; 3] = [
+        ColourChoice::White,
+        ColourChoice::Black,
+        ColourChoice::Random,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -344,8 +378,7 @@ mod colour_serde {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[derive(Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
 pub struct Handicap {
     /// Whose pieces are removed. `None` means no handicap.
     #[serde(with = "colour_serde")]
@@ -355,7 +388,6 @@ pub struct Handicap {
     pub bishops: u8,
     pub knights: u8,
 }
-
 
 impl Handicap {
     /// The one-click preset the bundle calls out by name.
@@ -368,7 +400,8 @@ impl Handicap {
     }
 
     pub fn is_none(&self) -> bool {
-        self.side.is_none() || (!self.queen && self.rooks == 0 && self.bishops == 0 && self.knights == 0)
+        self.side.is_none()
+            || (!self.queen && self.rooks == 0 && self.bishops == 0 && self.knights == 0)
     }
 
     /// Clamp every count to what a back rank actually holds.
@@ -612,7 +645,11 @@ mod tests {
         assert_eq!(SessionEnd::Resigned(Color::Black).result(), "1-0");
         assert_eq!(SessionEnd::Timeout(Color::White).result(), "0-1");
         assert_eq!(SessionEnd::DrawAgreed.result(), "1/2-1/2");
-        assert!(SessionEnd::Timeout(Color::Black).label().contains("lost on time"));
+        assert!(
+            SessionEnd::Timeout(Color::Black)
+                .label()
+                .contains("lost on time")
+        );
     }
 
     #[test]
@@ -669,7 +706,10 @@ mod tests {
             knights: 3,
         };
         let normalised = handicap.normalise();
-        assert_eq!((normalised.rooks, normalised.bishops, normalised.knights), (2, 2, 2));
+        assert_eq!(
+            (normalised.rooks, normalised.bishops, normalised.knights),
+            (2, 2, 2)
+        );
         // King and eight pawns remain on the black side.
         let game = crate::chess_core::Game::from_fen(&handicap.fen()).unwrap();
         assert_eq!(game.board().occupied().count(), 32 - 7);

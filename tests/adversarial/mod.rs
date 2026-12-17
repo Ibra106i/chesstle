@@ -14,25 +14,23 @@ use std::time::{Duration, Instant};
 
 use shakmaty::{Color, Square};
 
-use crate::app::test_support::test_app;
 use crate::app::App;
+use crate::app::test_support::test_app;
 use crate::data::library::InsertOutcome;
 use crate::data::{Db, ReviewInput, ReviewMoveInput};
 use crate::engine::{
-    parse_bestmove, AnalyzeRequest, EngineBinary, EngineEvent, EngineInfo, EngineManager,
-    EngineMode, EngineOptions, EngineRole, Score, SearchInfo,
+    AnalyzeRequest, EngineBinary, EngineEvent, EngineInfo, EngineManager, EngineMode,
+    EngineOptions, EngineRole, Score, SearchInfo, parse_bestmove,
 };
 use crate::import::http::testing::FakeTransport;
-use crate::import::http::{get_with_retry, HttpResponse, RetryPolicy, Transport};
+use crate::import::http::{HttpResponse, RetryPolicy, Transport, get_with_retry};
 use crate::import::lichess::StreamFormat;
-use crate::import::sync::{sync_account, AccountTarget, SyncConfig};
-use crate::import::{
-    Cancel, ImportError, ImportedGame, Platform, SyncProgress, TimeClass,
-};
+use crate::import::sync::{AccountTarget, SyncConfig, sync_account};
+use crate::import::{Cancel, ImportError, ImportedGame, Platform, SyncProgress, TimeClass};
 use crate::review::pipeline::{ReviewConfig, ReviewRun, RunState};
-use crate::review::queue::{fake_info, QueueAction, QueueRunner};
+use crate::review::queue::{QueueAction, QueueRunner, fake_info};
 use crate::ui::screens::game_review::ReviewView;
-use crate::ui::screens::live_game::{test_support as live, LiveGameState};
+use crate::ui::screens::live_game::{LiveGameState, test_support as live};
 
 // ---------------------------------------------------------------------------
 // Shared fixtures
@@ -182,7 +180,11 @@ fn drive_review(run: &mut ReviewRun, scores: &[Score], depth: u32) {
                 depth,
                 multipv: slot + 1,
                 score: Some(*score),
-                pv: vec![if slot == 0 { "e2e4".into() } else { "d2d4".into() }],
+                pv: vec![if slot == 0 {
+                    "e2e4".into()
+                } else {
+                    "d2d4".into()
+                }],
                 ..SearchInfo::default()
             };
             if slot > 0 {
@@ -431,12 +433,19 @@ fn a_killed_engine_is_detected_recovered_and_serves_the_next_search() {
     };
 
     assert!(
-        wait_for(&mut manager, Instant::now() + Duration::from_secs(20), "ready"),
+        wait_for(
+            &mut manager,
+            Instant::now() + Duration::from_secs(20),
+            "ready"
+        ),
         "engine handshake did not finish"
     );
 
     let request = {
-        let mut req = AnalyzeRequest::new(0, "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
+        let mut req = AnalyzeRequest::new(
+            0,
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        );
         req.movetime_ms = Some(10_000);
         req
     };
@@ -453,9 +462,11 @@ fn a_killed_engine_is_detected_recovered_and_serves_the_next_search() {
         }
         if let Ok(mut sys) = sysinfo::System::new_all() {
             sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-            if let Some(process) = sys.processes().values().find(|p| {
-                p.exe().is_some_and(|exe| exe == unique.as_path())
-            }) {
+            if let Some(process) = sys
+                .processes()
+                .values()
+                .find(|p| p.exe().is_some_and(|exe| exe == unique.as_path()))
+            {
                 child = Some(process.pid());
             }
         }
@@ -474,16 +485,27 @@ fn a_killed_engine_is_detected_recovered_and_serves_the_next_search() {
     );
 
     assert!(
-        wait_for(&mut manager, Instant::now() + Duration::from_secs(10), "crashed"),
+        wait_for(
+            &mut manager,
+            Instant::now() + Duration::from_secs(10),
+            "crashed"
+        ),
         "worker did not report the killed process"
     );
     assert!(
-        wait_for(&mut manager, Instant::now() + Duration::from_secs(20), "recovered"),
+        wait_for(
+            &mut manager,
+            Instant::now() + Duration::from_secs(20),
+            "recovered"
+        ),
         "worker did not recover after the crash"
     );
 
     let second_request = {
-        let mut req = AnalyzeRequest::new(0, "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
+        let mut req = AnalyzeRequest::new(
+            0,
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        );
         req.depth = Some(8);
         req
     };
@@ -496,10 +518,11 @@ fn a_killed_engine_is_detected_recovered_and_serves_the_next_search() {
     while Instant::now() < deadline && !got_reply {
         for event in manager.poll() {
             if let EngineEvent::BestMove { id, mv, .. } = event
-                && id == second {
-                    assert!(!mv.is_empty());
-                    got_reply = true;
-                }
+                && id == second
+            {
+                assert!(!mv.is_empty());
+                got_reply = true;
+            }
         }
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -610,9 +633,10 @@ fn new_game_followed_immediately_by_analyze_waits_for_readyok() {
     while Instant::now() < deadline && !replied {
         for event in manager.poll() {
             if let EngineEvent::BestMove { id: got, .. } = event
-                && got == id {
-                    replied = true;
-                }
+                && got == id
+            {
+                replied = true;
+            }
         }
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -782,7 +806,9 @@ fn mate_scores_convert_to_exact_one_and_zero_and_stalemate_is_settled_by_rules()
     let mut stale = ReviewRun::from_pgn(10, stale_pgn, ReviewConfig::default()).unwrap();
     assert_eq!(stale.positions(), 2);
     stale.attach_engine(stockfish_info());
-    stale.next_request().expect("the first position is searched");
+    stale
+        .next_request()
+        .expect("the first position is searched");
     stale.began(77);
     let mut info = SearchInfo {
         depth: 18,
@@ -869,12 +895,13 @@ impl BufRead for GeneratedStream {
     fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
         if self.pos >= self.buf.len() {
             if let Some(limit) = self.fail_after_games
-                && self.generated >= limit {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::ConnectionReset,
-                        "simulated stream cut",
-                    ));
-                }
+                && self.generated >= limit
+            {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::ConnectionReset,
+                    "simulated stream cut",
+                ));
+            }
             if self.next >= self.total {
                 self.buf.clear();
                 self.pos = 0;
@@ -901,11 +928,7 @@ struct StreamTransport {
 }
 
 impl Transport for StreamTransport {
-    fn get(
-        &self,
-        _url: &str,
-        _headers: &[(&str, String)],
-    ) -> Result<HttpResponse, ImportError> {
+    fn get(&self, _url: &str, _headers: &[(&str, String)]) -> Result<HttpResponse, ImportError> {
         Ok(HttpResponse {
             status: 200,
             retry_after: None,
@@ -922,7 +945,9 @@ impl Transport for StreamTransport {
 fn lichess_stream_cut_midway_keeps_stored_games_and_marks_the_run_failed() {
     let db = Db::open_in_memory().unwrap();
     let profile = db.create_profile("Player", "").unwrap();
-    let account = db.link_account(profile, Platform::Lichess, "Player").unwrap();
+    let account = db
+        .link_account(profile, Platform::Lichess, "Player")
+        .unwrap();
     let transport = StreamTransport {
         total: 3,
         fail_after: Some(1),
@@ -984,7 +1009,9 @@ fn lichess_stream_cut_midway_keeps_stored_games_and_marks_the_run_failed() {
 fn cancelled_sync_keeps_stored_games_and_does_not_advance_the_cursor() {
     let db = Db::open_in_memory().unwrap();
     let profile = db.create_profile("Player", "").unwrap();
-    let account = db.link_account(profile, Platform::Lichess, "Player").unwrap();
+    let account = db
+        .link_account(profile, Platform::Lichess, "Player")
+        .unwrap();
     let transport = FakeTransport::new();
     transport.ok(format!(
         "{}\n{}\n",
@@ -1001,8 +1028,8 @@ fn cancelled_sync_keeps_stored_games_and_does_not_advance_the_cursor() {
             cancel_cb.cancel();
         }
     };
-    let err = sync_account(&db, profile, &config, &transport, &cancel, &mut on_progress)
-        .unwrap_err();
+    let err =
+        sync_account(&db, profile, &config, &transport, &cancel, &mut on_progress).unwrap_err();
     assert_eq!(err, ImportError::Cancelled);
     assert_eq!(
         db.account_game_count(account).unwrap(),
@@ -1027,11 +1054,7 @@ struct CountingRateLimit {
 }
 
 impl Transport for CountingRateLimit {
-    fn get(
-        &self,
-        _url: &str,
-        _headers: &[(&str, String)],
-    ) -> Result<HttpResponse, ImportError> {
+    fn get(&self, _url: &str, _headers: &[(&str, String)]) -> Result<HttpResponse, ImportError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         Ok(HttpResponse {
             status: 429,
@@ -1112,7 +1135,9 @@ fn rate_limit_backoff_is_bounded_and_cancellable() {
 fn chesscom_truncated_month_is_not_marked_done_and_keeps_the_good_game() {
     let db = Db::open_in_memory().unwrap();
     let profile = db.create_profile("Player", "").unwrap();
-    let account = db.link_account(profile, Platform::ChessCom, "Player").unwrap();
+    let account = db
+        .link_account(profile, Platform::ChessCom, "Player")
+        .unwrap();
     let transport = FakeTransport::new();
     transport.ok(r#"{"archives":["https://api.chess.com/pub/player/Player/games/2024/03"]}"#);
     let first = chesscom_game("https://www.chess.com/game/live/1");
@@ -1138,13 +1163,15 @@ fn chesscom_truncated_month_is_not_marked_done_and_keeps_the_good_game() {
         "a truncated month is an error, got {err:?}"
     );
     assert_eq!(db.account_game_count(account).unwrap(), 1);
-    assert!(db.game_pgn(profile, {
-        db.conn()
-            .query_row("SELECT id FROM games LIMIT 1", [], |r| r.get(0))
-            .unwrap()
-    })
-    .unwrap()
-    .is_some());
+    assert!(
+        db.game_pgn(profile, {
+            db.conn()
+                .query_row("SELECT id FROM games LIMIT 1", [], |r| r.get(0))
+                .unwrap()
+        })
+        .unwrap()
+        .is_some()
+    );
     let run = &db.sync_runs(profile, 5).unwrap()[0];
     assert_eq!(run.status, "failed", "a truncated month must fail the run");
     assert!(run.error.is_some());
@@ -1233,7 +1260,9 @@ fn profiles_cannot_read_each_others_reviews_ratings_or_queue() {
     let mut db = Db::open_in_memory().unwrap();
     let profile_a = db.create_profile("Alice", "").unwrap();
     let profile_b = db.create_profile("Bob", "").unwrap();
-    let account = db.link_account(profile_a, Platform::Lichess, "Alice").unwrap();
+    let account = db
+        .link_account(profile_a, Platform::Lichess, "Alice")
+        .unwrap();
     let game_id = match db
         .insert_imported_game(
             profile_a,
@@ -1281,7 +1310,10 @@ fn profiles_cannot_read_each_others_reviews_ratings_or_queue() {
 
     // Profile A sees its own data.
     assert!(db.latest_review(profile_a, game_id).unwrap().is_some());
-    assert!(db.reviewed_at(profile_a, game_id, "adversarial-hash").unwrap());
+    assert!(
+        db.reviewed_at(profile_a, game_id, "adversarial-hash")
+            .unwrap()
+    );
     assert_eq!(db.review_moves(profile_a, review_id).unwrap().len(), 1);
     assert_eq!(
         db.latest_ratings(profile_a, account).unwrap(),
@@ -1297,7 +1329,8 @@ fn profiles_cannot_read_each_others_reviews_ratings_or_queue() {
         "profile B read profile A's review by game id"
     );
     assert!(
-        !db.reviewed_at(profile_b, game_id, "adversarial-hash").unwrap(),
+        !db.reviewed_at(profile_b, game_id, "adversarial-hash")
+            .unwrap(),
         "profile B saw profile A's reviewed marker"
     );
     assert!(
@@ -1309,18 +1342,22 @@ fn profiles_cannot_read_each_others_reviews_ratings_or_queue() {
         "profile B read profile A's account ratings"
     );
     assert!(
-        db.save_review(profile_b, game_id, &ReviewInput {
-            engine_name: "Stockfish",
-            engine_version: "19",
-            nnue: None,
-            settings_hash: "adversarial-hash",
-            accuracy_white: None,
-            accuracy_black: None,
-            depth: None,
-            thresholds: None,
-            accuracy_config: None,
-            moves: Vec::new(),
-        })
+        db.save_review(
+            profile_b,
+            game_id,
+            &ReviewInput {
+                engine_name: "Stockfish",
+                engine_version: "19",
+                nnue: None,
+                settings_hash: "adversarial-hash",
+                accuracy_white: None,
+                accuracy_black: None,
+                depth: None,
+                thresholds: None,
+                accuracy_config: None,
+                moves: Vec::new(),
+            }
+        )
         .is_err(),
         "profile B cannot store a review on profile A's game"
     );
@@ -1374,7 +1411,9 @@ fn ten_thousand_streamed_games_import_with_flat_memory() {
     }
     let db = Db::open(&base).unwrap();
     let profile = db.create_profile("Player", "").unwrap();
-    let account = db.link_account(profile, Platform::Lichess, "Player").unwrap();
+    let account = db
+        .link_account(profile, Platform::Lichess, "Player")
+        .unwrap();
     let transport = StreamTransport {
         total: 10_000,
         fail_after: None,

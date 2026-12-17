@@ -114,9 +114,7 @@ pub fn tripped(what: &str) {
     // Outside a frame pass (for example a direct call in a debug test) there
     // is no guard drop to defer to, so report through the panic immediately
     // when the sweep asked for it.
-    if UI_DEPTH.with(|depth| depth.get()) == 0
-        && std::env::var_os("CT_UI_GUARD_PANIC").is_some()
-    {
+    if UI_DEPTH.with(|depth| depth.get()) == 0 && std::env::var_os("CT_UI_GUARD_PANIC").is_some() {
         let message = VIOLATION.with(|slot| slot.borrow_mut().take());
         if let Some(message) = message {
             panic!("{message}");

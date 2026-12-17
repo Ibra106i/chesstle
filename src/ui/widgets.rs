@@ -6,7 +6,7 @@
 //! restrained.
 
 use egui::{
-    pos2, vec2, Align2, Color32, CornerRadius, FontId, Response, RichText, Sense, Stroke, Ui,
+    Align2, Color32, CornerRadius, FontId, Response, RichText, Sense, Stroke, Ui, pos2, vec2,
 };
 
 use crate::assets::fonts;
@@ -95,7 +95,11 @@ fn button_frame(
     let pressed = response.is_pointer_button_down_on();
     match kind {
         ButtonKind::Primary => {
-            let fill = if pressed { theme.accent_deep.c() } else { theme.accent.c() };
+            let fill = if pressed {
+                theme.accent_deep.c()
+            } else {
+                theme.accent.c()
+            };
             p.rect_filled(rect, cr, fill);
             if hovered {
                 p.rect_filled(rect, cr, theme.text.with_alpha(18));
@@ -115,16 +119,34 @@ fn button_frame(
             if pressed {
                 p.rect_filled(rect, cr, theme.accent.with_alpha(44));
             }
-            p.rect_stroke(rect, cr, Stroke::new(1.0, theme.glass_border.c()), egui::StrokeKind::Inside);
+            p.rect_stroke(
+                rect,
+                cr,
+                Stroke::new(1.0, theme.glass_border.c()),
+                egui::StrokeKind::Inside,
+            );
         }
         ButtonKind::Ghost => {
             if hovered || pressed {
-                p.rect_filled(rect, cr, theme.text.with_alpha(if pressed { 20 } else { 12 }));
+                p.rect_filled(
+                    rect,
+                    cr,
+                    theme.text.with_alpha(if pressed { 20 } else { 12 }),
+                );
             }
         }
         ButtonKind::Danger => {
-            p.rect_filled(rect, cr, theme.bad.with_alpha(if pressed { 60 } else { 34 }));
-            p.rect_stroke(rect, cr, Stroke::new(1.0, theme.bad.with_alpha(160)), egui::StrokeKind::Inside);
+            p.rect_filled(
+                rect,
+                cr,
+                theme.bad.with_alpha(if pressed { 60 } else { 34 }),
+            );
+            p.rect_stroke(
+                rect,
+                cr,
+                Stroke::new(1.0, theme.bad.with_alpha(160)),
+                egui::StrokeKind::Inside,
+            );
         }
     }
     cr
@@ -151,7 +173,8 @@ pub fn button(ui: &mut Ui, theme: &Theme, label: &str, kind: ButtonKind) -> Resp
     let size = galley.size() + pad * 2.0;
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let cr = button_frame(ui, theme, rect, &response, kind);
-    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, text_colour);
+    ui.painter()
+        .galley(rect.center() - galley.size() / 2.0, galley, text_colour);
     if response.has_focus() {
         focus_outline(ui, theme, rect, cr.nw);
     }
@@ -163,14 +186,11 @@ pub fn button(ui: &mut Ui, theme: &Theme, label: &str, kind: ButtonKind) -> Resp
 pub fn disabled_button(ui: &mut Ui, theme: &Theme, label: &str) -> Response {
     let font = fonts::heading(13.0);
     let colour = theme.text_dim.c().gamma_multiply(0.7);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), font, colour);
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font, colour);
     let size = galley.size() + vec2(30.0, 18.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
     let cr = CornerRadius::same(6);
-    ui.painter()
-        .rect_filled(rect, cr, theme.text.with_alpha(8));
+    ui.painter().rect_filled(rect, cr, theme.text.with_alpha(8));
     ui.painter().rect_stroke(
         rect,
         cr,
@@ -210,7 +230,10 @@ pub fn button_with_icon(
     );
     crate::assets::icons::paint(ui, icon, icon_rect, text_colour);
     ui.painter().galley(
-        egui::pos2(left + icon_px + gap, rect.center().y - galley.size().y / 2.0),
+        egui::pos2(
+            left + icon_px + gap,
+            rect.center().y - galley.size().y / 2.0,
+        ),
         galley,
         text_colour,
     );
@@ -400,7 +423,8 @@ pub fn toggle(ui: &mut Ui, theme: &Theme, on: &mut bool, label: &str) -> Respons
     if response.clicked() {
         *on = !*on;
     }
-    let track = egui::Rect::from_center_size(pos2(rect.right() - 24.0, rect.center().y), vec2(40.0, 22.0));
+    let track =
+        egui::Rect::from_center_size(pos2(rect.right() - 24.0, rect.center().y), vec2(40.0, 22.0));
     ui.painter().text(
         pos2(rect.left(), rect.center().y),
         Align2::LEFT_CENTER,
@@ -414,7 +438,8 @@ pub fn toggle(ui: &mut Ui, theme: &Theme, on: &mut bool, label: &str) -> Respons
         theme.text.with_alpha(28)
     };
     // Toggle capsules are the one rounded-pill exception.
-    ui.painter().rect_filled(track, CornerRadius::same(11), fill); // lint-allow: toggle capsule
+    ui.painter()
+        .rect_filled(track, CornerRadius::same(11), fill); // lint-allow: toggle capsule
     let knob_x = if *on {
         track.right() - 11.0
     } else {
@@ -450,7 +475,13 @@ pub fn divider(ui: &mut Ui, theme: &Theme) {
 /// The stock text edit sits on egui's own background, which reads as a hole in
 /// the royal-black panels; this paints our own fill, hairline and focus ring.
 /// `secret` masks the text, for an API token.
-pub fn text_field(ui: &mut Ui, theme: &Theme, value: &mut String, hint: &str, secret: bool) -> Response {
+pub fn text_field(
+    ui: &mut Ui,
+    theme: &Theme,
+    value: &mut String,
+    hint: &str,
+    secret: bool,
+) -> Response {
     let width = ui.available_width();
     text_field_sized(ui, theme, value, hint, secret, width)
 }
@@ -502,11 +533,8 @@ fn text_field_sized_inner(
     // typed text and the hint, leaving an apparently empty field.
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let corner = CornerRadius::same(8);
-    ui.painter().rect_filled(
-        rect,
-        corner,
-        theme.bg.c().gamma_multiply(1.5),
-    );
+    ui.painter()
+        .rect_filled(rect, corner, theme.bg.c().gamma_multiply(1.5));
     ui.painter().rect_stroke(
         rect,
         corner,
@@ -560,11 +588,8 @@ pub fn text_area(
     let height = row_height * rows as f32 + margin.sum().y;
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let corner = CornerRadius::same(8);
-    ui.painter().rect_filled(
-        rect,
-        corner,
-        theme.bg.c().gamma_multiply(1.5),
-    );
+    ui.painter()
+        .rect_filled(rect, corner, theme.bg.c().gamma_multiply(1.5));
     ui.painter().rect_stroke(
         rect,
         corner,
@@ -608,9 +633,7 @@ pub fn text_button(
     colour: Color32,
     active: bool,
 ) -> Response {
-    let galley = ui
-        .painter()
-        .layout_no_wrap(text.to_owned(), font, colour);
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), font, colour);
     let size = galley.size() + vec2(12.0, 6.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     if response.hovered() {
@@ -641,18 +664,12 @@ pub fn progress(ui: &mut Ui, theme: &Theme, fraction: f32, height: f32) {
     let w = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(w, height), Sense::hover());
     let f = fraction.clamp(0.0, 1.0);
-    ui.painter().rect_filled(
-        rect,
-        CornerRadius::same(2),
-        theme.text.with_alpha(18),
-    );
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(2), theme.text.with_alpha(18));
     if f > 0.0 {
         let filled = egui::Rect::from_min_size(rect.min, vec2(rect.width() * f, height));
-        ui.painter().rect_filled(
-            filled,
-            CornerRadius::same(2),
-            theme.text_dim.c(),
-        );
+        ui.painter()
+            .rect_filled(filled, CornerRadius::same(2), theme.text_dim.c());
     }
 }
 
@@ -675,11 +692,9 @@ pub fn slider(
     let (lo, hi) = (*range.start(), *range.end());
     let span = (hi - lo).max(f32::EPSILON);
 
-    let readout_galley = ui.painter().layout_no_wrap(
-        readout.to_owned(),
-        fonts::mono(11.0),
-        theme.text.c(),
-    );
+    let readout_galley =
+        ui.painter()
+            .layout_no_wrap(readout.to_owned(), fonts::mono(11.0), theme.text.c());
     let readout_w = readout_galley.size().x;
 
     let height = 26.0;
@@ -687,20 +702,21 @@ pub fn slider(
     let (rect, mut response) = ui.allocate_exact_size(vec2(width, height), Sense::click_and_drag());
 
     if (response.dragged() || response.clicked())
-        && let Some(pos) = response.interact_pointer_pos() {
-            let track_left = rect.left() + 4.0;
-            let track_right = rect.right() - readout_w - 12.0;
-            let t = ((pos.x - track_left) / (track_right - track_left).max(1.0)).clamp(0.0, 1.0);
-            let mut next = lo + t * span;
-            if step > 0.0 {
-                next = ((next - lo) / step).round() * step + lo;
-            }
-            next = next.clamp(lo, hi);
-            if (next - *value).abs() > f32::EPSILON {
-                *value = next;
-                response.mark_changed();
-            }
+        && let Some(pos) = response.interact_pointer_pos()
+    {
+        let track_left = rect.left() + 4.0;
+        let track_right = rect.right() - readout_w - 12.0;
+        let t = ((pos.x - track_left) / (track_right - track_left).max(1.0)).clamp(0.0, 1.0);
+        let mut next = lo + t * span;
+        if step > 0.0 {
+            next = ((next - lo) / step).round() * step + lo;
         }
+        next = next.clamp(lo, hi);
+        if (next - *value).abs() > f32::EPSILON {
+            *value = next;
+            response.mark_changed();
+        }
+    }
 
     let t = ((*value - lo) / span).clamp(0.0, 1.0);
     let track_left = rect.left() + 4.0;
@@ -724,11 +740,7 @@ pub fn slider(
     }
 
     let radius = 6.0;
-    p.circle_filled(
-        egui::pos2(handle_x, center_y),
-        radius,
-        theme.accent.c(),
-    );
+    p.circle_filled(egui::pos2(handle_x, center_y), radius, theme.accent.c());
     p.circle_stroke(
         egui::pos2(handle_x, center_y),
         radius,
@@ -775,12 +787,18 @@ mod tests {
             .iter()
             .any(|clipped| shape_contains_mesh(&clipped.shape));
         out.drop_without_applying_deltas();
-        assert!(!has_mesh, "widgets must paint flat fills, never gradient meshes");
+        assert!(
+            !has_mesh,
+            "widgets must paint flat fills, never gradient meshes"
+        );
         let a = glass_fill(&theme);
         let b = glass_fill(&theme);
         assert_eq!(a, b, "the glass fill is one flat colour");
         assert!(a.a() >= 100, "restrained glass stays readable");
-        assert!(a.a() <= 150, "restrained glass never becomes an opaque or heavy card");
+        assert!(
+            a.a() <= 150,
+            "restrained glass never becomes an opaque or heavy card"
+        );
     }
 
     #[test]
@@ -793,14 +811,7 @@ mod tests {
         let out = ctx.run_ui(Default::default(), |ui| {
             let resp = text_area(ui, &theme, &mut value, 4, fonts::mono(11.0), 200.0);
             area_rect = resp.rect;
-            let resp = text_button(
-                ui,
-                &theme,
-                "e4",
-                fonts::mono(11.0),
-                theme.text.c(),
-                true,
-            );
+            let resp = text_button(ui, &theme, "e4", fonts::mono(11.0), theme.text.c(), true);
             button_rect = resp.rect;
         });
         out.drop_without_applying_deltas();

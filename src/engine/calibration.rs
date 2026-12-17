@@ -8,17 +8,17 @@
 //! the board. It reports progress through a channel and stops when the caller
 //! sets the cancel flag.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use shakmaty::Color;
 
 use crate::chess_core::{self, Game, GameEnd};
-use crate::data::ratings::RatingPoint;
 use crate::data::RatingCurve;
+use crate::data::ratings::RatingPoint;
 
 use super::manager::{EngineManager, EngineMode, EngineRole};
 use super::{
@@ -196,11 +196,7 @@ pub const MAX_MARGIN_FOR_MEASUREMENT: f64 = 350.0;
 /// The Elo a score implies against an opponent at `opponent_anchor`, with the
 /// evidence bar applied. A clean sweep or a sample that is too small or too
 /// noisy returns `None`: that is a bound, not a measurement.
-pub fn measurement_at(
-    result: &PairingResult,
-    opponent_anchor: u32,
-    z: f64,
-) -> Option<(u32, f64)> {
+pub fn measurement_at(result: &PairingResult, opponent_anchor: u32, z: f64) -> Option<(u32, f64)> {
     if result.played() < MIN_GAMES_FOR_MEASUREMENT {
         return None;
     }
@@ -355,11 +351,8 @@ fn run(
     tested_blunder: f32,
     opponent_blunder: f32,
 ) -> Result<CalibrationReport, String> {
-    let mut manager = EngineManager::start(
-        Some(binary),
-        EngineMode::Split,
-        EngineOptions::opponent(32),
-    );
+    let mut manager =
+        EngineManager::start(Some(binary), EngineMode::Split, EngineOptions::opponent(32));
 
     // Wait for both processes to identify themselves.
     let deadline = Instant::now() + Duration::from_secs(20);
@@ -391,13 +384,7 @@ fn run(
         Some((min, _)) => min.clamp(0, u32::MAX as i64) as u32,
         None => config.tested_reference.max(config.opponent_reference) + 400,
     };
-    let tested = StrengthPlan::for_bot(
-        config.tested_reference,
-        tested_blunder,
-        range,
-        floor,
-        32,
-    );
+    let tested = StrengthPlan::for_bot(config.tested_reference, tested_blunder, range, floor, 32);
     let opponent = StrengthPlan::for_bot(
         config.opponent_reference,
         opponent_blunder,
@@ -431,20 +418,37 @@ fn run(
             if cancel.load(Ordering::Relaxed) {
                 return Err("cancelled".into());
             }
-            let plan = if game.turn() == Color::White { white } else { black };
+            let plan = if game.turn() == Color::White {
+                white
+            } else {
+                black
+            };
             let role = if game.turn() == Color::White {
                 EngineRole::Opponent
             } else {
                 EngineRole::Coach
             };
-            let mv = best_move(&mut manager, role, plan, &game, config.move_ms, &mut rng, cancel)?;
-            game.play_uci(&mv).map_err(|e| format!("engine move {mv}: {e}"))?;
+            let mv = best_move(
+                &mut manager,
+                role,
+                plan,
+                &game,
+                config.move_ms,
+                &mut rng,
+                cancel,
+            )?;
+            game.play_uci(&mv)
+                .map_err(|e| format!("engine move {mv}: {e}"))?;
             plies += 1;
         }
 
         let outcome = match game.end() {
             Some(GameEnd::Checkmate { winner }) => {
-                let tested_colour = if tested_white { Color::White } else { Color::Black };
+                let tested_colour = if tested_white {
+                    Color::White
+                } else {
+                    Color::Black
+                };
                 if winner == tested_colour {
                     Outcome::Win
                 } else {
@@ -521,7 +525,9 @@ fn best_move(
     request.movetime_ms = Some(if plan.is_weakened() {
         // The gauntlet's own budget is shorter than a live game's.
         let factor = move_ms as f32 / plan.move_ms as f32;
-        (plan.think_time(rng) as f32 * factor).round().clamp(20.0, 60_000.0) as u64
+        (plan.think_time(rng) as f32 * factor)
+            .round()
+            .clamp(20.0, 60_000.0) as u64
     } else {
         move_ms
     });
@@ -618,8 +624,20 @@ mod tests {
 
     #[test]
     fn confidence_narrows_with_more_games_and_is_reported() {
-        let small = PairingResult { games: 10, wins: 6, draws: 1, losses: 3, unfinished: 1 };
-        let large = PairingResult { games: 200, wins: 120, draws: 20, losses: 60, unfinished: 0 };
+        let small = PairingResult {
+            games: 10,
+            wins: 6,
+            draws: 1,
+            losses: 3,
+            unfinished: 1,
+        };
+        let large = PairingResult {
+            games: 200,
+            wins: 120,
+            draws: 20,
+            losses: 60,
+            unfinished: 0,
+        };
         let z = z_for_confidence(0.95);
         let small_margin = margin_at(&small, z);
         let large_margin = margin_at(&large, z);
@@ -628,19 +646,43 @@ mod tests {
         assert!(large_margin < 60.0, "large margin {large_margin}");
 
         // One game carries no interval at all.
-        let single = PairingResult { games: 1, wins: 1, draws: 0, losses: 0, unfinished: 0 };
+        let single = PairingResult {
+            games: 1,
+            wins: 1,
+            draws: 0,
+            losses: 0,
+            unfinished: 0,
+        };
         assert!(!margin_at(&single, z).is_finite());
     }
 
     #[test]
     fn a_small_or_one_sided_sample_does_not_move_the_map() {
-        let small = PairingResult { games: 4, wins: 3, draws: 0, losses: 1, unfinished: 0 };
+        let small = PairingResult {
+            games: 4,
+            wins: 3,
+            draws: 0,
+            losses: 1,
+            unfinished: 0,
+        };
         assert!(measurement_at(&small, 1200, z_for_confidence(0.95)).is_none());
 
-        let sweep = PairingResult { games: 20, wins: 20, draws: 0, losses: 0, unfinished: 0 };
+        let sweep = PairingResult {
+            games: 20,
+            wins: 20,
+            draws: 0,
+            losses: 0,
+            unfinished: 0,
+        };
         assert!(measurement_at(&sweep, 1200, z_for_confidence(0.95)).is_none());
 
-        let real = PairingResult { games: 20, wins: 12, draws: 3, losses: 5, unfinished: 1 };
+        let real = PairingResult {
+            games: 20,
+            wins: 12,
+            draws: 3,
+            losses: 5,
+            unfinished: 1,
+        };
         let (elo, margin) =
             measurement_at(&real, 1200, z_for_confidence(0.95)).expect("a usable estimate");
         assert!(elo > 1200 && elo < 1500, "elo {elo}");
@@ -654,7 +696,11 @@ mod tests {
         result.add(Outcome::Unfinished);
         result.add(Outcome::Loss);
         assert_eq!(result.games, 3);
-        assert_eq!(result.played(), 2, "unfinished games do not enter the score");
+        assert_eq!(
+            result.played(),
+            2,
+            "unfinished games do not enter the score"
+        );
         // The score and its complement are derived, not stored.
         assert!((result.score() - 0.5).abs() < 1e-9);
     }
@@ -663,13 +709,29 @@ mod tests {
     fn a_report_round_trips_through_json() {
         let report = CalibrationReport {
             config: GauntletConfig::default(),
-            result: PairingResult { games: 12, wins: 7, draws: 2, losses: 3, unfinished: 0 },
+            result: PairingResult {
+                games: 12,
+                wins: 7,
+                draws: 2,
+                losses: 3,
+                unfinished: 0,
+            },
             measured_elo: Some(1430),
             margin: Some(120.0),
             opponent_anchor: 1320,
             before: vec![
-                RatingPoint { stockfish: 800, chesscom: 850, fide: 800, calibrated: false },
-                RatingPoint { stockfish: 1200, chesscom: 1300, fide: 1250, calibrated: false },
+                RatingPoint {
+                    stockfish: 800,
+                    chesscom: 850,
+                    fide: 800,
+                    calibrated: false,
+                },
+                RatingPoint {
+                    stockfish: 1200,
+                    chesscom: 1300,
+                    fide: 1250,
+                    calibrated: false,
+                },
             ],
             note: "test".into(),
         };
@@ -730,7 +792,12 @@ mod tests {
     fn applying_a_report_moves_the_ladder_and_keeps_the_reference() {
         let db = test_db();
         let profile = db.profiles().unwrap()[0].id;
-        let before = db.ladder().unwrap().into_iter().find(|b| b.name == "Pawn Sprout").unwrap();
+        let before = db
+            .ladder()
+            .unwrap()
+            .into_iter()
+            .find(|b| b.name == "Pawn Sprout")
+            .unwrap();
         assert!(!before.measured(), "the shipped bot starts provisional");
         let reference = before.reference_elo;
 
@@ -742,10 +809,16 @@ mod tests {
         let point = applied.point.expect("the map gained a point");
         assert_eq!(point.stockfish, 912);
         assert!(point.calibrated);
-        assert_eq!(point.chesscom, db.rating_map().unwrap().chesscom_at(912).unwrap());
+        assert_eq!(
+            point.chesscom,
+            db.rating_map().unwrap().chesscom_at(912).unwrap()
+        );
 
         let after = db.bot(before.id, profile).unwrap().unwrap();
-        assert_eq!(after.reference_elo, reference, "the engine setting is untouched");
+        assert_eq!(
+            after.reference_elo, reference,
+            "the engine setting is untouched"
+        );
         assert_eq!(after.measured_elo, Some(912));
         assert_eq!(after.measured_games, 16);
         assert_eq!(after.display_elo(), 912);
@@ -788,7 +861,11 @@ mod tests {
         let row = db.bot(bot, profile).unwrap().unwrap();
         assert_eq!(row.reference_elo, reference);
         assert_eq!(row.measured_elo, None);
-        assert!(db.calibration_runs(profile, 5).unwrap()[0].result_json.is_some());
+        assert!(
+            db.calibration_runs(profile, 5).unwrap()[0]
+                .result_json
+                .is_some()
+        );
 
         // A measurement for a bot that does not exist moves no map point.
         let run = db.start_calibration_run(profile).unwrap();
@@ -797,23 +874,45 @@ mod tests {
         assert!(!applied.bot_updated);
         assert!(applied.point.is_none());
         assert!(db.rating_curve().unwrap().chesscom_at(1500).is_some());
-        assert_eq!(db.calibrated_point_count().unwrap(), 0, "no calibrated point was invented");
+        assert_eq!(
+            db.calibrated_point_count().unwrap(),
+            0,
+            "no calibrated point was invented"
+        );
     }
 
     #[test]
     fn a_stricter_confidence_setting_widens_the_interval() {
-        let result = PairingResult { games: 10, wins: 6, draws: 1, losses: 3, unfinished: 0 };
+        let result = PairingResult {
+            games: 10,
+            wins: 6,
+            draws: 1,
+            losses: 3,
+            unfinished: 0,
+        };
         let loose = margin_at(&result, z_for_confidence(0.90));
         let normal = margin_at(&result, z_for_confidence(0.95));
         let strict = margin_at(&result, z_for_confidence(0.99));
-        assert!(loose < normal && normal < strict, "{loose} {normal} {strict}");
+        assert!(
+            loose < normal && normal < strict,
+            "{loose} {normal} {strict}"
+        );
         assert!((normal - margin_at(&result, 1.96)).abs() < 1.0);
         assert!(z_for_confidence(0.95) > z_for_confidence(0.90));
 
         // The same sample can clear one bar and miss a stricter one.
-        let borderline = PairingResult { games: 12, wins: 8, draws: 1, losses: 3, unfinished: 0 };
+        let borderline = PairingResult {
+            games: 12,
+            wins: 8,
+            draws: 1,
+            losses: 3,
+            unfinished: 0,
+        };
         assert!((loose..strict).contains(&margin_at(&borderline, z_for_confidence(0.95))));
-        assert!(margin_at(&borderline, z_for_confidence(0.99)) > margin_at(&borderline, z_for_confidence(0.90)));
+        assert!(
+            margin_at(&borderline, z_for_confidence(0.99))
+                > margin_at(&borderline, z_for_confidence(0.90))
+        );
     }
 
     /// Ordering check against a real engine; skips itself when Stockfish is

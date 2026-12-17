@@ -53,19 +53,21 @@ impl WorkerPool {
             let rx = Arc::clone(&rx);
             let spawned = thread::Builder::new()
                 .name(format!("ct-io-{i}"))
-                .spawn(move || loop {
-                    // The lock is held only while receiving; the job itself
-                    // runs unlocked so every worker can be busy at once.
-                    let next = {
-                        let guard = match rx.lock() {
-                            Ok(g) => g,
-                            Err(_) => break,
+                .spawn(move || {
+                    loop {
+                        // The lock is held only while receiving; the job itself
+                        // runs unlocked so every worker can be busy at once.
+                        let next = {
+                            let guard = match rx.lock() {
+                                Ok(g) => g,
+                                Err(_) => break,
+                            };
+                            guard.recv()
                         };
-                        guard.recv()
-                    };
-                    match next {
-                        Ok(job) => job(),
-                        Err(_) => break,
+                        match next {
+                            Ok(job) => job(),
+                            Err(_) => break,
+                        }
                     }
                 });
             if spawned.is_err() {

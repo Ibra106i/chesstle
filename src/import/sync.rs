@@ -307,8 +307,7 @@ fn lichess_sync(
                 }
                 progress.seen = outcome.seen;
                 progress.added = outcome.added;
-                progress.skipped =
-                    outcome.duplicates + outcome.filtered + outcome.malformed;
+                progress.skipped = outcome.duplicates + outcome.filtered + outcome.malformed;
                 on_progress(progress.clone());
                 if reached_max(&config.filters, outcome) {
                     break;
@@ -335,8 +334,7 @@ fn lichess_sync(
                 }
                 progress.seen = outcome.seen;
                 progress.added = outcome.added;
-                progress.skipped =
-                    outcome.duplicates + outcome.filtered + outcome.malformed;
+                progress.skipped = outcome.duplicates + outcome.filtered + outcome.malformed;
                 on_progress(progress.clone());
                 if reached_max(&config.filters, outcome) {
                     break;
@@ -394,8 +392,8 @@ fn reached_max(filters: &ImportFilters, outcome: &SyncOutcome) -> bool {
 mod tests {
     use super::*;
     use crate::data::library::{QueueState, SyncRun};
-    use crate::import::http::testing::FakeTransport;
     use crate::import::PlayerResult;
+    use crate::import::http::testing::FakeTransport;
     use shakmaty::Color;
 
     fn db_and_account(platform: Platform) -> (Db, i64, i64) {
@@ -450,15 +448,25 @@ mod tests {
             let mut config = SyncConfig::new(target);
             config.policy = RetryPolicy::instant();
             let mut on_progress = |_p: SyncProgress| progress_calls += 1;
-            sync_account(&db, profile, &config, &transport, &Cancel::new(), &mut on_progress)
-                .unwrap()
+            sync_account(
+                &db,
+                profile,
+                &config,
+                &transport,
+                &Cancel::new(),
+                &mut on_progress,
+            )
+            .unwrap()
         };
         assert_eq!(outcome.added, 2);
         assert_eq!(outcome.duplicates, 0);
         assert_eq!(outcome.ratings, 1);
         assert!(progress_calls > 0, "the interface saw progress");
         assert_eq!(db.account_game_count(account).unwrap(), 2);
-        assert_eq!(db.latest_ratings(profile, account).unwrap(), vec![("rapid".into(), 1800)]);
+        assert_eq!(
+            db.latest_ratings(profile, account).unwrap(),
+            vec![("rapid".into(), 1800)]
+        );
         assert_eq!(db.linked_accounts(profile).unwrap()[0].games, 2);
         assert!(db.linked_accounts(profile).unwrap()[0].has_synced());
         assert_eq!(db.sync_runs(profile, 5).unwrap()[0].status, "done");
@@ -480,8 +488,15 @@ mod tests {
         };
         let mut config = SyncConfig::new(target);
         config.policy = RetryPolicy::instant();
-        let second = sync_account(&db, profile, &config, &transport, &Cancel::new(), &mut |_| {})
-            .unwrap();
+        let second = sync_account(
+            &db,
+            profile,
+            &config,
+            &transport,
+            &Cancel::new(),
+            &mut |_| {},
+        )
+        .unwrap();
         assert_eq!(second.added, 0);
         assert_eq!(second.duplicates, 2);
         assert_eq!(db.account_game_count(account).unwrap(), 2, "still two rows");
@@ -491,12 +506,10 @@ mod tests {
     fn the_cursor_keeps_old_months_out_of_an_incremental_sync() {
         let (db, profile, account) = db_and_account(Platform::ChessCom);
         let transport = FakeTransport::new();
-        transport.ok(
-            r#"{"archives":[
+        transport.ok(r#"{"archives":[
                 "https://api.chess.com/pub/player/Player/games/2023/01",
                 "https://api.chess.com/pub/player/Player/games/2024/03"
-            ]}"#,
-        );
+            ]}"#);
         // Only March is requested: the January URL would have been next in the
         // script if the cursor failed to exclude it.
         transport.ok(month(&chesscom_game(
@@ -515,8 +528,15 @@ mod tests {
         };
         let mut config = SyncConfig::new(target);
         config.policy = RetryPolicy::instant();
-        let outcome = sync_account(&db, profile, &config, &transport, &Cancel::new(), &mut |_| {})
-            .unwrap();
+        let outcome = sync_account(
+            &db,
+            profile,
+            &config,
+            &transport,
+            &Cancel::new(),
+            &mut |_| {},
+        )
+        .unwrap();
         assert_eq!(outcome.added, 1);
         let urls: Vec<String> = transport.requests().into_iter().map(|(u, _)| u).collect();
         assert!(
@@ -550,8 +570,15 @@ mod tests {
             rated_only: true,
             ..Default::default()
         };
-        let outcome = sync_account(&db, profile, &config, &transport, &Cancel::new(), &mut |_| {})
-            .unwrap();
+        let outcome = sync_account(
+            &db,
+            profile,
+            &config,
+            &transport,
+            &Cancel::new(),
+            &mut |_| {},
+        )
+        .unwrap();
         assert_eq!(outcome.added, 1);
         assert_eq!(outcome.filtered, 1);
         assert_eq!(db.account_game_count(account).unwrap(), 1);
@@ -570,8 +597,15 @@ mod tests {
         };
         let mut config = SyncConfig::new(target);
         config.policy = RetryPolicy::instant();
-        let err = sync_account(&db, profile, &config, &transport, &Cancel::new(), &mut |_| {})
-            .unwrap_err();
+        let err = sync_account(
+            &db,
+            profile,
+            &config,
+            &transport,
+            &Cancel::new(),
+            &mut |_| {},
+        )
+        .unwrap_err();
         assert!(matches!(err, ImportError::NotFound(_)));
         let run: SyncRun = db.sync_runs(profile, 5).unwrap().remove(0);
         assert_eq!(run.status, "failed");
@@ -598,8 +632,15 @@ mod tests {
         };
         let mut config = SyncConfig::new(target);
         config.policy = RetryPolicy::instant();
-        let outcome = sync_account(&db, profile, &config, &transport, &Cancel::new(), &mut |_| {})
-            .unwrap();
+        let outcome = sync_account(
+            &db,
+            profile,
+            &config,
+            &transport,
+            &Cancel::new(),
+            &mut |_| {},
+        )
+        .unwrap();
         assert_eq!(outcome.added, 1);
         assert_eq!(outcome.filtered, 1, "the headerless game was skipped");
         assert_eq!(outcome.seen, 2);
@@ -620,8 +661,8 @@ mod tests {
         };
         let mut config = SyncConfig::new(target);
         config.policy = RetryPolicy::instant();
-        let err = sync_account(&db, profile, &config, &transport, &cancel, &mut |_| {})
-            .unwrap_err();
+        let err =
+            sync_account(&db, profile, &config, &transport, &cancel, &mut |_| {}).unwrap_err();
         assert_eq!(err, ImportError::Cancelled);
         let run = &db.sync_runs(profile, 5).unwrap()[0];
         assert_eq!(run.status, "cancelled");
@@ -666,8 +707,15 @@ mod tests {
         };
         let mut config = SyncConfig::new(target);
         config.policy = RetryPolicy::instant();
-        let outcome = sync_account(&db, profile, &config, &transport, &Cancel::new(), &mut |_| {})
-            .unwrap();
+        let outcome = sync_account(
+            &db,
+            profile,
+            &config,
+            &transport,
+            &Cancel::new(),
+            &mut |_| {},
+        )
+        .unwrap();
         assert_eq!(outcome.added, 2);
         assert_eq!(db.account_game_count(account).unwrap(), 2);
         // The export URL asked for games newer than the cursor and nothing else.
@@ -694,8 +742,15 @@ mod tests {
             since: None,
         });
         config.policy = RetryPolicy::instant();
-        let second = sync_account(&db, profile, &config, &transport, &Cancel::new(), &mut |_| {})
-            .unwrap();
+        let second = sync_account(
+            &db,
+            profile,
+            &config,
+            &transport,
+            &Cancel::new(),
+            &mut |_| {},
+        )
+        .unwrap();
         assert_eq!(second.added, 0);
         assert_eq!(second.duplicates, 2);
     }
@@ -716,8 +771,15 @@ mod tests {
         };
         let mut config = SyncConfig::new(target);
         config.policy = RetryPolicy::instant();
-        let outcome = sync_account(&db, profile, &config, &transport, &Cancel::new(), &mut |_| {})
-            .unwrap();
+        let outcome = sync_account(
+            &db,
+            profile,
+            &config,
+            &transport,
+            &Cancel::new(),
+            &mut |_| {},
+        )
+        .unwrap();
         assert_eq!(outcome.added, 0);
         assert_eq!(outcome.filtered, 1);
         assert_eq!(db.account_game_count(account).unwrap(), 0);
@@ -737,19 +799,32 @@ mod tests {
         let mut config = SyncConfig::new(target);
         config.policy = RetryPolicy::instant();
         config.token = Some("lip_verysecret");
-        let err = sync_account(&db, profile, &config, &transport, &Cancel::new(), &mut |_| {})
-            .unwrap_err();
+        let err = sync_account(
+            &db,
+            profile,
+            &config,
+            &transport,
+            &Cancel::new(),
+            &mut |_| {},
+        )
+        .unwrap_err();
         assert_eq!(err, ImportError::Unauthorized);
         assert!(!err.message().contains("lip_"));
-        assert!(!db.sync_runs(profile, 5).unwrap()[0]
-            .error
-            .as_deref()
-            .unwrap()
-            .contains("lip_"));
+        assert!(
+            !db.sync_runs(profile, 5).unwrap()[0]
+                .error
+                .as_deref()
+                .unwrap()
+                .contains("lip_")
+        );
         // The token did travel as a header, not a query parameter.
         let (url, headers) = &transport.requests()[0];
         assert!(!url.contains("lip_"));
-        assert!(headers.iter().any(|(k, v)| k == "Authorization" && v.contains("lip_")));
+        assert!(
+            headers
+                .iter()
+                .any(|(k, v)| k == "Authorization" && v.contains("lip_"))
+        );
     }
 
     #[test]
@@ -771,7 +846,15 @@ mod tests {
         };
         let mut config = SyncConfig::new(target);
         config.policy = RetryPolicy::instant();
-        sync_account(&db, profile, &config, &transport, &Cancel::new(), &mut |_| {}).unwrap();
+        sync_account(
+            &db,
+            profile,
+            &config,
+            &transport,
+            &Cancel::new(),
+            &mut |_| {},
+        )
+        .unwrap();
 
         let filters = ImportFilters {
             rated_only: true,

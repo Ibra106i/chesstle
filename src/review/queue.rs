@@ -21,8 +21,7 @@ use crate::engine::{AnalyzeRequest, EngineEvent, EngineInfo, EngineRole};
 use crate::review::pipeline::{ReviewConfig, ReviewOutcome, ReviewRun, RunState, SearchBudget};
 
 /// Where the runner is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[derive(Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Phase {
     /// Nothing is running; the queue may still hold games.
     #[default]
@@ -32,7 +31,6 @@ pub enum Phase {
     /// Every queued game has been dealt with.
     Finished,
 }
-
 
 impl Phase {
     pub fn label(self) -> &'static str {
@@ -755,7 +753,6 @@ fn completed(outcome: &ReviewOutcome) -> CompletedGame {
     }
 }
 
-
 /// Search info a test can hand to a run without an engine process.
 #[cfg(test)]
 pub fn fake_info(score_cp: i32, uci: &str, depth: u32) -> crate::engine::SearchInfo {
@@ -892,7 +889,10 @@ mod tests {
             panic!("expected the first search, got {action:?}");
         };
         let first_fen = runner.run.as_ref().unwrap().fens[0].clone();
-        assert_eq!(request.fen, first_fen, "the game starts from its own position");
+        assert_eq!(
+            request.fen, first_fen,
+            "the game starts from its own position"
+        );
         assert_eq!(runner.current_game, Some(ids[0]));
 
         // Two plies means three positions: before e4, after e4, after e5.
@@ -1061,11 +1061,18 @@ mod tests {
             message: "engine exited".into(),
         }];
         let action = runner.tick(&mut db, profile, Some(&engine), &events);
-        assert!(matches!(action, QueueAction::Analyze(_)), "next game starts");
+        assert!(
+            matches!(action, QueueAction::Analyze(_)),
+            "next game starts"
+        );
         let counts = db.queue_counts(profile).unwrap();
         assert_eq!(counts.failed, 1);
         assert!(
-            runner.error.as_deref().unwrap_or_default().contains("engine exited"),
+            runner
+                .error
+                .as_deref()
+                .unwrap_or_default()
+                .contains("engine exited"),
             "{:?}",
             runner.error
         );
@@ -1125,7 +1132,11 @@ mod tests {
             panic!("the interrupted game is offered again");
         };
         assert_eq!(request.fen, fresh.run.as_ref().unwrap().fens[0]);
-        assert_eq!(fresh.current_game, Some(ids[0]), "the same game, not the next");
+        assert_eq!(
+            fresh.current_game,
+            Some(ids[0]),
+            "the same game, not the next"
+        );
     }
 
     #[test]
@@ -1144,7 +1155,11 @@ mod tests {
         let QueueAction::Analyze(_) = runner.tick(&mut db, profile, Some(&engine), &[]) else {
             panic!("expected a search");
         };
-        assert_eq!(runner.current_game, Some(ids[2]), "the picked game, not the first");
+        assert_eq!(
+            runner.current_game,
+            Some(ids[2]),
+            "the picked game, not the first"
+        );
 
         for id in 1..=3u64 {
             runner.began(id);
@@ -1187,7 +1202,9 @@ mod tests {
                 continue;
             };
             let Some(open) = stat.find('(') else { continue };
-            let Some(close) = stat.rfind(')') else { continue };
+            let Some(close) = stat.rfind(')') else {
+                continue;
+            };
             if &stat[open + 1..close] != "stockfish" {
                 continue;
             }
@@ -1341,7 +1358,10 @@ mod tests {
         );
 
         // ---- Pause: the search is dropped and CPU must fall quickly ----------
-        assert!(runner.pause(), "a running batch with a search outstanding pauses");
+        assert!(
+            runner.pause(),
+            "a running batch with a search outstanding pauses"
+        );
         engine.stop(EngineRole::Coach);
         assert_eq!(runner.phase, Phase::Paused);
         // Within a second the stop must have taken effect; leave the engine
@@ -1392,7 +1412,11 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert_eq!(runner.phase, Phase::Finished, "one-game batch ends after it");
+        assert_eq!(
+            runner.phase,
+            Phase::Finished,
+            "one-game batch ends after it"
+        );
         assert_eq!(runner.error, None);
 
         let row = db.queue_item(profile, item.id).unwrap().unwrap();
@@ -1412,7 +1436,11 @@ mod tests {
         );
         assert!(review.engine_name.starts_with("Stockfish"));
         assert_eq!(review.settings_hash, identity);
-        assert!(review.engine_version.starts_with("19"), "{}", review.engine_version);
+        assert!(
+            review.engine_version.starts_with("19"),
+            "{}",
+            review.engine_version
+        );
         assert_eq!(review.depth, Some(depth_cap));
         assert!(db.reviewed_at(profile, item.game_id, &identity).unwrap());
         let last = runner.last.clone().expect("the completed card is filled");

@@ -99,18 +99,16 @@ impl Rules {
             let key = key.trim();
             let value = value.trim();
             let number = |v: &str| -> Result<f64, String> {
-                v.parse::<f64>().map_err(|_| format!("invalid number for {key}: {v}"))
+                v.parse::<f64>()
+                    .map_err(|_| format!("invalid number for {key}: {v}"))
             };
             match key {
                 "brilliant_max_loss" => rules.brilliant_max_loss = number(value)?,
                 "brilliant_win_before_max" => rules.brilliant_win_before_max = number(value)?,
                 "brilliant_win_after_min" => rules.brilliant_win_after_min = number(value)?,
-                "sacrifice_min_pawns" => {
-                    rules.sacrifice_min_pawns = number(value)?.round() as i32
-                }
+                "sacrifice_min_pawns" => rules.sacrifice_min_pawns = number(value)?.round() as i32,
                 "sacrifice_min_consecutive_plies" => {
-                    rules.sacrifice_min_consecutive_plies =
-                        number(value)?.round().max(1.0) as usize
+                    rules.sacrifice_min_consecutive_plies = number(value)?.round().max(1.0) as usize
                 }
                 "sacrifice_max_plies" => {
                     rules.sacrifice_max_plies = number(value)?.round().max(1.0) as usize
@@ -519,7 +517,9 @@ impl Judgement {
     }
 
     fn before_win(&self) -> f64 {
-        self.before.map(|s| expectation(s.centipawns())).unwrap_or(0.5)
+        self.before
+            .map(|s| expectation(s.centipawns()))
+            .unwrap_or(0.5)
     }
 
     fn after_win(&self) -> f64 {
@@ -537,7 +537,10 @@ impl Judgement {
         if matches!(self.alternatives.first().map(|l| l.score), Some(Score::Mate(n)) if n > 0) {
             return true;
         }
-        if matches!(self.alternatives.first().map(|l| l.score), Some(Score::Mate(0))) {
+        if matches!(
+            self.alternatives.first().map(|l| l.score),
+            Some(Score::Mate(0))
+        ) {
             return true;
         }
         self.second_gap()
@@ -595,8 +598,7 @@ impl Judgement {
             let recapture_block = self.is_recapture && gap < rules.great_recapture_swing;
             let result_jump = (Self::result_class(before_win) == 0
                 && Self::result_class(after_win) == 1)
-                || (Self::result_class(before_win) == 1
-                    && Self::result_class(after_win) == 2);
+                || (Self::result_class(before_win) == 1 && Self::result_class(after_win) == 2);
             if !recapture_block && (gap >= rules.great_second_gap || result_jump) {
                 return Some(Classification::Great);
             }
@@ -652,9 +654,11 @@ pub fn material_pawns(board: &shakmaty::Board, colour: Color) -> i32 {
     let mut total = 0;
     for sq in Square::ALL {
         if let Some(piece) = board.piece_at(sq)
-            && piece.color == colour && piece.role != shakmaty::Role::King {
-                total += value(piece.role);
-            }
+            && piece.color == colour
+            && piece.role != shakmaty::Role::King
+        {
+            total += value(piece.role);
+        }
     }
     total
 }
@@ -702,14 +706,7 @@ fn has_capture(position: &Chess) -> bool {
 /// stop option. The returned line is the moves played from `pos`.
 fn quiescence_line(pos: &Chess, mover: Color, depth: usize) -> (Vec<Move>, i32) {
     let mut cache = std::collections::HashMap::new();
-    quiescence_ab(
-        pos,
-        mover,
-        depth,
-        i32::MIN / 4,
-        i32::MAX / 4,
-        &mut cache,
-    )
+    quiescence_ab(pos, mover, depth, i32::MIN / 4, i32::MAX / 4, &mut cache)
 }
 
 /// Alpha-beta search behind [`quiescence_line`]. Values are material for
@@ -731,7 +728,8 @@ fn quiescence_ab(
         return (Vec::new(), current);
     }
     let key = (
-        pos.zobrist_hash::<Zobrist64>(shakmaty::EnPassantMode::Legal).0,
+        pos.zobrist_hash::<Zobrist64>(shakmaty::EnPassantMode::Legal)
+            .0,
         depth,
     );
     if let Some(hit) = cache.get(&key) {
@@ -896,12 +894,7 @@ pub fn sacrifice_trace(
 /// A trade that returns material within two plies never reaches the
 /// consecutive-ply duration; a plain recapture is excluded by the review
 /// pipeline's `is_recapture` gate and by the Brilliant rule.
-pub fn is_true_sacrifice(
-    before: &Chess,
-    mv: Move,
-    played_pv: &[String],
-    rules: &Rules,
-) -> bool {
+pub fn is_true_sacrifice(before: &Chess, mv: Move, played_pv: &[String], rules: &Rules) -> bool {
     let (trace, mate_for_mover) = sacrifice_trace(before, mv, played_pv, rules);
     let min = rules.sacrifice_min_pawns.max(1);
     let any_deficit = trace.iter().any(|point| point.deficit >= min);
@@ -955,7 +948,12 @@ mod tests {
         Score::Cp(n)
     }
 
-    fn judgement(before: Option<Score>, after: Option<Score>, played: &str, best: &str) -> Judgement {
+    fn judgement(
+        before: Option<Score>,
+        after: Option<Score>,
+        played: &str,
+        best: &str,
+    ) -> Judgement {
         Judgement {
             played_uci: played.into(),
             best_uci: Some(best.into()),
@@ -1138,10 +1136,17 @@ mod tests {
 
     #[test]
     fn classification_fixtures_cover_the_spec_rules() {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/classification/cases.json");
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/classification/cases.json"
+        );
         let text = std::fs::read_to_string(path).expect("classification fixtures");
         let cases: Vec<Fixture> = serde_json::from_str(&text).expect("valid fixture JSON");
-        assert!(cases.len() >= 14, "expected at least 14 positions, got {}", cases.len());
+        assert!(
+            cases.len() >= 14,
+            "expected at least 14 positions, got {}",
+            cases.len()
+        );
         let rules = Rules::load_default();
         let thresholds = Thresholds::default();
         for case in &cases {
@@ -1157,10 +1162,9 @@ mod tests {
                         .san
                         .to_move(&board)
                         .unwrap_or_else(|_| panic!("{}: illegal SAN {san_text}", case.name));
-                    board = board
-                        .clone()
-                        .play(played)
-                        .unwrap_or_else(|e| panic!("{}: unplayable SAN {san_text}: {e}", case.name));
+                    board = board.clone().play(played).unwrap_or_else(|e| {
+                        panic!("{}: unplayable SAN {san_text}: {e}", case.name)
+                    });
                 }
                 let fen = shakmaty::fen::Fen::from_position(&board, shakmaty::EnPassantMode::Legal)
                     .to_string();
@@ -1247,11 +1251,15 @@ mod tests {
         // A move that drops material immediately with a truncated PV is
         // extended through the available capture; a single deficit ply is not
         // the required run of three.
-        let game = crate::chess_core::Game::from_fen("4k3/8/3p4/8/8/5N2/8/4K3 w - - 0 1")
-            .unwrap();
+        let game = crate::chess_core::Game::from_fen("4k3/8/3p4/8/8/5N2/8/4K3 w - - 0 1").unwrap();
         let mv = crate::chess_core::parse_uci(game.position(), "f3e5").unwrap();
         let rules = Rules::default();
-        assert!(!is_true_sacrifice(game.position(), mv, &["f3e5".into()], &rules));
+        assert!(!is_true_sacrifice(
+            game.position(),
+            mv,
+            &["f3e5".into()],
+            &rules
+        ));
         let (trace, _) = sacrifice_trace(game.position(), mv, &["f3e5".into()], &rules);
         assert!(trace.len() >= 2, "PV was not extended through the capture");
         let mut run = 0usize;
@@ -1275,10 +1283,9 @@ mod tests {
         assert_eq!(rules.sacrifice_max_plies, 16);
 
         let byrne = play_san_line(&[
-            "Nf3", "Nf6", "c4", "g6", "Nc3", "Bg7", "d4", "O-O", "Bf4", "d5", "Qb3",
-            "dxc4", "Qxc4", "c6", "e4", "Nbd7", "Rd1", "Nb6", "Qc5", "Bg4", "Bg5",
-            "Na4", "Qa3", "Nxc3", "bxc3", "Nxe4", "Bxe7", "Qb6", "Bc4", "Nxc3", "Bc5",
-            "Rfe8+", "Kf1",
+            "Nf3", "Nf6", "c4", "g6", "Nc3", "Bg7", "d4", "O-O", "Bf4", "d5", "Qb3", "dxc4",
+            "Qxc4", "c6", "e4", "Nbd7", "Rd1", "Nb6", "Qc5", "Bg4", "Bg5", "Na4", "Qa3", "Nxc3",
+            "bxc3", "Nxe4", "Bxe7", "Qb6", "Bc4", "Nxc3", "Bc5", "Rfe8+", "Kf1",
         ]);
         let mv = crate::chess_core::parse_uci(&byrne, "g4e6").expect("Be6");
         let pv: Vec<String> = [
@@ -1296,10 +1303,9 @@ mod tests {
         assert!(is_true_sacrifice(&byrne, mv, &pv, &rules));
 
         let opera = play_san_line(&[
-            "e4", "e5", "Nf3", "d6", "d4", "Bg4", "dxe5", "Bxf3", "Qxf3", "dxe5",
-            "Bc4", "Nf6", "Qb3", "Qe7", "Nc3", "c6", "Bg5", "b5", "Nxb5", "cxb5",
-            "Bxb5+", "Nbd7", "O-O-O", "Rd8", "Rxd7", "Rxd7", "Rd1", "Qe6", "Bxd7+",
-            "Nxd7",
+            "e4", "e5", "Nf3", "d6", "d4", "Bg4", "dxe5", "Bxf3", "Qxf3", "dxe5", "Bc4", "Nf6",
+            "Qb3", "Qe7", "Nc3", "c6", "Bg5", "b5", "Nxb5", "cxb5", "Bxb5+", "Nbd7", "O-O-O",
+            "Rd8", "Rxd7", "Rxd7", "Rd1", "Qe6", "Bxd7+", "Nxd7",
         ]);
         let mv = crate::chess_core::parse_uci(&opera, "b3b8").expect("Qb8+");
         let pv: Vec<String> = ["b3b8", "d7b8", "d1d8"]
@@ -1368,7 +1374,9 @@ mod tests {
         let rules = Rules::load_default();
         for (review_id, game_id) in reviews {
             let pgn: String = conn
-                .query_row("SELECT pgn FROM games WHERE id = ?1", [game_id], |r| r.get(0))
+                .query_row("SELECT pgn FROM games WHERE id = ?1", [game_id], |r| {
+                    r.get(0)
+                })
                 .unwrap();
             let parsed = crate::chess_core::parse_pgn(&pgn).unwrap();
             let first = parsed.first().expect("game");
@@ -1390,7 +1398,15 @@ mod tests {
                     .unwrap();
                 let rows = stmt
                     .query_map([review_id], |r| {
-                        Ok((r.get::<_, i64>(0)? as usize, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))
+                        Ok((
+                            r.get::<_, i64>(0)? as usize,
+                            r.get(1)?,
+                            r.get(2)?,
+                            r.get(3)?,
+                            r.get(4)?,
+                            r.get(5)?,
+                            r.get(6)?,
+                        ))
                     })
                     .unwrap();
                 for row in rows {

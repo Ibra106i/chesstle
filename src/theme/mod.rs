@@ -214,8 +214,7 @@ impl Theme {
     /// custom theme with a dark accent gets the theme's light text instead.
     pub fn on_accent(&self) -> Color32 {
         let a = self.accent.c();
-        let luminance =
-            0.2126 * a.r() as f32 + 0.7152 * a.g() as f32 + 0.0722 * a.b() as f32;
+        let luminance = 0.2126 * a.r() as f32 + 0.7152 * a.g() as f32 + 0.0722 * a.b() as f32;
         if luminance > 140.0 {
             self.bg.c()
         } else {
@@ -393,10 +392,23 @@ mod tests {
         let store = super::ThemeStore::new();
         assert_eq!(store.themes.len(), 2);
         for t in &store.themes {
-            t.validate().unwrap_or_else(|e| panic!("{} failed validation: {e}", t.name));
-            assert!(!t.bg.is_near_white(), "{} has a near-white background", t.name);
-            assert!(!t.surface.is_near_white(), "{} has a near-white surface", t.name);
-            assert!((0.0..=8.0).contains(&t.radius), "{} radius outside scale", t.name);
+            t.validate()
+                .unwrap_or_else(|e| panic!("{} failed validation: {e}", t.name));
+            assert!(
+                !t.bg.is_near_white(),
+                "{} has a near-white background",
+                t.name
+            );
+            assert!(
+                !t.surface.is_near_white(),
+                "{} has a near-white surface",
+                t.name
+            );
+            assert!(
+                (0.0..=8.0).contains(&t.radius),
+                "{} radius outside scale",
+                t.name
+            );
             let mut tokens: Vec<(&str, super::Rgba)> = vec![
                 ("bg", t.bg),
                 ("surface", t.surface),

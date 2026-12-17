@@ -15,11 +15,26 @@ pub fn install(ctx: &egui::Context) {
             .font_data
             .insert(name.to_owned(), Arc::new(FontData::from_static(bytes)));
     };
-    add("inter", include_bytes!("../../assets/fonts/Inter-Regular.ttf"));
-    add("inter-medium", include_bytes!("../../assets/fonts/Inter-Medium.ttf"));
-    add("inter-semibold", include_bytes!("../../assets/fonts/Inter-SemiBold.ttf"));
-    add("mono", include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf"));
-    add("mono-medium", include_bytes!("../../assets/fonts/JetBrainsMono-Medium.ttf"));
+    add(
+        "inter",
+        include_bytes!("../../assets/fonts/Inter-Regular.ttf"),
+    );
+    add(
+        "inter-medium",
+        include_bytes!("../../assets/fonts/Inter-Medium.ttf"),
+    );
+    add(
+        "inter-semibold",
+        include_bytes!("../../assets/fonts/Inter-SemiBold.ttf"),
+    );
+    add(
+        "mono",
+        include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf"),
+    );
+    add(
+        "mono-medium",
+        include_bytes!("../../assets/fonts/JetBrainsMono-Medium.ttf"),
+    );
 
     // Prepend our families but keep egui's emoji/symbol fallbacks behind them.
     let with_prefix = |existing: &mut Vec<String>, prefix: &[&str]| {
@@ -27,10 +42,7 @@ pub fn install(ctx: &egui::Context) {
             existing.insert(0, (*name).to_owned());
         }
     };
-    let prop = fonts
-        .families
-        .entry(FontFamily::Proportional)
-        .or_default();
+    let prop = fonts.families.entry(FontFamily::Proportional).or_default();
     with_prefix(prop, &["inter", "inter-medium", "inter-semibold"]);
 
     let mono = fonts.families.entry(FontFamily::Monospace).or_default();

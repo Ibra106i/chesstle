@@ -15,8 +15,8 @@ use shakmaty::fen::Fen;
 use shakmaty::san::SanPlus;
 use shakmaty::{CastlingMode, Chess, EnPassantMode, Move, Position};
 
-use super::pgn_tree::{AnnotatedGame, AnnotatedMove};
 use super::PgnTags;
+use super::pgn_tree::{AnnotatedGame, AnnotatedMove};
 
 /// Marks the position before any move.
 pub const ROOT: usize = usize::MAX;
@@ -84,7 +84,8 @@ impl AnalysisTree {
 
     /// The tree of a played game, as one line.
     pub fn from_game(game: &super::Game) -> Self {
-        let mut tree = Self::from_fen(&game.start().fen).expect("the game's start position is valid");
+        let mut tree =
+            Self::from_fen(&game.start().fen).expect("the game's start position is valid");
         for entry in game.entries() {
             tree.play(entry.mv);
         }
@@ -630,8 +631,16 @@ mod tests {
         assert_eq!(tree.current_node().unwrap().san, "c5");
         let before = tree.nodes.len();
         assert!(tree.delete_current());
-        assert_eq!(tree.nodes.len(), before - 2, "c5 and its Nf3 child are gone");
-        assert_eq!(tree.current_fen(), tree.nodes[e4].fen, "parent position is current");
+        assert_eq!(
+            tree.nodes.len(),
+            before - 2,
+            "c5 and its Nf3 child are gone"
+        );
+        assert_eq!(
+            tree.current_fen(),
+            tree.nodes[e4].fen,
+            "parent position is current"
+        );
         assert_eq!(tree.ply(), 1);
         assert_eq!(tree.nodes[tree.roots[0]].children.len(), 1, "e5 remains");
         // Deleting the whole e4 root leaves an empty tree at the start position.
@@ -640,7 +649,10 @@ mod tests {
         tree.goto(tree.roots[0]);
         assert!(tree.delete_current());
         assert!(tree.is_empty());
-        assert_eq!(tree.current_fen(), AnalysisTree::from_fen(&tree.start_fen).unwrap().start_fen);
+        assert_eq!(
+            tree.current_fen(),
+            AnalysisTree::from_fen(&tree.start_fen).unwrap().start_fen
+        );
     }
 
     #[test]

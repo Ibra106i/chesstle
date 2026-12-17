@@ -201,7 +201,10 @@ pub fn draw_overlay(ctx: &egui::Context, tracker: &mut Tracker) {
         .show(ctx, |ui| {
             egui::Frame::NONE
                 .fill(egui::Color32::from_rgba_unmultiplied(8, 8, 10, 220))
-                .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(212, 175, 55)))
+                .stroke(egui::Stroke::new(
+                    1.0,
+                    egui::Color32::from_rgb(212, 175, 55),
+                ))
                 .corner_radius(egui::CornerRadius::same(6))
                 .inner_margin(egui::Margin::same(8))
                 .show(ui, |ui| {
@@ -253,9 +256,12 @@ pub fn draw_overlay(ctx: &egui::Context, tracker: &mut Tracker) {
                         .collect();
                     if !measured.is_empty() {
                         ui.label(
-                            egui::RichText::new(format!("input to present p95 ms · {}", measured.join(" · ")))
-                                .font(font.clone())
-                                .color(dim),
+                            egui::RichText::new(format!(
+                                "input to present p95 ms · {}",
+                                measured.join(" · ")
+                            ))
+                            .font(font.clone())
+                            .color(dim),
                         );
                     }
                 });

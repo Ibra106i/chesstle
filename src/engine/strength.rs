@@ -58,7 +58,6 @@ impl StrengthBand {
             None => StrengthBand::Max,
         }
     }
-
 }
 
 /// What the weakening layer does with the candidate list.
@@ -258,7 +257,8 @@ pub fn choose(
     // more likely to err exactly there, which is how real weak play looks.
     let complexity = (spread / 900.0).clamp(0.0, 1.0);
     let blunder = (weakening.blunder_rate
-        * (1.0 + weakening.complexity_weight * complexity
+        * (1.0
+            + weakening.complexity_weight * complexity
             + weakening.time_pressure_weight * pressure))
         .clamp(0.0, 0.9);
 
@@ -513,20 +513,21 @@ impl StrengthPlan {
     /// One line describing how this plan plays, shown in the game panel.
     pub fn mechanism(&self) -> String {
         let mut text = match self.band {
-            StrengthBand::Beginner => format!(
-                "Weakening layer · {} candidates",
-                self.multipv
-            ),
-            StrengthBand::Calibrated => format!(
-                "UCI_Elo {} · engine limiter",
-                self.options.elo.unwrap_or(0)
-            ),
+            StrengthBand::Beginner => format!("Weakening layer · {} candidates", self.multipv),
+            StrengthBand::Calibrated => {
+                format!("UCI_Elo {} · engine limiter", self.options.elo.unwrap_or(0))
+            }
             StrengthBand::Max => "Full strength · larger hash".to_string(),
         };
         if let Some(w) = &self.weakening
-            && w.blunder_rate > 0.0 && self.band == StrengthBand::Calibrated {
-                text.push_str(&format!(" · configured leak {:.0}%", w.blunder_rate * 100.0));
-            }
+            && w.blunder_rate > 0.0
+            && self.band == StrengthBand::Calibrated
+        {
+            text.push_str(&format!(
+                " · configured leak {:.0}%",
+                w.blunder_rate * 100.0
+            ));
+        }
         if self.personality.deviates() {
             text.push_str(&format!(
                 " · {} · {}",
@@ -567,9 +568,9 @@ impl StrengthPlan {
             Some(w) => {
                 let mut adjusted = *w;
                 if endgame {
-                    adjusted.blunder_rate =
-                        (adjusted.blunder_rate * self.personality.endgame_leak_factor())
-                            .clamp(0.0, 0.9);
+                    adjusted.blunder_rate = (adjusted.blunder_rate
+                        * self.personality.endgame_leak_factor())
+                    .clamp(0.0, 0.9);
                 }
                 choose(candidates, threat, time_pressure, &adjusted, rng)
             }
@@ -649,17 +650,44 @@ mod tests {
     fn bands_follow_the_discovered_range_exactly() {
         let info = info_with_range(1320, 3190);
         let range = info.elo_range();
-        assert_eq!(StrengthBand::for_reference(400, range, 0), StrengthBand::Beginner);
-        assert_eq!(StrengthBand::for_reference(1319, range, 0), StrengthBand::Beginner);
-        assert_eq!(StrengthBand::for_reference(1320, range, 0), StrengthBand::Calibrated);
-        assert_eq!(StrengthBand::for_reference(2600, range, 0), StrengthBand::Calibrated);
-        assert_eq!(StrengthBand::for_reference(3190, range, 0), StrengthBand::Calibrated);
-        assert_eq!(StrengthBand::for_reference(3191, range, 0), StrengthBand::Max);
-        assert_eq!(StrengthBand::for_reference(3200, range, 0), StrengthBand::Max);
+        assert_eq!(
+            StrengthBand::for_reference(400, range, 0),
+            StrengthBand::Beginner
+        );
+        assert_eq!(
+            StrengthBand::for_reference(1319, range, 0),
+            StrengthBand::Beginner
+        );
+        assert_eq!(
+            StrengthBand::for_reference(1320, range, 0),
+            StrengthBand::Calibrated
+        );
+        assert_eq!(
+            StrengthBand::for_reference(2600, range, 0),
+            StrengthBand::Calibrated
+        );
+        assert_eq!(
+            StrengthBand::for_reference(3190, range, 0),
+            StrengthBand::Calibrated
+        );
+        assert_eq!(
+            StrengthBand::for_reference(3191, range, 0),
+            StrengthBand::Max
+        );
+        assert_eq!(
+            StrengthBand::for_reference(3200, range, 0),
+            StrengthBand::Max
+        );
 
         // With no advertised range, the caller's own scale decides.
-        assert_eq!(StrengthBand::for_reference(1200, None, 3200), StrengthBand::Beginner);
-        assert_eq!(StrengthBand::for_reference(3200, None, 3200), StrengthBand::Max);
+        assert_eq!(
+            StrengthBand::for_reference(1200, None, 3200),
+            StrengthBand::Beginner
+        );
+        assert_eq!(
+            StrengthBand::for_reference(3200, None, 3200),
+            StrengthBand::Max
+        );
     }
 
     #[test]
@@ -667,10 +695,22 @@ mod tests {
         // Nothing about 1320 is baked in: a narrower engine range changes
         // which bot is calibrated.
         let narrow = Some((2000_i64, 2600_i64));
-        assert_eq!(StrengthBand::for_reference(1500, narrow, 0), StrengthBand::Beginner);
-        assert_eq!(StrengthBand::for_reference(2000, narrow, 0), StrengthBand::Calibrated);
-        assert_eq!(StrengthBand::for_reference(2600, narrow, 0), StrengthBand::Calibrated);
-        assert_eq!(StrengthBand::for_reference(2700, narrow, 0), StrengthBand::Max);
+        assert_eq!(
+            StrengthBand::for_reference(1500, narrow, 0),
+            StrengthBand::Beginner
+        );
+        assert_eq!(
+            StrengthBand::for_reference(2000, narrow, 0),
+            StrengthBand::Calibrated
+        );
+        assert_eq!(
+            StrengthBand::for_reference(2600, narrow, 0),
+            StrengthBand::Calibrated
+        );
+        assert_eq!(
+            StrengthBand::for_reference(2700, narrow, 0),
+            StrengthBand::Max
+        );
     }
 
     #[test]
@@ -704,7 +744,11 @@ mod tests {
         let range = Some((1320_i64, 3190_i64));
         let leaky = StrengthPlan::for_bot(1800, 0.15, range, 0, 64);
         assert_eq!(leaky.band, StrengthBand::Calibrated);
-        assert_eq!(leaky.options.elo, Some(1800), "strength limiting is untouched");
+        assert_eq!(
+            leaky.options.elo,
+            Some(1800),
+            "strength limiting is untouched"
+        );
         assert_eq!(leaky.multipv, 4);
         let w = leaky.weakening.expect("personality uses the layer");
         assert_eq!(w.severity, 0.0);
@@ -719,11 +763,17 @@ mod tests {
         let almost = Weakening::for_reference(1319, 1320);
         assert!((weakest.severity - 1.0).abs() < 1e-6);
         assert!(middle.severity > 0.0 && middle.severity < weakest.severity);
-        assert!(almost.severity < 0.01, "the top of the band is barely weakened");
+        assert!(
+            almost.severity < 0.01,
+            "the top of the band is barely weakened"
+        );
         assert!(weakest.temperature > middle.temperature);
         assert!(weakest.blunder_rate > middle.blunder_rate);
         assert!(weakest.oversight_rate > 0.0);
-        assert_eq!(almost.oversight_rate, 0.0, "the top of the band never overlooks");
+        assert_eq!(
+            almost.oversight_rate, 0.0,
+            "the top of the band never overlooks"
+        );
     }
 
     #[test]
@@ -771,7 +821,10 @@ mod tests {
         let top = average(1300);
         assert!(bottom > low, "{bottom} should exceed {low}");
         assert!(low > top, "{low} should exceed {top}");
-        assert!(top < 60.0, "a nearly-calibrated bot gives away little: {top}");
+        assert!(
+            top < 60.0,
+            "a nearly-calibrated bot gives away little: {top}"
+        );
         assert!(bottom > 20.0, "the weakest bot errs visibly: {bottom}");
     }
 
@@ -815,10 +868,7 @@ mod tests {
 
     #[test]
     fn one_move_threats_are_missed_only_at_the_weakest_ratings() {
-        let candidates = vec![
-            candidate("g1f3", 40),
-            candidate("f2f3", -120),
-        ];
+        let candidates = vec![candidate("g1f3", 40), candidate("f2f3", -120)];
         let threat = [false, true];
         let weakest = Weakening {
             oversight_rate: 1.0,
@@ -852,7 +902,10 @@ mod tests {
                 missed += 1;
             }
         }
-        assert_eq!(missed, 0, "no threat oversight above the bottom of the band");
+        assert_eq!(
+            missed, 0,
+            "no threat oversight above the bottom of the band"
+        );
     }
 
     #[test]
@@ -895,7 +948,10 @@ mod tests {
         let max = *times.iter().max().unwrap();
         assert!(min >= 300, "min {min}");
         assert!(max <= 900, "max {max}");
-        assert!(max - min > 60, "a weak bot should not answer metronomically");
+        assert!(
+            max - min > 60,
+            "a weak bot should not answer metronomically"
+        );
         assert!(times.iter().any(|&t| t != times[0]));
 
         // A calibrated bot varies far less.

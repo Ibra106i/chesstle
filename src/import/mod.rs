@@ -314,36 +314,43 @@ impl ImportFilters {
     /// Whether one game passes every filter that is set.
     pub fn matches(&self, game: &impl GameFacts) -> bool {
         if let Some(since) = self.since
-            && game.played_at().is_some_and(|at| at < since) {
-                return false;
-            }
+            && game.played_at().is_some_and(|at| at < since)
+        {
+            return false;
+        }
         if let Some(until) = self.until
-            && game.played_at().is_some_and(|at| at > until) {
-                return false;
-            }
+            && game.played_at().is_some_and(|at| at > until)
+        {
+            return false;
+        }
         if self.rated_only && !game.rated() {
             return false;
         }
         if let Some(class) = self.time_class
-            && game.time_class() != Some(class) {
-                return false;
-            }
+            && game.time_class() != Some(class)
+        {
+            return false;
+        }
         if let Some(colour) = self.colour
-            && game.colour() != Some(colour) {
-                return false;
-            }
+            && game.colour() != Some(colour)
+        {
+            return false;
+        }
         if let Some(result) = self.result
-            && game.player_result() != result {
-                return false;
-            }
+            && game.player_result() != result
+        {
+            return false;
+        }
         if let Some(min) = self.min_opponent_elo
-            && game.opponent_elo().is_some_and(|elo| elo < min) {
-                return false;
-            }
+            && game.opponent_elo().is_some_and(|elo| elo < min)
+        {
+            return false;
+        }
         if let Some(max) = self.max_opponent_elo
-            && game.opponent_elo().is_some_and(|elo| elo > max) {
-                return false;
-            }
+            && game.opponent_elo().is_some_and(|elo| elo > max)
+        {
+            return false;
+        }
         if let Some(needle) = &self.opening {
             let needle = needle.trim().to_ascii_lowercase();
             if !needle.is_empty() {
@@ -372,7 +379,9 @@ impl ImportFilters {
             self.colour.is_some(),
             self.result.is_some(),
             self.min_opponent_elo.is_some() || self.max_opponent_elo.is_some(),
-            self.opening.as_deref().is_some_and(|s| !s.trim().is_empty()),
+            self.opening
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty()),
         ]
         .iter()
         .filter(|set| **set)
@@ -487,10 +496,7 @@ impl ImportError {
 
     /// Whether retrying the same request later could succeed.
     pub fn is_retryable(&self) -> bool {
-        matches!(
-            self,
-            ImportError::Network(_) | ImportError::RateLimited
-        )
+        matches!(self, ImportError::Network(_) | ImportError::RateLimited)
     }
 }
 
@@ -582,9 +588,10 @@ pub fn pgn_tag(pgn: &str, name: &str) -> Option<String> {
     for line in pgn.lines() {
         if let Some(rest) = line.trim().strip_prefix(&prefix)
             && let Some(value) = rest.strip_suffix("\"]")
-                && !value.is_empty() {
-                    return Some(value.to_string());
-                }
+            && !value.is_empty()
+        {
+            return Some(value.to_string());
+        }
     }
     None
 }
@@ -763,7 +770,10 @@ mod tests {
     fn time_classes_cover_both_platforms_vocabularies() {
         assert_eq!(TimeClass::parse("ultraBullet"), Some(TimeClass::Bullet));
         assert_eq!(TimeClass::parse("daily"), Some(TimeClass::Correspondence));
-        assert_eq!(TimeClass::parse("correspondence"), Some(TimeClass::Correspondence));
+        assert_eq!(
+            TimeClass::parse("correspondence"),
+            Some(TimeClass::Correspondence)
+        );
         assert_eq!(TimeClass::parse("rapid"), Some(TimeClass::Rapid));
         assert_eq!(TimeClass::parse("banana"), None);
     }

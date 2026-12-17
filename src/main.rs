@@ -32,7 +32,11 @@ fn main() -> eframe::Result<()> {
     tracing_subscriber::registry()
         .with(perf::latency::SwapLayer)
         .with(filter)
-        .with(tracing_subscriber::fmt::layer().with_target(false).compact())
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_target(false)
+                .compact(),
+        )
         .init();
 
     if perf::harness::maybe_run() {
@@ -44,11 +48,13 @@ fn main() -> eframe::Result<()> {
     let mut size = [1440.0, 920.0];
     if std::env::var_os("CT_SHOT_DIR").is_some()
         && let Ok(custom) = std::env::var("CT_SHOT_SIZE")
-            && let Some((w, h)) = custom.split_once('x')
-                && let (Ok(w), Ok(h)) = (w.parse::<f32>(), h.parse::<f32>())
-                    && w >= 1080.0 && h >= 700.0 {
-                        size = [w, h];
-                    }
+        && let Some((w, h)) = custom.split_once('x')
+        && let (Ok(w), Ok(h)) = (w.parse::<f32>(), h.parse::<f32>())
+        && w >= 1080.0
+        && h >= 700.0
+    {
+        size = [w, h];
+    }
     // `CT_SHOT_PPP` enlarges the physical window by the same factor egui uses,
     // keeping the logical layout at its normal 1440x920 size.
     if let Some(ppp) = app::shot::pixels_per_point() {

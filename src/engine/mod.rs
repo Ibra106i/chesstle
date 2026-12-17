@@ -18,12 +18,12 @@ mod process;
 mod strength;
 mod worker;
 
+pub use book::{BookChoice, OpeningBook, lines_for as book_lines_for};
 pub use calibration::{
-    apply_report, elo_from_score, expected_score, spawn, z_for_confidence, CalibrationReport,
-    Gauntlet, GauntletConfig, GauntletEvent, PairingResult, MAX_MARGIN_FOR_MEASUREMENT,
-    MIN_GAMES_FOR_MEASUREMENT,
+    CalibrationReport, Gauntlet, GauntletConfig, GauntletEvent, MAX_MARGIN_FOR_MEASUREMENT,
+    MIN_GAMES_FOR_MEASUREMENT, PairingResult, apply_report, elo_from_score, expected_score, spawn,
+    z_for_confidence,
 };
-pub use book::{lines_for as book_lines_for, BookChoice, OpeningBook};
 pub use manager::{EngineManager, EngineMode, EngineRole};
 pub use personality::{OpeningStyle, Personality, SignatureTrait};
 pub use strength::{CandidateSet, Rng, StrengthBand, StrengthPlan, ThinkDelay};
@@ -273,7 +273,11 @@ fn bundled_platform_dir() -> Option<&'static str> {
 }
 
 fn executable_name() -> &'static str {
-    if cfg!(windows) { "stockfish.exe" } else { "stockfish" }
+    if cfg!(windows) {
+        "stockfish.exe"
+    } else {
+        "stockfish"
+    }
 }
 
 /// Find Stockfish: the bundled build first, then the system.
@@ -281,7 +285,7 @@ fn executable_name() -> &'static str {
 /// The bundled build wins so every install plays against the same engine
 /// version, which keeps review results comparable across machines.
 pub fn discover() -> Option<EngineBinary> {
-        crate::ui_thread_guard!("engine discovery (fs)");
+    crate::ui_thread_guard!("engine discovery (fs)");
     if let Some(platform) = bundled_platform_dir() {
         for base in bundled_roots() {
             let candidate = base.join(platform).join(executable_name());
@@ -334,7 +338,11 @@ fn system_candidates() -> Vec<PathBuf> {
     {
         out.push(dir.join(executable_name()));
     }
-    for fixed in ["/usr/games/stockfish", "/usr/bin/stockfish", "/usr/local/bin/stockfish"] {
+    for fixed in [
+        "/usr/games/stockfish",
+        "/usr/bin/stockfish",
+        "/usr/local/bin/stockfish",
+    ] {
         out.push(PathBuf::from(fixed));
     }
     out
@@ -676,7 +684,10 @@ mod tests {
             false
         };
 
-        assert!(wait_for(&mut manager, "ready"), "fake engine never became ready");
+        assert!(
+            wait_for(&mut manager, "ready"),
+            "fake engine never became ready"
+        );
         let first = manager
             .analyze(EngineRole::Opponent, AnalyzeRequest::new(0, START_FEN))
             .expect("first search submitted");
@@ -696,9 +707,10 @@ mod tests {
         while Instant::now() < deadline && best.is_none() {
             for event in manager.poll() {
                 if let EngineEvent::BestMove { id: got, mv, .. } = event
-                    && got == id {
-                        best = Some(mv);
-                    }
+                    && got == id
+                {
+                    best = Some(mv);
+                }
             }
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -715,11 +727,8 @@ mod tests {
             eprintln!("no Stockfish found; skipping live engine test");
             return;
         };
-        let mut manager = EngineManager::start(
-            Some(binary),
-            EngineMode::Split,
-            EngineOptions::opponent(32),
-        );
+        let mut manager =
+            EngineManager::start(Some(binary), EngineMode::Split, EngineOptions::opponent(32));
 
         let deadline = Instant::now() + Duration::from_secs(20);
         let mut ready = false;
@@ -727,13 +736,20 @@ mod tests {
             for event in manager.poll() {
                 if let EngineEvent::Ready { info, .. } = event {
                     assert!(info.name.starts_with("Stockfish"), "got {}", info.name);
-                    assert!(info.elo_range().is_some(), "UCI_Elo range was not advertised");
+                    assert!(
+                        info.elo_range().is_some(),
+                        "UCI_Elo range was not advertised"
+                    );
                     ready = true;
                 }
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        assert!(ready, "engine never completed the handshake: {:?}", manager.last_error());
+        assert!(
+            ready,
+            "engine never completed the handshake: {:?}",
+            manager.last_error()
+        );
 
         let game = crate::chess_core::Game::new();
         let mut request = AnalyzeRequest::new(0, game.fen());
@@ -747,9 +763,10 @@ mod tests {
         while Instant::now() < deadline && best.is_none() {
             for event in manager.poll() {
                 if let EngineEvent::BestMove { id: got, mv, .. } = event
-                    && got == id {
-                        best = Some(mv);
-                    }
+                    && got == id
+                {
+                    best = Some(mv);
+                }
             }
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -770,11 +787,8 @@ mod tests {
             eprintln!("no Stockfish found; skipping MultiPV test");
             return;
         };
-        let mut manager = EngineManager::start(
-            Some(binary),
-            EngineMode::Split,
-            EngineOptions::coach(32, 1),
-        );
+        let mut manager =
+            EngineManager::start(Some(binary), EngineMode::Split, EngineOptions::coach(32, 1));
 
         let deadline = Instant::now() + Duration::from_secs(20);
         let mut ready = false;
@@ -851,16 +865,21 @@ mod tests {
 
         let mut request = AnalyzeRequest::new(0, crate::chess_core::Game::new().fen());
         request.depth = Some(6);
-        let id = manager.analyze(EngineRole::Coach, request).expect("coach search");
+        let id = manager
+            .analyze(EngineRole::Coach, request)
+            .expect("coach search");
         let deadline = Instant::now() + Duration::from_secs(20);
         let mut got = false;
         while Instant::now() < deadline && !got {
             for event in manager.poll() {
-                if let EngineEvent::BestMove { role, id: got_id, .. } = event
-                    && got_id == id {
-                        assert_eq!(role, EngineRole::Coach);
-                        got = true;
-                    }
+                if let EngineEvent::BestMove {
+                    role, id: got_id, ..
+                } = event
+                    && got_id == id
+                {
+                    assert_eq!(role, EngineRole::Coach);
+                    got = true;
+                }
             }
             std::thread::sleep(Duration::from_millis(20));
         }

@@ -68,8 +68,12 @@ impl GameEnd {
     /// PGN result token for this ending.
     pub fn result(self) -> &'static str {
         match self {
-            GameEnd::Checkmate { winner: Color::White } => "1-0",
-            GameEnd::Checkmate { winner: Color::Black } => "0-1",
+            GameEnd::Checkmate {
+                winner: Color::White,
+            } => "1-0",
+            GameEnd::Checkmate {
+                winner: Color::Black,
+            } => "0-1",
             GameEnd::Stalemate
             | GameEnd::InsufficientMaterial
             | GameEnd::ThreefoldRepetition
@@ -180,12 +184,7 @@ impl Game {
     /// pair and differ only in promotion piece, so the caller supplies the
     /// role it wants; `None` picks the queen, which is what the board's
     /// quick-drag path uses.
-    pub fn find_move(
-        &self,
-        from: Square,
-        to: Square,
-        promotion: Option<Role>,
-    ) -> Option<Move> {
+    pub fn find_move(&self, from: Square, to: Square, promotion: Option<Role>) -> Option<Move> {
         let candidates: Vec<Move> = self
             .legal_moves()
             .into_iter()
@@ -385,7 +384,10 @@ impl Game {
         set("Round", &tags.round);
         set("White", &tags.white);
         set("Black", &tags.black);
-        set("Result", tags.result.as_deref().unwrap_or(self.result_token()));
+        set(
+            "Result",
+            tags.result.as_deref().unwrap_or(self.result_token()),
+        );
         if let Some(eco) = &tags.eco {
             set("ECO", eco);
         }
@@ -398,12 +400,17 @@ impl Game {
         if let Some(termination) = &tags.termination {
             set("Termination", termination);
         }
-        if self.start.fen
-            != StartPosition::standard().fen
-        {
+        if self.start.fen != StartPosition::standard().fen {
             set(
                 "FEN",
-                &format!("{} 0 1", self.start.fen.split(" 0 1").next().unwrap_or(&self.start.fen)),
+                &format!(
+                    "{} 0 1",
+                    self.start
+                        .fen
+                        .split(" 0 1")
+                        .next()
+                        .unwrap_or(&self.start.fen)
+                ),
             );
             set("SetUp", "1");
         }
@@ -618,9 +625,10 @@ pub fn parse_pgn(pgn: &str) -> Result<Vec<ParsedGame>, CoreError> {
             name: &[u8],
             value: RawTag<'_>,
         ) -> ControlFlow<Self::Output> {
-            if let (Ok(name), Ok(value)) =
-                (std::str::from_utf8(name), std::str::from_utf8(&value.decode()))
-            {
+            if let (Ok(name), Ok(value)) = (
+                std::str::from_utf8(name),
+                std::str::from_utf8(&value.decode()),
+            ) {
                 tags.push((name.to_string(), value.to_string()));
             }
             ControlFlow::Continue(())
@@ -749,7 +757,11 @@ pub fn move_to(mv: Move) -> Option<Square> {
             // Castling is written as the king's target square: g-file when the
             // rook is on the king's right, c-file when it is on the left.
             let kingside = rook.file() > king.file();
-            let file = if kingside { shakmaty::File::G } else { shakmaty::File::C };
+            let file = if kingside {
+                shakmaty::File::G
+            } else {
+                shakmaty::File::C
+            };
             Some(Square::from_coords(file, king.rank()))
         }
     }
@@ -822,15 +834,9 @@ pub fn squares(flip: bool) -> [[Square; 8]; 8] {
     let mut grid = [[Square::A1; 8]; 8];
     for row in 0..8u32 {
         for col in 0..8u32 {
-            let (file, rank) = if flip {
-                (7 - col, row)
-            } else {
-                (col, 7 - row)
-            };
-            grid[row as usize][col as usize] = Square::from_coords(
-                shakmaty::File::new(file),
-                shakmaty::Rank::new(rank),
-            );
+            let (file, rank) = if flip { (7 - col, row) } else { (col, 7 - row) };
+            grid[row as usize][col as usize] =
+                Square::from_coords(shakmaty::File::new(file), shakmaty::Rank::new(rank));
         }
     }
     grid
@@ -864,11 +870,21 @@ mod tests {
     #[test]
     fn castling_is_generated_and_played() {
         let mut game = Game::from_fen("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1").unwrap();
-        assert!(game.moves_from(Square::E1).iter().any(|m| matches!(m, Move::Castle { .. })));
+        assert!(
+            game.moves_from(Square::E1)
+                .iter()
+                .any(|m| matches!(m, Move::Castle { .. }))
+        );
         game.play_uci("e1g1").unwrap();
         assert_eq!(game.entries()[0].san, "O-O");
-        assert_eq!(piece_at(game.board(), Square::G1), Some((Color::White, Role::King)));
-        assert_eq!(piece_at(game.board(), Square::F1), Some((Color::White, Role::Rook)));
+        assert_eq!(
+            piece_at(game.board(), Square::G1),
+            Some((Color::White, Role::King))
+        );
+        assert_eq!(
+            piece_at(game.board(), Square::F1),
+            Some((Color::White, Role::Rook))
+        );
     }
 
     #[test]
@@ -879,7 +895,10 @@ mod tests {
         }
         game.play_uci("e5d6").unwrap();
         assert_eq!(piece_at(game.board(), Square::D5), None);
-        assert_eq!(piece_at(game.board(), Square::D6), Some((Color::White, Role::Pawn)));
+        assert_eq!(
+            piece_at(game.board(), Square::D6),
+            Some((Color::White, Role::Pawn))
+        );
     }
 
     #[test]
@@ -895,7 +914,10 @@ mod tests {
             .find_move(Square::A7, Square::A8, Some(Role::Knight))
             .expect("knight promotion exists");
         game.play(mv).unwrap();
-        assert_eq!(piece_at(game.board(), Square::A8), Some((Color::White, Role::Knight)));
+        assert_eq!(
+            piece_at(game.board(), Square::A8),
+            Some((Color::White, Role::Knight))
+        );
         assert_eq!(game.entries()[0].san, "a8=N");
     }
 
@@ -1003,7 +1025,12 @@ mod tests {
         let (game, skipped) = game_from_parsed(&parsed[0]).unwrap();
         assert!(skipped.is_empty());
         assert_eq!(game.ply(), 33);
-        assert_eq!(game.end(), Some(GameEnd::Checkmate { winner: Color::White }));
+        assert_eq!(
+            game.end(),
+            Some(GameEnd::Checkmate {
+                winner: Color::White
+            })
+        );
         assert_eq!(game.result_token(), "1-0");
     }
 
@@ -1032,8 +1059,7 @@ mod tests {
 
         // A PGN missing headers still yields a complete set rather than blanks
         // that would be written as empty tags.
-        let bare: std::collections::BTreeMap<String, String> =
-            std::collections::BTreeMap::new();
+        let bare: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
         let fallback = PgnTags::from_map(&bare);
         assert_eq!(fallback.white, PgnTags::default().white);
         assert_eq!(fallback.result, None);

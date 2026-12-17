@@ -13,12 +13,15 @@
 //! those rows; it never asks the engine again.
 
 use crate::data::{Db, ReviewInput, ReviewMoveInput};
-use shakmaty::Position;
 use crate::engine::{AnalyzeRequest, EngineInfo, Score, SearchInfo};
+use shakmaty::Position;
 
 use super::accuracy::{AccuracyConfig, GameAccuracy};
 use super::commentary::{self, Note};
-use super::{captures_equal_or_lesser, is_capture, is_true_sacrifice, Classification, Judgement, Line, PositionEval, Rules, Thresholds};
+use super::{
+    Classification, Judgement, Line, PositionEval, Rules, Thresholds, captures_equal_or_lesser,
+    is_capture, is_true_sacrifice,
+};
 
 /// The score of a position the rules have already settled, or `None` when
 /// there is still a game to play. Needed because the engine returns no
@@ -294,11 +297,8 @@ impl ReviewOutcome {
     /// biggest expected-score loss first, capped so the list stays a review and
     /// not a second move list.
     pub fn key_moments(&self) -> Vec<usize> {
-        let mut problems: Vec<&GradedMove> = self
-            .moves
-            .iter()
-            .filter(|m| m.class.is_problem())
-            .collect();
+        let mut problems: Vec<&GradedMove> =
+            self.moves.iter().filter(|m| m.class.is_problem()).collect();
         if problems.is_empty() {
             problems = self.moves.iter().collect();
         }
@@ -464,8 +464,16 @@ impl ReviewRun {
 
         let title = format!(
             "{} vs {}",
-            first.tags.get("White").cloned().unwrap_or_else(|| "?".into()),
-            first.tags.get("Black").cloned().unwrap_or_else(|| "?".into())
+            first
+                .tags
+                .get("White")
+                .cloned()
+                .unwrap_or_else(|| "?".into()),
+            first
+                .tags
+                .get("Black")
+                .cloned()
+                .unwrap_or_else(|| "?".into())
         );
         let result = first
             .result
@@ -536,9 +544,7 @@ impl ReviewRun {
     /// Returns true when it advanced, so the caller re-checks for work.
     pub fn settle_decided(&mut self) -> bool {
         let mut advanced = false;
-        while self.request.is_none()
-            && self.waiting_played.is_none()
-            && self.next < self.fens.len()
+        while self.request.is_none() && self.waiting_played.is_none() && self.next < self.fens.len()
         {
             let Some(score) = decided_score(&self.fens[self.next]) else {
                 break;
@@ -780,8 +786,9 @@ impl ReviewRun {
             };
             let best_uci = before_eval.best_uci().map(str::to_string);
             let best_san = best_uci.as_deref().and_then(|uci| {
-                crate::chess_core::parse_uci(position, uci)
-                    .map(|best| shakmaty::san::SanPlus::from_move(position.clone(), best).to_string())
+                crate::chess_core::parse_uci(position, uci).map(|best| {
+                    shakmaty::san::SanPlus::from_move(position.clone(), best).to_string()
+                })
             });
             let played_pv = self
                 .played_extra
@@ -929,7 +936,11 @@ impl BatchReview {
         }
         let percent = (self.progress(current) * 100.0).round() as u32;
         if self.index >= self.queue.len() {
-            format!("Reviewed {} of {} · {percent}%", self.completed, self.total())
+            format!(
+                "Reviewed {} of {} · {percent}%",
+                self.completed,
+                self.total()
+            )
         } else {
             format!(
                 "Reviewing game {} of {} · {percent}%",
@@ -992,7 +1003,11 @@ mod tests {
                 };
                 // Give each slot a legal first move so `feed` accepts it; the
                 // pipeline only reads pv[0] of the best line.
-                info.pv = vec![if slot == 0 { "e2e4".into() } else { "d2d4".into() }];
+                info.pv = vec![if slot == 0 {
+                    "e2e4".into()
+                } else {
+                    "d2d4".into()
+                }];
                 run.feed(id, &info);
             }
             assert!(run.finished(id), "search {i} finished");
@@ -1114,7 +1129,11 @@ mod tests {
     fn every_move_is_graded_from_the_two_evaluations_around_it() {
         let mut run = ReviewRun::from_pgn(7, pgn(), ReviewConfig::default()).unwrap();
         run.attach_engine(engine());
-        drive(&mut run, &[Score::Cp(20), Score::Cp(15), Score::Cp(300)], 18);
+        drive(
+            &mut run,
+            &[Score::Cp(20), Score::Cp(15), Score::Cp(300)],
+            18,
+        );
         let outcome = run.outcome.as_ref().expect("graded");
 
         assert_eq!(outcome.moves.len(), 2);
@@ -1151,15 +1170,22 @@ mod tests {
 
         let mut swung = ReviewRun::from_pgn(7, pgn(), ReviewConfig::default()).unwrap();
         swung.attach_engine(engine());
-        drive(&mut swung, &[Score::Cp(0), Score::Cp(0), Score::Cp(900)], 18);
+        drive(
+            &mut swung,
+            &[Score::Cp(0), Score::Cp(0), Score::Cp(900)],
+            18,
+        );
         let outcome = swung.outcome.as_ref().unwrap();
         // Black's e5 walked into a lost position; White played no losing move.
         assert!((outcome.accuracy_for(true).unwrap() - 100.0).abs() < 0.01);
         assert!(outcome.accuracy_for(false).unwrap() < 50.0);
-        assert_eq!(outcome.counts(false)[Classification::ALL
-            .iter()
-            .position(|c| *c == Classification::Blunder)
-            .unwrap()], 1);
+        assert_eq!(
+            outcome.counts(false)[Classification::ALL
+                .iter()
+                .position(|c| *c == Classification::Blunder)
+                .unwrap()],
+            1
+        );
     }
 
     #[test]
@@ -1169,7 +1195,11 @@ mod tests {
         // White had mate in one and played e4 instead, after which Black is
         // simply winning: the forced mate is gone, which is a miss whatever the
         // exact number says.
-        drive(&mut run, &[Score::Mate(1), Score::Cp(300), Score::Cp(300)], 18);
+        drive(
+            &mut run,
+            &[Score::Mate(1), Score::Cp(300), Score::Cp(300)],
+            18,
+        );
         let outcome = run.outcome.as_ref().unwrap();
         assert_eq!(outcome.moves.len(), 2);
         // The eval after the first move no longer sees White's mate.
@@ -1215,7 +1245,8 @@ mod tests {
         let profile = db.create_profile("Player", "").unwrap();
         db.set_setting(profile, ReviewConfig::THRESHOLDS_KEY, "{not json")
             .unwrap();
-        db.set_setting(profile, ReviewConfig::MULTIPV_KEY, "99").unwrap();
+        db.set_setting(profile, ReviewConfig::MULTIPV_KEY, "99")
+            .unwrap();
         let config = ReviewConfig::load(&db, profile);
         assert_eq!(config.thresholds, Thresholds::default());
         assert_eq!(config.multipv, 5, "clamped to the engine's sensible width");
@@ -1261,7 +1292,10 @@ mod tests {
         assert!(moves[0].accuracy.is_some());
 
         // The review header says exactly what was used.
-        let stored = db.latest_review(profile, game_id).unwrap().expect("a stored pass");
+        let stored = db
+            .latest_review(profile, game_id)
+            .unwrap()
+            .expect("a stored pass");
         assert_eq!(stored.engine_label(), "Stockfish 19");
         assert!(stored.accuracy_white.is_some_and(|a| a > 99.0));
         assert!(stored.accuracy_black.is_some_and(|a| a < 50.0));
@@ -1312,8 +1346,8 @@ mod tests {
     /// ```
     #[test]
     fn live_review_dump() {
-        use crate::engine::{EngineManager, EngineMode, EngineOptions, EngineRole, EngineEvent};
-        use crate::review::{material_pawns, expectation};
+        use crate::engine::{EngineEvent, EngineManager, EngineMode, EngineOptions, EngineRole};
+        use crate::review::{expectation, material_pawns};
         use std::time::{Duration, Instant};
 
         fn material_for(position: &shakmaty::Chess, mover: shakmaty::Color) -> i32 {
@@ -1337,7 +1371,10 @@ mod tests {
             let deadline = Instant::now() + Duration::from_secs(900);
             while Instant::now() < deadline {
                 run.settle_decided();
-                if matches!(run.state, RunState::Done | RunState::Failed | RunState::Cancelled) {
+                if matches!(
+                    run.state,
+                    RunState::Done | RunState::Failed | RunState::Cancelled
+                ) {
                     break;
                 }
                 if let Some(request) = run.next_request() {
@@ -1410,8 +1447,11 @@ mod tests {
                         .and_then(|g| {
                             let mv_played = crate::chess_core::parse_uci(g.position(), &mv.uci)?;
                             Some(crate::review::sacrifice_trace(
-                                g.position(), mv_played, &mv.played_pv,
-                                &crate::review::Rules::load_default()))
+                                g.position(),
+                                mv_played,
+                                &mv.played_pv,
+                                &crate::review::Rules::load_default(),
+                            ))
                         });
                     println!(
                         "BRILLIANT_TRACE ply={} san={} fen={} trace={:?}",
@@ -1481,7 +1521,12 @@ mod tests {
         // Database games (all stored reviewed passes by default).
         if let Ok(path) = std::env::var("CT_DUMP_DB") {
             let db = Db::open(std::path::Path::new(&path)).expect("audit database");
-            let profile = db.profiles().unwrap().first().map(|p| p.id).expect("profile");
+            let profile = db
+                .profiles()
+                .unwrap()
+                .first()
+                .map(|p| p.id)
+                .expect("profile");
             let ids: Vec<i64> = std::env::var("CT_DUMP_GAMES")
                 .unwrap_or_else(|_| "1,592".into())
                 .split(',')
@@ -1495,7 +1540,11 @@ mod tests {
                 let started = Instant::now();
                 let outcome = run_game(&mut manager, &info, id, &pgn, config.clone());
                 dump(&outcome, &format!("db game {id}"), &mut dist);
-                eprintln!("game {id}: {} moves in {:?}", outcome.moves.len(), started.elapsed());
+                eprintln!(
+                    "game {id}: {} moves in {:?}",
+                    outcome.moves.len(),
+                    started.elapsed()
+                );
                 games += 1;
                 moves += outcome.moves.len();
             }
@@ -1512,13 +1561,21 @@ mod tests {
             let trace = game.and_then(|g| {
                 let mv = crate::chess_core::parse_uci(g.position(), &m.uci)?;
                 Some(crate::review::sacrifice_trace(
-                    g.position(), mv, &m.played_pv, &crate::review::Rules::load_default()))
+                    g.position(),
+                    mv,
+                    &m.played_pv,
+                    &crate::review::Rules::load_default(),
+                ))
             });
             println!(
                 "CHECK Byrne-Fischer 17...Be6: class={} sacrifice={} cp_before={} win_before={:.3} win_after={:.3} loss={:.4} trace={:?}",
-                m.class.label(), m.sacrifice, m.cp_before,
+                m.class.label(),
+                m.sacrifice,
+                m.cp_before,
                 crate::review::expectation(m.cp_before),
-                1.0 - crate::review::expectation(m.cp_after), m.win_loss, trace
+                1.0 - crate::review::expectation(m.cp_after),
+                m.win_loss,
+                trace
             );
         } else {
             println!("CHECK Byrne-Fischer 17...Be6: move not found at ply 33");
@@ -1526,7 +1583,8 @@ mod tests {
         if let Some(m) = outcome.moves.iter().find(|m| m.san == "d5" && m.ply == 9) {
             println!(
                 "CHECK Byrne-Fischer 5...d5: class={} sacrifice={} (was false Brilliant before the capture-extension fix)",
-                m.class.label(), m.sacrifice
+                m.class.label(),
+                m.sacrifice
             );
         } else {
             println!("CHECK Byrne-Fischer 5...d5: move not found at ply 9");
@@ -1538,18 +1596,30 @@ mod tests {
         eprintln!("Opera: {:?}", started.elapsed());
         games += 1;
         moves += outcome.moves.len();
-        if let Some(m) = outcome.moves.iter().find(|m| m.san == "Qb8+" && m.ply == 30) {
+        if let Some(m) = outcome
+            .moves
+            .iter()
+            .find(|m| m.san == "Qb8+" && m.ply == 30)
+        {
             let game = crate::chess_core::Game::from_fen(&outcome.fens[m.ply]).ok();
             let trace = game.and_then(|g| {
                 let mv = crate::chess_core::parse_uci(g.position(), &m.uci)?;
                 Some(crate::review::sacrifice_trace(
-                    g.position(), mv, &m.played_pv, &crate::review::Rules::load_default()))
+                    g.position(),
+                    mv,
+                    &m.played_pv,
+                    &crate::review::Rules::load_default(),
+                ))
             });
             println!(
                 "CHECK Opera 16.Qb8+: class={} sacrifice={} cp_before={} win_before={:.3} win_after={:.3} loss={:.4} trace={:?}",
-                m.class.label(), m.sacrifice, m.cp_before,
+                m.class.label(),
+                m.sacrifice,
+                m.cp_before,
                 crate::review::expectation(m.cp_before),
-                1.0 - crate::review::expectation(m.cp_after), m.win_loss, trace
+                1.0 - crate::review::expectation(m.cp_after),
+                m.win_loss,
+                trace
             );
         } else {
             println!("CHECK Opera 16.Qb8+: move not found at ply 30");
@@ -1568,4 +1638,3 @@ mod tests {
         manager.shutdown();
     }
 }
-

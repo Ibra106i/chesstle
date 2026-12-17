@@ -14,8 +14,8 @@ use tracing::{debug, warn};
 use super::manager::EngineRole;
 use super::process::EngineProcess;
 use super::{
-    parse_bestmove, parse_info, parse_option, AnalyzeRequest, EngineBinary, EngineInfo,
-    EngineOptions, SearchInfo,
+    AnalyzeRequest, EngineBinary, EngineInfo, EngineOptions, SearchInfo, parse_bestmove,
+    parse_info, parse_option,
 };
 
 /// What an engine thread reports back to the manager.
@@ -107,10 +107,9 @@ impl EventSink {
     fn send(&self, event: EngineEvent) {
         let terminal = !matches!(event, EngineEvent::Info { .. });
         let _ = self.tx.send(event);
-        if terminal
-            && let Some(wake) = &self.wake {
-                wake();
-            }
+        if terminal && let Some(wake) = &self.wake {
+            wake();
+        }
     }
 }
 
@@ -302,7 +301,11 @@ fn apply_options(
     set(
         process,
         "UCI_LimitStrength",
-        if options.limit_strength { "true" } else { "false" },
+        if options.limit_strength {
+            "true"
+        } else {
+            "false"
+        },
     );
     if let (true, Some(elo)) = (options.limit_strength, options.elo) {
         set(process, "UCI_Elo", &elo.to_string());
@@ -375,9 +378,7 @@ fn session(
                         if let Some(next) = pending_options.take() {
                             *options = next;
                             if apply_options(process, info, options).is_none() {
-                                return SessionEnd::Crashed(
-                                    "options were not acknowledged".into(),
-                                );
+                                return SessionEnd::Crashed("options were not acknowledged".into());
                             }
                         }
                         if start_with_width(
@@ -391,9 +392,7 @@ fn session(
                         )
                         .is_some()
                         {
-                            return SessionEnd::Crashed(
-                                "options were not acknowledged".into(),
-                            );
+                            return SessionEnd::Crashed("options were not acknowledged".into());
                         }
                     }
                 }
@@ -466,19 +465,20 @@ fn session(
                         events,
                     )
                     .is_some()
-                    {
-                        return SessionEnd::Crashed("options were not acknowledged".into());
-                    }
+                {
+                    return SessionEnd::Crashed("options were not acknowledged".into());
+                }
                 continue;
             }
             if let Some(search_info) = parse_info(&line)
-                && let Some((role, id)) = searching {
-                    events.send(EngineEvent::Info {
-                        role,
-                        id,
-                        info: search_info,
-                    });
-                }
+                && let Some((role, id)) = searching
+            {
+                events.send(EngineEvent::Info {
+                    role,
+                    id,
+                    info: search_info,
+                });
+            }
         }
 
         drop(_output_span);
@@ -526,10 +526,11 @@ fn start_with_width(
     events: &EventSink,
 ) -> Option<()> {
     if let Some(width) = request.multipv
-        && width != options.multipv {
-            options.multipv = width;
-            apply_options(process, info, options)?;
-        }
+        && width != options.multipv
+    {
+        options.multipv = width;
+        apply_options(process, info, options)?;
+    }
     start(process, role, request, searching, events);
     None
 }

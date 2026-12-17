@@ -6,7 +6,7 @@
 //! then tinted with the active theme colour at draw time. The source artwork
 //! is a white mask so a single texture serves every theme colour.
 
-use egui::{pos2, Color32, ColorImage, Context, Rect, TextureHandle, TextureOptions, Ui};
+use egui::{Color32, ColorImage, Context, Rect, TextureHandle, TextureOptions, Ui, pos2};
 
 pub const NAMES: &[&str] = &[
     "brand",
@@ -41,33 +41,102 @@ pub const NAMES: &[&str] = &[
 
 const SOURCES: &[(&str, &str)] = &[
     ("brand", include_str!("../../assets/icons/brand.svg")),
-    ("route-home", include_str!("../../assets/icons/route-home.svg")),
-    ("route-bot-ladder", include_str!("../../assets/icons/route-bot-ladder.svg")),
-    ("route-live-game", include_str!("../../assets/icons/route-live-game.svg")),
-    ("route-game-review", include_str!("../../assets/icons/route-game-review.svg")),
-    ("route-accounts", include_str!("../../assets/icons/route-accounts.svg")),
-    ("route-insights", include_str!("../../assets/icons/route-insights.svg")),
-    ("route-puzzles", include_str!("../../assets/icons/route-puzzles.svg")),
-    ("route-bot-builder", include_str!("../../assets/icons/route-bot-builder.svg")),
-    ("route-training", include_str!("../../assets/icons/route-training.svg")),
-    ("route-settings", include_str!("../../assets/icons/route-settings.svg")),
-    ("route-theme-editor", include_str!("../../assets/icons/route-theme-editor.svg")),
-    ("route-learn", include_str!("../../assets/icons/route-learn.svg")),
-    ("route-pathway", include_str!("../../assets/icons/route-pathway.svg")),
-    ("route-course-creator", include_str!("../../assets/icons/route-course-creator.svg")),
-    ("route-lesson", include_str!("../../assets/icons/route-lesson.svg")),
-    ("route-calibration", include_str!("../../assets/icons/route-calibration.svg")),
-    ("route-review-queue", include_str!("../../assets/icons/route-review-queue.svg")),
-    ("route-game-catalog", include_str!("../../assets/icons/route-game-catalog.svg")),
+    (
+        "route-home",
+        include_str!("../../assets/icons/route-home.svg"),
+    ),
+    (
+        "route-bot-ladder",
+        include_str!("../../assets/icons/route-bot-ladder.svg"),
+    ),
+    (
+        "route-live-game",
+        include_str!("../../assets/icons/route-live-game.svg"),
+    ),
+    (
+        "route-game-review",
+        include_str!("../../assets/icons/route-game-review.svg"),
+    ),
+    (
+        "route-accounts",
+        include_str!("../../assets/icons/route-accounts.svg"),
+    ),
+    (
+        "route-insights",
+        include_str!("../../assets/icons/route-insights.svg"),
+    ),
+    (
+        "route-puzzles",
+        include_str!("../../assets/icons/route-puzzles.svg"),
+    ),
+    (
+        "route-bot-builder",
+        include_str!("../../assets/icons/route-bot-builder.svg"),
+    ),
+    (
+        "route-training",
+        include_str!("../../assets/icons/route-training.svg"),
+    ),
+    (
+        "route-settings",
+        include_str!("../../assets/icons/route-settings.svg"),
+    ),
+    (
+        "route-theme-editor",
+        include_str!("../../assets/icons/route-theme-editor.svg"),
+    ),
+    (
+        "route-learn",
+        include_str!("../../assets/icons/route-learn.svg"),
+    ),
+    (
+        "route-pathway",
+        include_str!("../../assets/icons/route-pathway.svg"),
+    ),
+    (
+        "route-course-creator",
+        include_str!("../../assets/icons/route-course-creator.svg"),
+    ),
+    (
+        "route-lesson",
+        include_str!("../../assets/icons/route-lesson.svg"),
+    ),
+    (
+        "route-calibration",
+        include_str!("../../assets/icons/route-calibration.svg"),
+    ),
+    (
+        "route-review-queue",
+        include_str!("../../assets/icons/route-review-queue.svg"),
+    ),
+    (
+        "route-game-catalog",
+        include_str!("../../assets/icons/route-game-catalog.svg"),
+    ),
     ("play", include_str!("../../assets/icons/play.svg")),
     ("swap", include_str!("../../assets/icons/swap.svg")),
     ("sync", include_str!("../../assets/icons/sync.svg")),
-    ("arrow-right", include_str!("../../assets/icons/arrow-right.svg")),
+    (
+        "arrow-right",
+        include_str!("../../assets/icons/arrow-right.svg"),
+    ),
     ("flip", include_str!("../../assets/icons/flip.svg")),
-    ("skip-back", include_str!("../../assets/icons/skip-back.svg")),
-    ("step-back", include_str!("../../assets/icons/step-back.svg")),
-    ("step-forward", include_str!("../../assets/icons/step-forward.svg")),
-    ("skip-forward", include_str!("../../assets/icons/skip-forward.svg")),
+    (
+        "skip-back",
+        include_str!("../../assets/icons/skip-back.svg"),
+    ),
+    (
+        "step-back",
+        include_str!("../../assets/icons/step-back.svg"),
+    ),
+    (
+        "step-forward",
+        include_str!("../../assets/icons/step-forward.svg"),
+    ),
+    (
+        "skip-forward",
+        include_str!("../../assets/icons/skip-forward.svg"),
+    ),
 ];
 
 fn source(name: &str) -> Option<&'static str> {
@@ -149,7 +218,8 @@ mod tests {
         for name in NAMES {
             assert!(source(name).is_some(), "missing source for {name}");
             for px in [16, 20, 24] {
-                let image = rasterize(name, px).unwrap_or_else(|| panic!("{name} at {px}px failed"));
+                let image =
+                    rasterize(name, px).unwrap_or_else(|| panic!("{name} at {px}px failed"));
                 assert_eq!(image.resolution(), [px as usize, px as usize]);
                 let covered = image.pixels().iter().filter(|p| p.a() > 0).count();
                 assert!(

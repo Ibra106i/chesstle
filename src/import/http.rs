@@ -252,18 +252,12 @@ pub mod testing {
         }
 
         pub fn last_url(&self) -> Option<String> {
-            self.requests()
-                .last()
-                .map(|(url, _)| url.clone())
+            self.requests().last().map(|(url, _)| url.clone())
         }
     }
 
     impl Transport for FakeTransport {
-        fn get(
-            &self,
-            url: &str,
-            headers: &[(&str, String)],
-        ) -> Result<HttpResponse, ImportError> {
+        fn get(&self, url: &str, headers: &[(&str, String)]) -> Result<HttpResponse, ImportError> {
             self.requests.lock().unwrap().push((
                 url.to_string(),
                 headers

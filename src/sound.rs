@@ -101,7 +101,11 @@ impl SoundConfig {
     }
 
     pub fn save(&self, db: &Db, profile: i64) {
-        let _ = db.set_setting(profile, "sound.enabled", if self.enabled { "1" } else { "0" });
+        let _ = db.set_setting(
+            profile,
+            "sound.enabled",
+            if self.enabled { "1" } else { "0" },
+        );
         let _ = db.set_setting(profile, "sound.volume", &format!("{:.2}", self.volume));
     }
 }
@@ -119,7 +123,9 @@ impl Backend {
     /// The command line that plays one file.
     fn command(&self, file: &Path) -> (PathBuf, Vec<String>) {
         match self {
-            Backend::PipeWire(p) | Backend::PulseAudio(p) => (p.clone(), vec![file.display().to_string()]),
+            Backend::PipeWire(p) | Backend::PulseAudio(p) => {
+                (p.clone(), vec![file.display().to_string()])
+            }
             Backend::Alsa(p) => (
                 p.clone(),
                 vec!["-q".to_string(), file.display().to_string()],
@@ -149,7 +155,7 @@ impl Backend {
 
 /// Looks for the first usable player on `PATH`.
 pub fn discover() -> Option<Backend> {
-        crate::ui_thread_guard!("sound backend discovery (fs)");
+    crate::ui_thread_guard!("sound backend discovery (fs)");
     if let Some(p) = find_in_path("pw-play") {
         return Some(Backend::PipeWire(p));
     }
@@ -269,9 +275,10 @@ fn sound_file(
 ) -> Option<PathBuf> {
     let key = (kind.key().to_string(), bucket);
     if let Ok(map) = written.lock()
-        && let Some(path) = map.get(&key) {
-            return Some(path.clone());
-        }
+        && let Some(path) = map.get(&key)
+    {
+        return Some(path.clone());
+    }
     std::fs::create_dir_all(dir).ok()?;
     let path = dir.join(format!("{}-{bucket}.wav", kind.key()));
     let volume = bucket as f32 / 20.0;
@@ -356,10 +363,13 @@ mod tests {
             let rate = u32::from_le_bytes([bytes[24], bytes[25], bytes[26], bytes[27]]);
             assert_eq!(channels, 1);
             assert_eq!(rate, SAMPLE_RATE);
-            let data_len = u32::from_le_bytes([bytes[40], bytes[41], bytes[42], bytes[43]]) as usize;
+            let data_len =
+                u32::from_le_bytes([bytes[40], bytes[41], bytes[42], bytes[43]]) as usize;
             assert_eq!(data_len + 44, bytes.len());
             let peak = bytes[44..]
-                .as_chunks::<2>().0.iter()
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|c| i16::from_le_bytes([c[0], c[1]]).unsigned_abs())
                 .max()
                 .unwrap_or(0);
@@ -373,7 +383,9 @@ mod tests {
         let quiet = wav_bytes(SoundKind::Move, 0.2);
         let peak = |b: &[u8]| {
             b[44..]
-                .as_chunks::<2>().0.iter()
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|c| i16::from_le_bytes([c[0], c[1]]).unsigned_abs())
                 .max()
                 .unwrap_or(0)

@@ -10,9 +10,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use tracing::{info, warn};
 
 use super::worker::{EngineEvent, WorkerCommand};
-use super::{
-    AnalyzeRequest, EngineBinary, EngineInfo, EngineOptions, UciOption,
-};
+use super::{AnalyzeRequest, EngineBinary, EngineInfo, EngineOptions, UciOption};
 
 /// Which workload a job belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -154,7 +152,12 @@ impl EngineManager {
     }
 
     /// Stop every thread and start again with new settings or mode.
-    pub fn restart(&mut self, binary: Option<EngineBinary>, mode: EngineMode, options: EngineOptions) {
+    pub fn restart(
+        &mut self,
+        binary: Option<EngineBinary>,
+        mode: EngineMode,
+        options: EngineOptions,
+    ) {
         self.shutdown();
         self.mode = mode;
         self.info = None;
@@ -167,7 +170,10 @@ impl EngineManager {
     }
 
     pub fn shutdown(&mut self) {
-        for tx in [self.opponent.take(), self.coach.take()].into_iter().flatten() {
+        for tx in [self.opponent.take(), self.coach.take()]
+            .into_iter()
+            .flatten()
+        {
             let _ = tx.send(WorkerCommand::Shutdown);
         }
         self.ready = [false; 2];
@@ -196,7 +202,10 @@ impl EngineManager {
 
     /// The engine's advertised options, once the handshake has happened.
     pub fn options(&self) -> &[UciOption] {
-        self.info.as_ref().map(|i| i.options.as_slice()).unwrap_or(&[])
+        self.info
+            .as_ref()
+            .map(|i| i.options.as_slice())
+            .unwrap_or(&[])
     }
 
     /// Submit a search. The id is allocated here so callers cannot collide.
@@ -269,9 +278,10 @@ impl EngineManager {
         // In Split mode, mark readiness per role from the events above.
         for event in &out {
             if let EngineEvent::Ready { role, .. } = event
-                && self.mode == EngineMode::Split {
-                    self.ready[role.index()] = true;
-                }
+                && self.mode == EngineMode::Split
+            {
+                self.ready[role.index()] = true;
+            }
         }
         out
     }
@@ -309,7 +319,8 @@ mod bounded_tests {
 
     #[test]
     fn poll_bounded_leaves_the_rest_for_later_frames() {
-        let mut manager = EngineManager::start(None, EngineMode::Single, EngineOptions::coach(16, 1));
+        let mut manager =
+            EngineManager::start(None, EngineMode::Single, EngineOptions::coach(16, 1));
         for id in 0..5 {
             manager.event_tx.send(info_event(id)).unwrap();
         }

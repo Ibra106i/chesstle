@@ -117,16 +117,16 @@ impl AccuracyConfig {
         }
         let n = graded.len() as f64;
         let arithmetic = graded.iter().sum::<f64>() / n;
-        let harmonic = n
-            / graded
-                .iter()
-                .map(|a| 1.0 / a.max(self.harmonic_floor))
-                .sum::<f64>();
+        let harmonic = n / graded
+            .iter()
+            .map(|a| 1.0 / a.max(self.harmonic_floor))
+            .sum::<f64>();
         let total = self.arithmetic_weight + self.harmonic_weight;
         if total <= 0.0 {
             return Some(arithmetic.clamp(0.0, 100.0));
         }
-        let blended = (self.arithmetic_weight * arithmetic + self.harmonic_weight * harmonic) / total;
+        let blended =
+            (self.arithmetic_weight * arithmetic + self.harmonic_weight * harmonic) / total;
         Some(blended.clamp(0.0, 100.0))
     }
 }
@@ -201,7 +201,10 @@ mod tests {
         let blended = config.game_accuracy(&scores).unwrap();
         let arithmetic = scores.iter().sum::<f64>() / scores.len() as f64;
 
-        assert!(blended < arithmetic, "{blended} should be under {arithmetic}");
+        assert!(
+            blended < arithmetic,
+            "{blended} should be under {arithmetic}"
+        );
         // One bad move among twenty still leaves a high but imperfect score.
         assert!((85.0..97.0).contains(&blended), "got {blended}");
     }

@@ -259,11 +259,7 @@ mod tests {
         let json = r#"{"games":[{"url":"a"},{"url":"b"},{"url":"c"}]}"#;
         assert_eq!(
             elements(json, "games"),
-            vec![
-                r#"{"url":"a"}"#,
-                r#"{"url":"b"}"#,
-                r#"{"url":"c"}"#
-            ]
+            vec![r#"{"url":"a"}"#, r#"{"url":"b"}"#, r#"{"url":"c"}"#]
         );
     }
 
@@ -333,6 +329,9 @@ mod tests {
         // A reply cut off inside an element reports that too.
         let mut reader = ArrayReader::open(r#"{"games":[{"url":"a"#.as_bytes(), "games").unwrap();
         let err = reader.next_element().unwrap_err();
-        assert!(err.contains("mid-element") || err.contains("ended"), "{err}");
+        assert!(
+            err.contains("mid-element") || err.contains("ended"),
+            "{err}"
+        );
     }
 }

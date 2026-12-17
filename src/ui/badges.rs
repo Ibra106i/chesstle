@@ -2,7 +2,7 @@
 //! and the live coach. Every mark is drawn with painter shapes, never font
 //! glyphs, so it renders identically on every platform and scales with HiDPI.
 
-use egui::{pos2, vec2, Color32, Painter, Pos2, Response, Sense, Stroke, Ui};
+use egui::{Color32, Painter, Pos2, Response, Sense, Stroke, Ui, pos2, vec2};
 
 use crate::review::Classification;
 
@@ -55,7 +55,10 @@ fn check(painter: &Painter, c: Pos2, r: f32, ink: Color32, width_scale: f32) {
         pos2(c.x - r * 0.12, c.y + r * 0.40),
         pos2(c.x + r * 0.50, c.y - r * 0.42),
     ];
-    painter.add(egui::Shape::line(pts, Stroke::new(r * 0.28 * width_scale, ink)));
+    painter.add(egui::Shape::line(
+        pts,
+        Stroke::new(r * 0.28 * width_scale, ink),
+    ));
 }
 
 fn star(painter: &Painter, c: Pos2, r: f32, ink: Color32) {
@@ -171,7 +174,8 @@ mod tests {
     fn shapes_for(class: Classification) -> Vec<egui::Shape> {
         let ctx = egui::Context::default();
         let mut output = ctx.run_pass(RawInput::default(), |ctx| {
-            let painter = ctx.layer_painter(LayerId::new(Order::Foreground, Id::unique("badge-test")));
+            let painter =
+                ctx.layer_painter(LayerId::new(Order::Foreground, Id::unique("badge-test")));
             paint_badge(&painter, pos2(100.0, 100.0), 32.0, class, 1.0);
         });
         let shapes = std::mem::take(&mut output.shapes)
@@ -194,9 +198,18 @@ mod tests {
 
     #[test]
     fn badge_colours_match_the_spec_palette() {
-        assert_eq!(colour(Classification::Brilliant), Color32::from_rgb(0x26, 0xC2, 0xA3));
-        assert_eq!(colour(Classification::Great), Color32::from_rgb(0x5B, 0x8B, 0xF5));
-        assert_eq!(colour(Classification::Blunder), Color32::from_rgb(0xE5, 0x48, 0x4D));
+        assert_eq!(
+            colour(Classification::Brilliant),
+            Color32::from_rgb(0x26, 0xC2, 0xA3)
+        );
+        assert_eq!(
+            colour(Classification::Great),
+            Color32::from_rgb(0x5B, 0x8B, 0xF5)
+        );
+        assert_eq!(
+            colour(Classification::Blunder),
+            Color32::from_rgb(0xE5, 0x48, 0x4D)
+        );
         assert_eq!(with_alpha(colour(Classification::Brilliant), 140).a(), 140);
     }
 
@@ -206,7 +219,9 @@ mod tests {
         for class in Classification::ALL {
             let shapes = shapes_for(class);
             assert!(
-                shapes.iter().all(|shape| !matches!(shape, egui::Shape::Text(_))),
+                shapes
+                    .iter()
+                    .all(|shape| !matches!(shape, egui::Shape::Text(_))),
                 "{} used a font glyph instead of vector shapes",
                 class.label()
             );
@@ -217,9 +232,7 @@ mod tests {
                     if circle.fill == colour(class) && (circle.radius - 16.0).abs() < 0.01 {
                         fill_found = true;
                     }
-                    if circle.stroke.color == OUTLINE
-                        && (circle.stroke.width - 2.0).abs() < 0.01
-                    {
+                    if circle.stroke.color == OUTLINE && (circle.stroke.width - 2.0).abs() < 0.01 {
                         outline_found = true;
                     }
                 }

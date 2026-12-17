@@ -169,8 +169,7 @@ pub fn ratings(
 /// deduplicate on, no PGN to review, or a variant the local rules engine cannot
 /// replay. Those are counted, not silently dropped.
 pub fn parse_game(element: &str, player: &str) -> Result<Option<ImportedGame>, String> {
-    let value: Value =
-        serde_json::from_str(element).map_err(|e| format!("game record: {e}"))?;
+    let value: Value = serde_json::from_str(element).map_err(|e| format!("game record: {e}"))?;
 
     let url = value
         .get("url")
@@ -206,10 +205,7 @@ pub fn parse_game(element: &str, player: &str) -> Result<Option<ImportedGame>, S
         None
     };
 
-    let result = match (
-        side_outcome(&value, "white"),
-        side_outcome(&value, "black"),
-    ) {
+    let result = match (side_outcome(&value, "white"), side_outcome(&value, "black")) {
         (Some("win"), _) => "1-0".to_string(),
         (_, Some("win")) => "0-1".to_string(),
         (Some("draw"), _) | (_, Some("draw")) => "1/2-1/2".to_string(),
@@ -324,7 +320,13 @@ mod tests {
         .to_string()
     }
 
-    fn game_json(url: &str, white: &str, black: &str, white_result: &str, black_result: &str) -> String {
+    fn game_json(
+        url: &str,
+        white: &str,
+        black: &str,
+        white_result: &str,
+        black_result: &str,
+    ) -> String {
         serde_json::json!({
             "url": url,
             "pgn": "[Event \"Live Chess\"]\n[Site \"Chess.com\"]\n[Date \"2024.03.02\"]\n\
@@ -347,7 +349,13 @@ mod tests {
     fn archives_are_ordered_oldest_first() {
         let transport = FakeTransport::new();
         transport.ok(month_json());
-        let months = archives(&transport, "carlsen", &Cancel::new(), RetryPolicy::instant()).unwrap();
+        let months = archives(
+            &transport,
+            "carlsen",
+            &Cancel::new(),
+            RetryPolicy::instant(),
+        )
+        .unwrap();
         assert_eq!(months.len(), 3);
         assert_eq!(months[0].label(), "2024/01");
         assert_eq!(months[2].label(), "2024/03");
@@ -358,8 +366,8 @@ mod tests {
     fn an_unknown_player_is_reported_by_name() {
         let transport = FakeTransport::new();
         transport.push(404, None, "");
-        let err = archives(&transport, "nobody", &Cancel::new(), RetryPolicy::instant())
-            .unwrap_err();
+        let err =
+            archives(&transport, "nobody", &Cancel::new(), RetryPolicy::instant()).unwrap_err();
         assert_eq!(err, ImportError::NotFound("nobody".into()));
         assert!(err.message().contains("nobody"));
     }
@@ -376,7 +384,13 @@ mod tests {
     fn a_since_cursor_keeps_only_the_months_that_can_hold_new_games() {
         let transport = FakeTransport::new();
         transport.ok(month_json());
-        let months = archives(&transport, "carlsen", &Cancel::new(), RetryPolicy::instant()).unwrap();
+        let months = archives(
+            &transport,
+            "carlsen",
+            &Cancel::new(),
+            RetryPolicy::instant(),
+        )
+        .unwrap();
         // Mid-February: January cannot contain anything new, February can.
         let feb_15 = days_from_civil(2024, 2, 15) * 86_400;
         let recent = months_since(&months, Some(feb_15));
@@ -390,7 +404,13 @@ mod tests {
 
     #[test]
     fn a_game_record_becomes_an_importable_game() {
-        let json = game_json("https://www.chess.com/game/live/1", "Player", "Opponent", "win", "checkmated");
+        let json = game_json(
+            "https://www.chess.com/game/live/1",
+            "Player",
+            "Opponent",
+            "win",
+            "checkmated",
+        );
         let game = parse_game(&json, "Player").unwrap().unwrap();
         assert_eq!(game.url, "https://www.chess.com/game/live/1");
         assert_eq!(game.external_id, "abc-123");
@@ -408,7 +428,13 @@ mod tests {
 
     #[test]
     fn being_checkmated_is_a_loss_from_the_players_side() {
-        let json = game_json("https://www.chess.com/game/live/2", "Player", "Opponent", "checkmated", "win");
+        let json = game_json(
+            "https://www.chess.com/game/live/2",
+            "Player",
+            "Opponent",
+            "checkmated",
+            "win",
+        );
         let game = parse_game(&json, "Player").unwrap().unwrap();
         assert_eq!(game.result, "0-1");
         assert_eq!(game.player_result(), crate::import::PlayerResult::Loss);
@@ -416,7 +442,13 @@ mod tests {
 
     #[test]
     fn a_draw_is_read_from_either_side() {
-        let json = game_json("https://www.chess.com/game/live/3", "Player", "Opponent", "agreed", "agreed");
+        let json = game_json(
+            "https://www.chess.com/game/live/3",
+            "Player",
+            "Opponent",
+            "agreed",
+            "agreed",
+        );
         let game = parse_game(&json, "Player").unwrap().unwrap();
         assert_eq!(game.result, "1/2-1/2");
         assert_eq!(game.player_result(), crate::import::PlayerResult::Draw);
@@ -464,15 +496,19 @@ mod tests {
     #[test]
     fn ratings_are_read_per_category() {
         let transport = FakeTransport::new();
-        transport.ok(
-            serde_json::json!({
-                "chess_blitz": {"last": {"rating": 3200, "date": 1}},
-                "chess_rapid": {"last": {"rating": 3100, "date": 1}},
-                "chess_daily": {"last": {"rating": 2900, "date": 1}}
-            })
-            .to_string(),
-        );
-        let ratings = ratings(&transport, "carlsen", &Cancel::new(), RetryPolicy::instant()).unwrap();
+        transport.ok(serde_json::json!({
+            "chess_blitz": {"last": {"rating": 3200, "date": 1}},
+            "chess_rapid": {"last": {"rating": 3100, "date": 1}},
+            "chess_daily": {"last": {"rating": 2900, "date": 1}}
+        })
+        .to_string());
+        let ratings = ratings(
+            &transport,
+            "carlsen",
+            &Cancel::new(),
+            RetryPolicy::instant(),
+        )
+        .unwrap();
         assert_eq!(
             ratings,
             vec![
@@ -488,15 +524,28 @@ mod tests {
         let transport = FakeTransport::new();
         transport.ok(format!(
             r#"{{"games":[{},{}]}}"#,
-            game_json("https://www.chess.com/game/live/7", "A", "B", "win", "checkmated"),
-            game_json("https://www.chess.com/game/live/8", "C", "D", "win", "checkmated")
+            game_json(
+                "https://www.chess.com/game/live/7",
+                "A",
+                "B",
+                "win",
+                "checkmated"
+            ),
+            game_json(
+                "https://www.chess.com/game/live/8",
+                "C",
+                "D",
+                "win",
+                "checkmated"
+            )
         ));
         let month = ArchiveMonth {
             year: 2024,
             month: 3,
             url: month_url("carlsen", 2024, 3),
         };
-        let mut stream = month_stream(&transport, &month, &Cancel::new(), RetryPolicy::instant()).unwrap();
+        let mut stream =
+            month_stream(&transport, &month, &Cancel::new(), RetryPolicy::instant()).unwrap();
         let mut urls = Vec::new();
         while let Some(element) = stream.next_element().unwrap() {
             let game = parse_game(&element, "A").unwrap().unwrap();

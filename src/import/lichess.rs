@@ -11,13 +11,12 @@
 use serde_json::Value;
 use shakmaty::Color;
 
-use super::{ImportedGame, ImportFilters, TimeClass, pgn_tag};
+use super::{ImportFilters, ImportedGame, TimeClass, pgn_tag};
 
 pub const API: &str = "https://lichess.org";
 
 /// How the export is being read.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[derive(Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum StreamFormat {
     /// One JSON object per line: keeps Lichess's ratings, speed and opening.
     #[default]
@@ -25,7 +24,6 @@ pub enum StreamFormat {
     /// Standard PGN text, one game after another.
     Pgn,
 }
-
 
 impl StreamFormat {
     /// The name shown in the importer's format picker.
@@ -88,10 +86,7 @@ pub fn export_url(username: &str, filters: &ImportFilters) -> String {
         let token = opening.trim().replace([' ', '&', '#', '?'], "_");
         query.push(format!("opening={token}"));
     }
-    format!(
-        "{API}/api/games/user/{username}?{}",
-        query.join("&")
-    )
+    format!("{API}/api/games/user/{username}?{}", query.join("&"))
 }
 
 /// One line of the NDJSON export.
@@ -100,8 +95,7 @@ pub fn parse_game(line: &str, player: &str) -> Result<Option<ImportedGame>, Stri
     if trimmed.is_empty() {
         return Ok(None);
     }
-    let value: Value =
-        serde_json::from_str(trimmed).map_err(|e| format!("game record: {e}"))?;
+    let value: Value = serde_json::from_str(trimmed).map_err(|e| format!("game record: {e}"))?;
     let id = value
         .get("id")
         .and_then(Value::as_str)
@@ -156,7 +150,16 @@ pub fn parse_game(line: &str, player: &str) -> Result<Option<ImportedGame>, Stri
                 .get("moves")
                 .and_then(Value::as_str)
                 .filter(|m| !m.trim().is_empty())
-                .map(|moves| synthesize_pgn(&white, &black, &result, moves, eco.as_deref(), opening_name.as_deref()))
+                .map(|moves| {
+                    synthesize_pgn(
+                        &white,
+                        &black,
+                        &result,
+                        moves,
+                        eco.as_deref(),
+                        opening_name.as_deref(),
+                    )
+                })
         });
 
     let played_at = value
@@ -380,9 +383,7 @@ pub fn parse_pgn_game(pgn: &str, player: &str) -> Option<ImportedGame> {
         None
     };
     let variant = pgn_tag(pgn, "Variant").filter(|v| v != "Standard");
-    let elo = |name: &str| {
-        pgn_tag(pgn, name).and_then(|v| v.parse::<i64>().ok())
-    };
+    let elo = |name: &str| pgn_tag(pgn, name).and_then(|v| v.parse::<i64>().ok());
     let external_id = url.rsplit('/').next().unwrap_or_default().to_string();
     Some(ImportedGame {
         external_id,
@@ -515,7 +516,8 @@ mod tests {
 
     #[test]
     fn a_game_without_a_pgn_is_rebuilt_from_its_moves() {
-        let mut value: Value = serde_json::from_str(&game_line("Player", "Opponent", Some("white"))).unwrap();
+        let mut value: Value =
+            serde_json::from_str(&game_line("Player", "Opponent", Some("white"))).unwrap();
         value.as_object_mut().unwrap().remove("pgn");
         let game = parse_game(&value.to_string(), "Player").unwrap().unwrap();
         assert!(game.pgn.contains("[White \"Player\"]"), "{}", game.pgn);
