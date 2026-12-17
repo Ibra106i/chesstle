@@ -14,7 +14,7 @@
 use shakmaty::attacks::{bishop_attacks, rook_attacks};
 use shakmaty::{Bitboard, Board, Chess, Color, Move, Position, Role, Square};
 
-use super::{colour_name, is_sacrifice, Classification, Judgement, Score};
+use super::{Classification, Judgement, Score, colour_name, is_sacrifice};
 
 /// The tactical and positional themes the coach recognises.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -36,11 +36,14 @@ pub enum Theme {
     OpenFile,
     DevelopmentLead,
     TimeTrouble,
+    PawnStructure,
+    KingSafety,
+    PieceActivity,
 }
 
 impl Theme {
     /// Every theme the coach can name, ordered as documented in the bundle.
-    pub const ALL: [Theme; 17] = [
+    pub const ALL: [Theme; 20] = [
         Theme::HangingPiece,
         Theme::Fork,
         Theme::Pin,
@@ -58,6 +61,9 @@ impl Theme {
         Theme::OpenFile,
         Theme::DevelopmentLead,
         Theme::TimeTrouble,
+        Theme::PawnStructure,
+        Theme::KingSafety,
+        Theme::PieceActivity,
     ];
 
     pub fn label(self) -> &'static str {
@@ -79,6 +85,9 @@ impl Theme {
             Theme::OpenFile => "Open file",
             Theme::DevelopmentLead => "Development lead",
             Theme::TimeTrouble => "Time trouble",
+            Theme::PawnStructure => "Pawn structure",
+            Theme::KingSafety => "King safety",
+            Theme::PieceActivity => "Piece activity",
         }
     }
 
@@ -102,6 +111,9 @@ impl Theme {
             Theme::OpenFile => "open_file",
             Theme::DevelopmentLead => "development_lead",
             Theme::TimeTrouble => "time_trouble",
+            Theme::PawnStructure => "pawn_structure",
+            Theme::KingSafety => "king_safety",
+            Theme::PieceActivity => "piece_activity",
         }
     }
 
@@ -129,6 +141,9 @@ impl Theme {
             Theme::OpenFile => 14,
             Theme::DevelopmentLead => 15,
             Theme::TimeTrouble => 16,
+            Theme::PawnStructure => 17,
+            Theme::KingSafety => 18,
+            Theme::PieceActivity => 19,
         }
     }
 }
@@ -175,7 +190,12 @@ impl Note {
 /// Every theme detector that fires for this move, most urgent first.
 ///
 /// `before` is the position in which the move was played; `mv` is that move.
-pub fn detect(before: &Chess, mv: Move, j: &Judgement, class: Option<Classification>) -> Vec<Observation> {
+pub fn detect(
+    before: &Chess,
+    mv: Move,
+    j: &Judgement,
+    class: Option<Classification>,
+) -> Vec<Observation> {
     let Ok(after) = before.clone().play(mv) else {
         return Vec::new();
     };
@@ -183,15 +203,16 @@ pub fn detect(before: &Chess, mv: Move, j: &Judgement, class: Option<Classificat
     let mut found: Vec<Observation> = Vec::new();
 
     if j.missed_mate()
-        && let Some(Score::Mate(n)) = j.before {
-            found.push(Observation {
-                theme: Theme::MissedMate,
-                detail: format!(
-                    "A forced mate in {n} was on the board before {} was played.",
-                    colour_name(mover)
-                ),
-            });
-        }
+        && let Some(Score::Mate(n)) = j.before
+    {
+        found.push(Observation {
+            theme: Theme::MissedMate,
+            detail: format!(
+                "A forced mate in {n} was on the board before {} was played.",
+                colour_name(mover)
+            ),
+        });
+    }
 
     if let Some(detail) = mate_threat(&after) {
         found.push(Observation {
@@ -281,6 +302,27 @@ pub fn detect(before: &Chess, mv: Move, j: &Judgement, class: Option<Classificat
         });
     }
 
+    if let Some(detail) = pawn_structure_label(&after, mover) {
+        found.push(Observation {
+            theme: Theme::PawnStructure,
+            detail,
+        });
+    }
+
+    if let Some(detail) = king_safety_note(&after, mover) {
+        found.push(Observation {
+            theme: Theme::KingSafety,
+            detail,
+        });
+    }
+
+    if let Some(detail) = piece_activity_note(&after, mover) {
+        found.push(Observation {
+            theme: Theme::PieceActivity,
+            detail,
+        });
+    }
+
     if j.time_pressure && class.is_some_and(Classification::is_problem) {
         found.push(Observation {
             theme: Theme::TimeTrouble,
@@ -297,12 +339,7 @@ pub fn detect(before: &Chess, mv: Move, j: &Judgement, class: Option<Classificat
 
 /// Build the complete note. `None` only when the move has no classification
 /// at all, which means the position was never evaluated twice.
-pub fn note(
-    before: &Chess,
-    mv: Move,
-    j: &Judgement,
-    class: Classification,
-) -> Option<Note> {
+pub fn note(before: &Chess, mv: Move, j: &Judgement, class: Classification) -> Option<Note> {
     let loss = j.loss()?;
     let observations = detect(before, mv, j, Some(class));
     let primary = observations.first().map(|o| o.theme);
@@ -378,7 +415,9 @@ fn fallback_detail(class: Classification) -> String {
         Classification::Good => "The move is sound, though a stronger one existed.".into(),
         Classification::Book => "The move follows established opening theory.".into(),
         Classification::Inaccuracy => "The move lets a little of the advantage slip.".into(),
-        Classification::Mistake => "The move changes the character of the position for the worse.".into(),
+        Classification::Mistake => {
+            "The move changes the character of the position for the worse.".into()
+        }
         Classification::Miss => "A winning continuation was available and was not played.".into(),
         Classification::Blunder => "The move gives the opponent a decisive advantage.".into(),
     }
@@ -419,9 +458,8 @@ fn hanging_piece(after: &Chess, mv: Move, mover: Color) -> Option<String> {
         if piece.color != mover || super::value(piece.role) < 3 {
             continue;
         }
-        let defended = !(board.attacks_to(sq, mover, occupied)
-            & !Bitboard::from_square(sq))
-        .is_empty();
+        let defended =
+            !(board.attacks_to(sq, mover, occupied) & !Bitboard::from_square(sq)).is_empty();
         if enemy_map.contains(sq) && !defended {
             candidates.push((sq, piece.role));
         }
@@ -495,8 +533,7 @@ fn pin(after: &Chess, mover: Color) -> Option<String> {
         let Some(slider) = board.piece_at(slider_sq) else {
             continue;
         };
-        if slider.color != mover
-            || !matches!(slider.role, Role::Bishop | Role::Rook | Role::Queen)
+        if slider.color != mover || !matches!(slider.role, Role::Bishop | Role::Rook | Role::Queen)
         {
             continue;
         }
@@ -541,8 +578,7 @@ fn skewer(after: &Chess, mover: Color) -> Option<String> {
         let Some(slider) = board.piece_at(slider_sq) else {
             continue;
         };
-        if slider.color != mover
-            || !matches!(slider.role, Role::Bishop | Role::Rook | Role::Queen)
+        if slider.color != mover || !matches!(slider.role, Role::Bishop | Role::Rook | Role::Queen)
         {
             continue;
         }
@@ -557,7 +593,11 @@ fn skewer(after: &Chess, mover: Color) -> Option<String> {
             if front.color == mover || !matches!(front.role, Role::King | Role::Queen) {
                 continue;
             }
-            let beyond = slider_rays(slider_sq, slider.role, occupied ^ Bitboard::from_square(royal));
+            let beyond = slider_rays(
+                slider_sq,
+                slider.role,
+                occupied ^ Bitboard::from_square(royal),
+            );
             for back_sq in Square::ALL {
                 if back_sq == royal || !beyond.contains(back_sq) {
                     continue;
@@ -646,7 +686,10 @@ fn back_rank(after: &Chess, mover: Color) -> Option<String> {
             continue;
         }
         let sq = Square::new((front as u32) * 8 + f as u32);
-        if board.piece_at(sq).is_some_and(|p| p.color == mover && p.role == Role::Pawn) {
+        if board
+            .piece_at(sq)
+            .is_some_and(|p| p.color == mover && p.role == Role::Pawn)
+        {
             pawns += 1;
         }
     }
@@ -657,8 +700,7 @@ fn back_rank(after: &Chess, mover: Color) -> Option<String> {
         board.piece_at(sq).is_some_and(|p| {
             p.color != mover
                 && matches!(p.role, Role::Rook | Role::Queen)
-                && !(rook_attacks(sq, board.occupied()) & Bitboard::from_square(king_sq))
-                    .is_empty()
+                && !(rook_attacks(sq, board.occupied()) & Bitboard::from_square(king_sq)).is_empty()
         })
     });
     if !enemy_slider {
@@ -824,9 +866,7 @@ fn bad_bishop(after: &Chess, mover: Color, ply: usize) -> Option<String> {
             .by_role(Role::Pawn)
             .into_iter()
             .filter(|p| {
-                board
-                    .piece_at(*p)
-                    .is_some_and(|pp| pp.color == mover)
+                board.piece_at(*p).is_some_and(|pp| pp.color == mover)
                     && (p.file() as u8 + p.rank() as u8) % 2 == square_colour
             })
             .count();
@@ -899,6 +939,179 @@ fn development_lead(after: &Chess, mover: Color, j: &Judgement) -> Option<String
         colour_name(mover),
         colour_name(!mover)
     ))
+}
+
+/// A plain label for the mover's pawn structure.
+fn pawn_structure_label(after: &Chess, mover: Color) -> Option<String> {
+    let board = after.board();
+    let own: Vec<Square> = Square::ALL
+        .into_iter()
+        .filter(|sq| {
+            board
+                .piece_at(*sq)
+                .is_some_and(|p| p.color == mover && p.role == Role::Pawn)
+        })
+        .collect();
+    if own.is_empty() {
+        return None;
+    }
+    let mut files = [0u8; 8];
+    for sq in &own {
+        files[sq.file() as usize] += 1;
+    }
+    let doubled = files.iter().filter(|c| **c >= 2).count();
+    let isolated = own
+        .iter()
+        .filter(|sq| {
+            let file = sq.file() as i32;
+            !own.iter().any(|o| {
+                let f = o.file() as i32;
+                f != file && (f - file).abs() == 1
+            })
+        })
+        .count();
+    let passed = own
+        .iter()
+        .filter(|sq| is_passed(board, mover, **sq))
+        .count();
+    let label = if doubled > 0 {
+        "doubled pawns"
+    } else if isolated > 0 {
+        "isolated pawns"
+    } else if passed > 0 {
+        "passed pawn"
+    } else {
+        "balanced pawns"
+    };
+    Some(format!(
+        "Pawn structure: {label} for {}, with {} pawn(s) on the board.",
+        colour_name(mover),
+        own.len()
+    ))
+}
+
+/// What protects the mover's king right now.
+fn king_safety_note(after: &Chess, mover: Color) -> Option<String> {
+    let board = after.board();
+    let king_sq = board.king_of(mover)?;
+    let direction: i32 = match mover {
+        Color::White => 1,
+        Color::Black => -1,
+    };
+    let file = king_sq.file() as i32;
+    let rank = king_sq.rank() as i32;
+    let mut shield = 0;
+    for delta in [-1, 0, 1] {
+        let f = file + delta;
+        let r = rank + direction;
+        if !(0..8).contains(&f) || !(0..8).contains(&r) {
+            continue;
+        }
+        let sq = Square::new((r as u32) * 8 + f as u32);
+        if board
+            .piece_at(sq)
+            .is_some_and(|p| p.color == mover && p.role == Role::Pawn)
+        {
+            shield += 1;
+        }
+    }
+    let attackers = Square::ALL
+        .into_iter()
+        .filter(|sq| {
+            board.piece_at(*sq).is_some_and(|p| {
+                p.color != mover
+                    && matches!(p.role, Role::Queen | Role::Rook | Role::Bishop)
+                    && board.attacks_from(*sq).contains(king_sq)
+            })
+        })
+        .count();
+    let status = if attackers > 0 {
+        format!("is attacked by {attackers} piece(s)")
+    } else {
+        "is not attacked".to_string()
+    };
+    Some(format!(
+        "King safety: {}'s king on {king_sq} has {shield} pawn(s) in front of it and {status}.",
+        colour_name(mover)
+    ))
+}
+
+/// How many pieces the mover has out and how much they can move.
+fn piece_activity_note(after: &Chess, mover: Color) -> Option<String> {
+    let board = after.board();
+    let home = match mover {
+        Color::White => 0u8,
+        Color::Black => 7u8,
+    };
+    let minors_out = Square::ALL
+        .into_iter()
+        .filter(|sq| {
+            board.piece_at(*sq).is_some_and(|p| {
+                p.color == mover
+                    && matches!(p.role, Role::Knight | Role::Bishop)
+                    && sq.rank() as u8 != home
+            })
+        })
+        .count();
+    let mobile: usize = Square::ALL
+        .into_iter()
+        .filter(|sq| {
+            board
+                .piece_at(*sq)
+                .is_some_and(|p| p.color == mover && !matches!(p.role, Role::King | Role::Pawn))
+        })
+        .map(|sq| board.attacks_from(sq).count())
+        .sum();
+    let moves = after.legal_moves().len();
+    Some(format!(
+        "Piece activity: {} has {minors_out} minor piece(s) developed, {mobile} piece square(s) controlled and {moves} legal move(s).",
+        colour_name(mover)
+    ))
+}
+
+/// Win share a move must change before a generated note is written. The same
+/// 15 percent boundary the spec uses for lesson and model game moves.
+pub const NOTE_WIN_CHANGE: f64 = 0.15;
+
+/// A short plain comment for a move whose evaluation drops by more than 15
+/// percent of the expected score. It names the idea that went wrong and the
+/// move the engine preferred, and returns `None` when the move was sound
+/// enough not to need a note.
+pub fn generated_comment(
+    before: &Chess,
+    mv: Move,
+    j: &Judgement,
+    class: Classification,
+) -> Option<String> {
+    let loss = j.loss()?;
+    if loss <= NOTE_WIN_CHANGE {
+        return None;
+    }
+    let full = note(before, mv, j, class)?;
+    let san = san_of(before, mv);
+    let best = j
+        .best_uci
+        .as_deref()
+        .and_then(|uci| crate::chess_core::parse_uci(before, uci))
+        .map(|m| san_of(before, m));
+    let idea = full
+        .observations
+        .iter()
+        .find(|o| {
+            !matches!(
+                o.theme,
+                Theme::PawnStructure | Theme::KingSafety | Theme::PieceActivity
+            )
+        })
+        .or_else(|| full.observations.first());
+    let detail = idea
+        .map(|o| o.detail.clone())
+        .unwrap_or_else(|| fallback_detail(class));
+    let best_line = match best {
+        Some(best) if best != san => format!(" The engine preferred {best}."),
+        _ => String::new(),
+    };
+    Some(format!("{san}: {detail}{best_line}"))
 }
 
 // ---- helpers -------------------------------------------------------------
@@ -997,11 +1210,7 @@ fn describe_score(score: Option<Score>, mover: Color) -> String {
     match score {
         Score::Mate(n) if n > 0 => format!("a forced mate in {n} for {}", colour_name(mover)),
         Score::Mate(0) => format!("{} is checkmated", colour_name(mover)),
-        Score::Mate(n) => format!(
-            "{} is mated in {}",
-            colour_name(mover),
-            n.unsigned_abs()
-        ),
+        Score::Mate(n) => format!("{} is mated in {}", colour_name(mover), n.unsigned_abs()),
         Score::Cp(cp) => {
             let pawns = cp as f64 / 100.0;
             format!("{pawns:+.2} for {}", colour_name(mover))
@@ -1012,7 +1221,7 @@ fn describe_score(score: Option<Score>, mover: Color) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::review::{expectation, Line};
+    use crate::review::{Line, expectation};
 
     fn chess(fen: &str) -> Chess {
         use shakmaty::fen::Fen;
@@ -1033,8 +1242,16 @@ mod tests {
             played_uci: crate::chess_core::move_to_uci(mv),
             best_uci: Some(crate::chess_core::move_to_uci(mv)),
             alternatives: vec![
-                Line { uci: String::new(), score: Score::Cp(before_cp), pv: Vec::new() },
-                Line { uci: String::new(), score: Score::Cp(before_cp - 60), pv: Vec::new() },
+                Line {
+                    uci: String::new(),
+                    score: Score::Cp(before_cp),
+                    pv: Vec::new(),
+                },
+                Line {
+                    uci: String::new(),
+                    score: Score::Cp(before_cp - 60),
+                    pv: Vec::new(),
+                },
             ],
             before: Some(Score::Cp(before_cp)),
             after: Some(Score::Cp(0)),
@@ -1124,6 +1341,78 @@ mod tests {
     fn expectation_moves_used_by_the_swing_text_are_the_shared_ones() {
         // Guard against the commentary drifting from the shared maths.
         assert!((expectation(0) - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn generated_note_fires_above_fifteen_percent_win_change() {
+        // Position built by replaying SAN: 1. e4 e5 2. Nf3 Nc6 3. Bc4 Nd4,
+        // then White takes the knight's offer wrongly with Nxe5?? allowing
+        // the fork idea to show in the note.
+        let mut game = crate::chess_core::Game::new();
+        for san in ["e4", "e5", "Nf3", "Nc6", "Bc4", "Nd4"] {
+            let parsed = shakmaty::san::SanPlus::from_ascii(san.as_bytes()).unwrap();
+            let mv = parsed.san.to_move(game.position()).unwrap();
+            game.play(mv).unwrap();
+        }
+        let before = game.position().clone();
+        let parsed = shakmaty::san::SanPlus::from_ascii(b"Nxe5").unwrap();
+        let mv = parsed.san.to_move(&before).unwrap();
+        let mut j = judgement(before.clone(), mv);
+        j.before = Some(Score::Cp(20));
+        j.after = Some(Score::Cp(400));
+        j.best_uci = Some("b1c3".into());
+        let class = Classification::Blunder;
+        // A quiet move with almost no loss produces no note.
+        let mut small = j.clone();
+        small.before = Some(Score::Cp(20));
+        small.after = Some(Score::Cp(40));
+        assert!(generated_comment(&before, mv, &small, Classification::Good).is_none());
+        let text = generated_comment(&before, mv, &j, class).expect("note");
+        assert!(text.contains("Nxe5"), "{text}");
+        assert!(text.contains("preferred"), "{text}");
+        assert!(text.ends_with('.'), "{text}");
+    }
+
+    #[test]
+    fn pawn_structure_king_safety_and_activity_notes_fire_from_replayed_san() {
+        // Replay 1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. d3 d6 5. O-O Nf6.
+        let mut game = crate::chess_core::Game::new();
+        for san in [
+            "e4", "e5", "Nf3", "Nc6", "Bc4", "Bc5", "d3", "d6", "O-O", "Nf6",
+        ] {
+            let parsed = shakmaty::san::SanPlus::from_ascii(san.as_bytes()).unwrap();
+            let mv = parsed.san.to_move(game.position()).unwrap();
+            game.play(mv).unwrap();
+        }
+        let before = game.position().clone();
+        let parsed = shakmaty::san::SanPlus::from_ascii(b"Nc3").unwrap();
+        let mv = parsed.san.to_move(&before).unwrap();
+        let j = judgement(before.clone(), mv);
+        let obs = detect(&before, mv, &j, Some(Classification::Best));
+        let themes: Vec<Theme> = obs.iter().map(|o| o.theme).collect();
+        assert!(themes.contains(&Theme::PawnStructure), "{themes:?}");
+        assert!(themes.contains(&Theme::KingSafety), "{themes:?}");
+        assert!(themes.contains(&Theme::PieceActivity), "{themes:?}");
+        let pawn = obs
+            .iter()
+            .find(|o| o.theme == Theme::PawnStructure)
+            .unwrap();
+        assert!(
+            pawn.detail.starts_with("Pawn structure:"),
+            "{}",
+            pawn.detail
+        );
+        let king = obs.iter().find(|o| o.theme == Theme::KingSafety).unwrap();
+        assert!(king.detail.contains("pawn(s) in front"), "{}", king.detail);
+        let activity = obs
+            .iter()
+            .find(|o| o.theme == Theme::PieceActivity)
+            .unwrap();
+        assert!(
+            activity.detail.contains("minor piece(s) developed"),
+            "{}",
+            activity.detail
+        );
     }
 
     #[test]
