@@ -1,242 +1,646 @@
-//! Learn Home and Today (additional required interface).
+//! Learn hub (Step 10, F42/F47).
 //!
-//! The layout is the real learning hub: today's plan, pathway, course library,
-//! openings and endgames. Each card reports actual stored state and routes into
-//! the module that owns it.
+//! One screen listing installed courses with progress, today's due reviews,
+//! and the single most useful next lesson. Import and create entry points sit
+//! in the header. All database and archive work runs off the UI thread.
+
+use std::path::Path;
 
 use egui::{FontId, RichText, vec2};
 
 use crate::app::shell::page_header;
 use crate::app::{App, Route};
 use crate::assets::fonts;
+use crate::data::courses::{CourseRow, ImportSummary, LessonRow};
+use crate::jobs::Job;
+use crate::learn::course::Course;
+use crate::ui::screens::lesson;
 use crate::ui::widgets::{self, ButtonKind};
+
+#[derive(Clone, Default)]
+struct LearnData {
+    courses: Vec<CourseRow>,
+    continue_item: Option<(CourseRow, LessonRow)>,
+    due: Vec<(CourseRow, LessonRow)>,
+}
+
+/// Worker result for the expanded course's lesson list.
+type LessonsJob = Job<Result<(i64, Vec<LessonRow>), String>>;
+
+/// Screen state for the Learn hub.
+#[derive(Default)]
+pub struct LearnUi {
+    loaded: bool,
+    load_job: Option<Job<Result<LearnData, String>>>,
+    pub courses: Vec<CourseRow>,
+    pub continue_item: Option<(CourseRow, LessonRow)>,
+    pub due: Vec<(CourseRow, LessonRow)>,
+    pub expanded: Option<i64>,
+    lessons: Vec<LessonRow>,
+    lessons_job: Option<LessonsJob>,
+    import_job: Option<Job<Result<Course, String>>>,
+    save_job: Option<Job<Result<ImportSummary, String>>>,
+    delete_job: Option<Job<Result<(), String>>>,
+    deleted_id: Option<i64>,
+    pub busy: Option<String>,
+    pub error: Option<String>,
+}
+
+fn reload(app: &mut App) {
+    app.learn_ui.loaded = false;
+    let profile = app.active_profile;
+    let now = crate::data::now();
+    let job = app.db_job(move |db| {
+        let courses = db
+            .list_courses(profile)
+            .map_err(|e| format!("Could not list courses: {e}"))?;
+        let continue_item = db
+            .continue_lesson(profile)
+            .map_err(|e| format!("Could not find the next lesson: {e}"))?;
+        let due = db
+            .due_lessons(profile, now)
+            .map_err(|e| format!("Could not list due lessons: {e}"))?;
+        Ok(LearnData {
+            courses,
+            continue_item,
+            due,
+        })
+    });
+    app.learn_ui.load_job = Some(job);
+}
+
+fn open_course(app: &mut App, course_id: i64) {
+    if app.learn_ui.expanded == Some(course_id) {
+        app.learn_ui.expanded = None;
+        app.learn_ui.lessons.clear();
+        return;
+    }
+    app.learn_ui.expanded = Some(course_id);
+    let profile = app.active_profile;
+    let job = app.db_job(move |db| {
+        let lessons = db
+            .course_lessons(profile, course_id)
+            .map_err(|e| format!("Could not load lessons: {e}"))?;
+        Ok((course_id, lessons))
+    });
+    app.learn_ui.lessons_job = Some(job);
+}
+
+fn delete_course(app: &mut App, course_id: i64) {
+    let profile = app.active_profile;
+    app.learn_ui.error = None;
+    let job = app.db_job(move |db| {
+        db.delete_course(profile, course_id)
+            .map(|_| ())
+            .map_err(|e| format!("Could not delete the course: {e}"))
+    });
+    app.learn_ui.delete_job = Some(job);
+    app.learn_ui.deleted_id = Some(course_id);
+}
+
+/// Start importing a `.course` archive from a path. Exposed for tests.
+pub fn import_path(app: &mut App, path: &Path) {
+    let path = path.to_path_buf();
+    app.learn_ui.busy = Some("Checking course archive…".into());
+    app.learn_ui.error = None;
+    app.learn_ui.import_job = Some(app.io_job(move || {
+        let bytes = std::fs::read(&path).map_err(|e| format!("Could not read the file: {e}"))?;
+        Course::import(&bytes)
+    }));
+}
 
 pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     let theme = app.theme().clone();
+    if !app.learn_ui.loaded && app.learn_ui.load_job.is_none() {
+        let profile = app.active_profile;
+        let now = crate::data::now();
+        app.learn_ui.load_job = Some(app.db_job(move |db| {
+            crate::learn::curriculum::ensure_curriculum(db, profile)?;
+            let courses = db
+                .list_courses(profile)
+                .map_err(|e| format!("Could not list courses: {e}"))?;
+            let continue_item = db
+                .continue_lesson(profile)
+                .map_err(|e| format!("Could not find the next lesson: {e}"))?;
+            let due = db
+                .due_lessons(profile, now)
+                .map_err(|e| format!("Could not list due lessons: {e}"))?;
+            Ok(LearnData {
+                courses,
+                continue_item,
+                due,
+            })
+        }));
+    }
+    // Poll load job.
+    if let Some(job) = app.learn_ui.load_job.as_mut()
+        && let Some(result) = job.poll()
+    {
+        app.learn_ui.load_job = None;
+        app.learn_ui.loaded = true;
+        match result {
+            Ok(data) => {
+                app.learn_ui.courses = data.courses;
+                app.learn_ui.continue_item = data.continue_item;
+                app.learn_ui.due = data.due;
+            }
+            Err(e) => app.learn_ui.error = Some(e),
+        }
+    }
+    // Poll an expanded course's lessons.
+    if let Some(job) = app.learn_ui.lessons_job.as_mut()
+        && let Some(result) = job.poll()
+    {
+        app.learn_ui.lessons_job = None;
+        if let Ok((course_id, lessons)) = result
+            && app.learn_ui.expanded == Some(course_id)
+        {
+            app.learn_ui.lessons = lessons;
+        }
+    }
+    if let Some(job) = app.learn_ui.delete_job.as_mut()
+        && let Some(result) = job.poll()
+    {
+        app.learn_ui.delete_job = None;
+        let deleted_id = app.learn_ui.deleted_id.take();
+        match result {
+            Ok(()) => {
+                if deleted_id.is_some() && app.learn_ui.expanded == deleted_id {
+                    app.learn_ui.expanded = None;
+                    app.learn_ui.lessons.clear();
+                }
+                reload(app);
+            }
+            Err(e) => app.learn_ui.error = Some(e),
+        }
+    }
+    // Poll archive import and hand the validated course to the database.
+    if let Some(job) = app.learn_ui.import_job.as_mut()
+        && let Some(result) = job.poll()
+    {
+        app.learn_ui.import_job = None;
+        match result {
+            Ok(course) => {
+                let profile = app.active_profile;
+                app.learn_ui.busy = Some(format!("Installing {}…", course.title));
+                app.learn_ui.save_job = Some(app.db_job(move |db| {
+                    db.import_course(profile, &course)
+                        .map_err(|e| format!("Could not store the course: {e}"))
+                }));
+            }
+            Err(e) => {
+                app.learn_ui.busy = None;
+                app.learn_ui.error = Some(e);
+            }
+        }
+    }
+    if let Some(job) = app.learn_ui.save_job.as_mut()
+        && let Some(result) = job.poll()
+    {
+        app.learn_ui.save_job = None;
+        app.learn_ui.busy = None;
+        match result {
+            Ok(summary) => {
+                app.toast(
+                    format!(
+                        "Imported {} {} ({} new, {} kept progress)",
+                        summary.title, summary.version, summary.inserted, summary.kept_progress
+                    ),
+                    false,
+                );
+                let profile = app.active_profile;
+                let now = crate::data::now();
+                app.learn_ui.load_job = Some(app.db_job(move |db| {
+                    crate::learn::curriculum::ensure_curriculum(db, profile)?;
+                    let courses = db.list_courses(profile).map_err(|e| e.to_string())?;
+                    let continue_item = db.continue_lesson(profile).map_err(|e| e.to_string())?;
+                    let due = db.due_lessons(profile, now).map_err(|e| e.to_string())?;
+                    Ok(LearnData {
+                        courses,
+                        continue_item,
+                        due,
+                    })
+                }));
+                app.learn_ui.loaded = false;
+            }
+            Err(e) => app.learn_ui.error = Some(e),
+        }
+    }
+
+    let mut navigate: Option<Route> = None;
+    let mut open_lesson_id: Option<i64> = None;
+    let mut open_course_req: Option<i64> = None;
+    let mut delete_course_id: Option<i64> = None;
 
     page_header(
         ui,
         &theme,
         "Learn",
-        "Openings, tactics, endgames and a pathway built from your own games.",
+        "Your installed courses, due reviews and the next lesson to play.",
         |ui| {
-            if widgets::button(ui, &theme, "Pathway map", ButtonKind::Secondary).clicked() {
-                app.navigate(Route::PathwayMap, ui.ctx());
+            if widgets::button(ui, &theme, "Create course", ButtonKind::Primary).clicked() {
+                navigate = Some(Route::CourseCreator);
             }
-            if widgets::button(ui, &theme, "Courses", ButtonKind::Ghost).clicked() {
-                app.navigate(Route::LessonPlayer, ui.ctx());
+            if widgets::button(ui, &theme, "Import .course", ButtonKind::Secondary).clicked()
+                && let Some(path) = rfd::FileDialog::new()
+                    .add_filter("Chesstle course", &["course"])
+                    .pick_file()
+            {
+                import_path(app, &path);
+            }
+            if widgets::button(ui, &theme, "Pathway", ButtonKind::Ghost).clicked() {
+                navigate = Some(Route::PathwayMap);
             }
         },
     );
 
+    if let Some(busy) = app.learn_ui.busy.clone() {
+        ui.add_space(4.0);
+        widgets::chip(ui, &theme, &busy, theme.accent.c());
+        ui.add_space(8.0);
+    }
+    if let Some(err) = app.learn_ui.error.clone() {
+        widgets::card(ui, &theme, 14.0, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(err).color(theme.bad.c()));
+                if widgets::text_button(
+                    ui,
+                    &theme,
+                    "Dismiss",
+                    FontId::proportional(11.5),
+                    theme.accent.c(),
+                    false,
+                )
+                .clicked()
+                {
+                    app.learn_ui.error = None;
+                }
+            });
+        });
+        ui.add_space(widgets::GAP);
+    }
+
     let total = ui.available_width();
-    let rail_w = (total * 0.34).clamp(300.0, 400.0);
+    let rail_w = (total * 0.33).clamp(280.0, 380.0);
     let main_w = total - rail_w - widgets::GAP;
 
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {
             ui.set_width(main_w);
-            today(app, ui);
+            featured(app, ui, &theme, &mut open_lesson_id, &mut navigate);
             ui.add_space(widgets::GAP);
-            modules(app, ui);
+            course_list(
+                app,
+                ui,
+                &theme,
+                &mut open_lesson_id,
+                &mut open_course_req,
+                &mut delete_course_id,
+                &mut navigate,
+            );
         });
         ui.add_space(widgets::GAP);
         ui.vertical(|ui| {
             ui.set_width(rail_w);
-            pathway_summary(app, ui);
+            due_reviews(app, ui, &theme, &mut open_lesson_id);
             ui.add_space(widgets::GAP);
-            progress_summary(app, ui);
+            other_learning(app, ui, &theme, &mut navigate);
         });
     });
+
+    if let Some(id) = open_course_req {
+        open_course(app, id);
+    }
+    if let Some(id) = delete_course_id {
+        delete_course(app, id);
+    }
+    if let Some(id) = open_lesson_id {
+        lesson::open_lesson(app, id, ui.ctx());
+        return;
+    }
+    if let Some(route) = navigate {
+        app.navigate(route, ui.ctx());
+    }
 }
 
-fn today(app: &mut App, ui: &mut egui::Ui) {
-    let theme = app.theme().clone();
-    let games = app.db.profile_game_count(app.active_profile).unwrap_or(0);
-
-    widgets::card(ui, &theme, 22.0, |ui| {
-        widgets::section_label(ui, &theme, "Today");
+fn featured(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    theme: &crate::theme::Theme,
+    open_lesson_id: &mut Option<i64>,
+    navigate: &mut Option<Route>,
+) {
+    widgets::card(ui, theme, 20.0, |ui| {
+        widgets::section_label(ui, theme, "Continue");
         ui.add_space(8.0);
-        ui.label(
-            RichText::new("Daily learning plan")
-                .font(fonts::heading(22.0))
-                .color(theme.text.c()),
-        );
-        ui.add_space(4.0);
-        ui.label(
-            RichText::new(if games == 0 {
-                "A plan is generated from reviewed games. Review a game (or import your history) and today's session fills itself."
-            } else {
-                "Choose a session length and the plan mixes due reviews, weakest themes and personal mistakes."
-            })
-            .font(FontId::proportional(12.5))
-            .color(theme.text_dim.c()),
-        );
-        ui.add_space(16.0);
-        ui.horizontal(|ui| {
-            for (label, desc) in [
-                ("10 min", "quick review"),
-                ("20 min", "balanced"),
-                ("40 min", "deep"),
-            ] {
-                let _ = desc;
-                if widgets::button(ui, &theme, label, ButtonKind::Secondary).clicked() {
-                    app.toast(
-                        "Session builder arrives with F48 (daily plan generation)",
-                        true,
+        if let Some((course, lesson)) = app.learn_ui.continue_item.clone() {
+            let total = course.lesson_count.max(1) as f32;
+            let done = course.completed_count as f32;
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new(&lesson.title)
+                            .font(fonts::heading(21.0))
+                            .color(theme.text.c()),
                     );
-                }
-            }
-        });
-        ui.add_space(10.0);
-        widgets::chip(
-            ui,
-            &theme,
-            if games == 0 {
-                "plan blocked: no reviewed games"
-            } else {
-                "plan ready"
-            },
-            theme.text_dim.c(),
-        );
-    });
-}
-
-fn modules(app: &mut App, ui: &mut egui::Ui) {
-    let theme = app.theme().clone();
-    let puzzles = app.db.puzzle_count().unwrap_or(0);
-    let courses = app.db.course_count(app.active_profile).unwrap_or(0);
-
-    ui.columns(2, |cols| {
-        let entries: [(usize, &str, &str, Route, String); 4] = [
-            (
-                0,
-                "Openings",
-                "Library, explorer and repertoire",
-                Route::Training,
-                String::new(),
-            ),
-            (
-                1,
-                "Tactics",
-                "Themes, bands and mastery",
-                Route::Puzzles,
-                format!("{puzzles} puzzles"),
-            ),
-            (
-                2,
-                "Endgames",
-                "Tablebase-backed drills",
-                Route::Training,
-                String::new(),
-            ),
-            (
-                3,
-                "Courses",
-                "Imported and created lessons",
-                Route::LessonPlayer,
-                format!("{courses} courses"),
-            ),
-        ];
-        for (i, title, desc, route, meta) in entries {
-            let col = if i < 2 { &mut cols[0] } else { &mut cols[1] };
-            widgets::card(col, &theme, 16.0, |ui| {
-                ui.label(
-                    RichText::new(title)
-                        .font(fonts::heading(15.0))
-                        .color(theme.text.c()),
-                );
-                ui.add_space(3.0);
-                ui.label(
-                    RichText::new(desc)
-                        .font(FontId::proportional(11.5))
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(format!(
+                            "{} · {} · {} of {} lessons complete",
+                            course.title,
+                            course.author,
+                            course.completed_count,
+                            course.lesson_count
+                        ))
+                        .font(FontId::proportional(12.5))
                         .color(theme.text_dim.c()),
-                );
-                ui.add_space(10.0);
-                let label = if meta.is_empty() {
-                    "Open".to_string()
-                } else {
-                    meta
-                };
-                if widgets::button(ui, &theme, &label, ButtonKind::Ghost).clicked() {
-                    app.navigate(route, ui.ctx());
-                }
+                    );
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if widgets::button(ui, theme, "Play lesson", ButtonKind::Primary).clicked() {
+                        *open_lesson_id = Some(lesson.id);
+                    }
+                });
             });
-            col.add_space(widgets::GAP);
-        }
-    });
-}
-
-fn pathway_summary(app: &mut App, ui: &mut egui::Ui) {
-    let theme = app.theme().clone();
-    let (nodes, completed) = app.db.pathway_counts(app.active_profile).unwrap_or((0, 0));
-
-    widgets::card_sized(ui, &theme, 18.0, Some(190.0), |ui| {
-        widgets::section_label(ui, &theme, "Your pathway");
-        ui.add_space(10.0);
-        if nodes == 0 {
+            ui.add_space(12.0);
+            widgets::progress(ui, theme, done / total, 6.0);
+        } else if app.learn_ui.courses.is_empty() {
             ui.label(
-                RichText::new("Not generated yet")
-                    .font(fonts::heading(16.0))
+                RichText::new("No courses installed yet.")
+                    .font(fonts::heading(18.0))
                     .color(theme.text.c()),
             );
             ui.add_space(4.0);
             ui.label(
-                RichText::new("The pathway is built from weaknesses found in your reviewed games.")
-                    .font(FontId::proportional(11.5))
-                    .color(theme.text_dim.c()),
+                RichText::new(
+                    "Import a .course file or build your own three-lesson course in the creator.",
+                )
+                .font(FontId::proportional(12.5))
+                .color(theme.text_dim.c()),
             );
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                if widgets::button(ui, theme, "Open Course Creator", ButtonKind::Primary).clicked()
+                {
+                    *navigate = Some(Route::CourseCreator);
+                }
+            });
         } else {
             ui.label(
-                RichText::new(format!("{completed} / {nodes} nodes"))
-                    .font(fonts::mono(20.0))
+                RichText::new("All lessons complete")
+                    .font(fonts::heading(18.0))
                     .color(theme.text.c()),
             );
-            ui.add_space(8.0);
-            widgets::progress(ui, &theme, completed as f32 / nodes as f32, 6.0);
-        }
-        ui.add_space(12.0);
-        if widgets::button(ui, &theme, "Open map", ButtonKind::Secondary).clicked() {
-            app.navigate(Route::PathwayMap, ui.ctx());
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new("Pick a lesson below to review it.")
+                    .font(FontId::proportional(12.5))
+                    .color(theme.text_dim.c()),
+            );
         }
     });
 }
 
-fn progress_summary(app: &mut App, ui: &mut egui::Ui) {
-    let theme = app.theme().clone();
-    let games = app.db.profile_game_count(app.active_profile).unwrap_or(0);
-    let unreviewed = app.db.unreviewed_count(app.active_profile).unwrap_or(0);
-
-    widgets::card(ui, &theme, 18.0, |ui| {
-        widgets::section_label(ui, &theme, "Evidence");
-        ui.add_space(8.0);
-        for (label, value) in [
-            ("Reviewed games", (games - unreviewed).max(0).to_string()),
-            ("Awaiting review", unreviewed.to_string()),
-            ("Total stored", games.to_string()),
-        ] {
-            ui.horizontal(|ui| {
+#[allow(clippy::too_many_arguments)]
+fn course_list(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    theme: &crate::theme::Theme,
+    open_lesson_id: &mut Option<i64>,
+    open_course: &mut Option<i64>,
+    delete_course: &mut Option<i64>,
+    navigate: &mut Option<Route>,
+) {
+    widgets::card(ui, theme, 18.0, |ui| {
+        ui.horizontal(|ui| {
+            widgets::section_label(ui, theme, "Installed courses");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                widgets::chip(
+                    ui,
+                    theme,
+                    &format!("{} installed", app.learn_ui.courses.len()),
+                    theme.text_dim.c(),
+                );
+            });
+        });
+        ui.add_space(10.0);
+        if app.learn_ui.courses.is_empty() {
+            ui.label(
+                RichText::new(
+                    "Courses you import or create appear here with progress and due counts.",
+                )
+                .font(FontId::proportional(12.0))
+                .color(theme.text_dim.c()),
+            );
+            ui.add_space(10.0);
+            if widgets::button(ui, theme, "Create a course", ButtonKind::Secondary).clicked() {
+                *navigate = Some(Route::CourseCreator);
+            }
+            return;
+        }
+        let courses = app.learn_ui.courses.clone();
+        for course in courses {
+            let expanded = app.learn_ui.expanded == Some(course.id);
+            let row = ui.horizontal(|ui| {
+                let arrow = if expanded { "v" } else { ">" };
+                if widgets::text_button(
+                    ui,
+                    theme,
+                    &format!("{arrow} {}", course.title),
+                    fonts::heading(13.0),
+                    theme.text.c(),
+                    expanded,
+                )
+                .clicked()
+                {
+                    *open_course = Some(course.id);
+                }
                 ui.label(
-                    RichText::new(label)
-                        .font(FontId::proportional(12.0))
+                    RichText::new(format!("{} · v{}", course.author, course.version))
+                        .font(FontId::proportional(11.0))
                         .color(theme.text_dim.c()),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        RichText::new(value)
-                            .font(fonts::mono(12.0))
-                            .color(theme.text.c()),
+                    if widgets::button(ui, theme, "Delete", ButtonKind::Ghost).clicked() {
+                        *delete_course = Some(course.id);
+                    }
+                    if course.due_count > 0 {
+                        widgets::chip(
+                            ui,
+                            theme,
+                            &format!("{} due", course.due_count),
+                            theme.warn.c(),
+                        );
+                    }
+                    widgets::chip(
+                        ui,
+                        theme,
+                        &format!("{} / {}", course.completed_count, course.lesson_count),
+                        theme.accent.c(),
                     );
                 });
             });
+            let _ = row;
+            ui.add_space(6.0);
+            let fraction = if course.lesson_count > 0 {
+                course.completed_count as f32 / course.lesson_count as f32
+            } else {
+                0.0
+            };
+            widgets::progress(ui, theme, fraction, 5.0);
+            if expanded {
+                ui.add_space(8.0);
+                if app.learn_ui.lessons.is_empty() {
+                    ui.label(
+                        RichText::new("Loading lessons…")
+                            .font(FontId::proportional(11.5))
+                            .color(theme.text_dim.c()),
+                    );
+                }
+                let lessons = app.learn_ui.lessons.clone();
+                for lesson in lessons {
+                    ui.push_id(lesson.key.as_str(), |ui| {
+                        ui.horizontal(|ui| {
+                            let marker = if lesson.completed { "done" } else { "todo" };
+                            let score = lesson
+                                .completed
+                                .then_some(lesson.score)
+                                .flatten()
+                                .map(|s| format!("  {s:.0}%"))
+                                .unwrap_or_default();
+                            ui.label(
+                                RichText::new(format!(
+                                    "{}  {}. {}  [{}]{}",
+                                    marker,
+                                    lesson.ordinal,
+                                    lesson.title,
+                                    lesson.kind.label(),
+                                    score
+                                ))
+                                .font(FontId::proportional(12.0))
+                                .color(if lesson.completed {
+                                    theme.text_dim.c()
+                                } else {
+                                    theme.text.c()
+                                }),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if widgets::button(ui, theme, "Play", ButtonKind::Secondary)
+                                        .clicked()
+                                    {
+                                        *open_lesson_id = Some(lesson.id);
+                                    }
+                                },
+                            );
+                        });
+                    });
+                    ui.add_space(2.0);
+                }
+            }
+            ui.add_space(10.0);
+            widgets::divider(ui, theme);
+            ui.add_space(8.0);
         }
-        ui.add_space(8.0);
-        ui.label(
-            RichText::new("Profiling reads only this profile's reviewed games.")
-                .font(FontId::proportional(10.5))
-                .color(theme.text_dim.c()),
-        );
     });
+}
+
+fn due_reviews(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    theme: &crate::theme::Theme,
+    open_lesson_id: &mut Option<i64>,
+) {
+    widgets::card(ui, theme, 18.0, |ui| {
+        widgets::section_label(ui, theme, "Due reviews");
+        ui.add_space(8.0);
+        if app.learn_ui.due.is_empty() {
+            ui.label(
+                RichText::new("Nothing due right now.")
+                    .font(FontId::proportional(12.0))
+                    .color(theme.text_dim.c()),
+            );
+            return;
+        }
+        let due = app.learn_ui.due.clone();
+        for (course, lesson) in due.iter().take(8) {
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new(&lesson.title)
+                            .font(FontId::proportional(12.5))
+                            .color(theme.text.c()),
+                    );
+                    ui.label(
+                        RichText::new(&course.title)
+                            .font(FontId::proportional(10.5))
+                            .color(theme.text_dim.c()),
+                    );
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if widgets::button(ui, theme, "Review", ButtonKind::Secondary).clicked() {
+                        *open_lesson_id = Some(lesson.id);
+                    }
+                });
+            });
+            ui.add_space(6.0);
+        }
+        if due.len() > 8 {
+            ui.label(
+                RichText::new(format!("+ {} more due", due.len() - 8))
+                    .font(FontId::proportional(11.0))
+                    .color(theme.text_dim.c()),
+            );
+        }
+    });
+}
+
+fn other_learning(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    theme: &crate::theme::Theme,
+    navigate: &mut Option<Route>,
+) {
+    widgets::card(ui, theme, 18.0, |ui| {
+        widgets::section_label(ui, theme, "Also in Academy");
+        ui.add_space(8.0);
+        let entries = [
+            (
+                "Courses and lessons",
+                "Courses, creator and lesson player",
+                Route::LearnHome,
+            ),
+            (
+                "Openings",
+                "Library, explorer and line trainer",
+                Route::Training,
+            ),
+            (
+                "Endgame drills",
+                "Syzygy-backed convert and defend",
+                Route::Training,
+            ),
+            (
+                "Pathway",
+                "Built from your reviewed games",
+                Route::PathwayMap,
+            ),
+        ];
+        for (title, desc, route) in entries {
+            let resp = widgets::selectable_row(ui, theme, false, title);
+            if resp.clicked() {
+                *navigate = Some(route);
+            }
+            ui.label(
+                RichText::new(desc)
+                    .font(FontId::proportional(10.5))
+                    .color(theme.text_dim.c()),
+            );
+            ui.add_space(6.0);
+        }
+    });
+    let _ = app;
 }
 
 /// Shared empty-state block used by the Learn sub-screens.

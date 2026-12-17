@@ -470,6 +470,20 @@ pub struct App {
     pub training: Option<crate::ui::screens::training::TrainingUi>,
     /// Coach engine events routed to the training screen while it is shown.
     pub training_events: Vec<EngineEvent>,
+    /// Learn hub state: installed courses, due reviews and import status.
+    pub learn_ui: crate::ui::screens::learn::LearnUi,
+    /// Lesson Player state while a lesson is open.
+    pub lesson_player: Option<crate::ui::screens::lesson::LessonPlayerUi>,
+    /// Course Creator state while the creator is open.
+    pub creator: Option<crate::ui::screens::creator::CreatorUi>,
+    /// Coach events belonging to the Lesson Player.
+    pub lesson_events: Vec<EngineEvent>,
+    /// Coach events belonging to the Course Creator.
+    pub creator_events: Vec<EngineEvent>,
+    /// Syzygy tablebase manager state (Settings > Endgames).
+    pub syzygy: crate::learn::syzygy::SyzygyUi,
+    /// Endgame drill state (Training > Endgames).
+    pub endgames: crate::ui::screens::training::EndgamesUi,
     /// The database file, so the sync worker can open its own connection.
     pub db_path: PathBuf,
     /// Interface context, used by worker completions to request a repaint.
@@ -603,6 +617,13 @@ impl App {
             mistake_request: None,
             training: None,
             training_events: Vec::new(),
+            learn_ui: crate::ui::screens::learn::LearnUi::default(),
+            lesson_player: None,
+            creator: None,
+            lesson_events: Vec::new(),
+            creator_events: Vec::new(),
+            syzygy: crate::learn::syzygy::SyzygyUi::default(),
+            endgames: crate::ui::screens::training::EndgamesUi::default(),
             sync_job: None,
             db_path: db_path.clone(),
             ctx: egui_ctx.clone(),
@@ -1221,7 +1242,12 @@ impl App {
     fn yield_engine_to(&mut self, route: Route) {
         let owns_coach = matches!(
             route,
-            Route::LiveGame | Route::LiveGameWood | Route::GameReview | Route::Training
+            Route::LiveGame
+                | Route::LiveGameWood
+                | Route::GameReview
+                | Route::Training
+                | Route::LessonPlayer
+                | Route::CourseCreator
         );
         if owns_coach && self.queue.pause() {
             self.engine.stop(EngineRole::Coach);
@@ -1247,6 +1273,14 @@ impl App {
             if let Some(training) = self.training.as_mut() {
                 training.on_leave();
             }
+        }
+        if route != Route::LessonPlayer && self.route == Route::LessonPlayer {
+            crate::ui::screens::lesson::on_leave(self);
+            self.lesson_player = None;
+        }
+        if route != Route::CourseCreator && self.route == Route::CourseCreator {
+            crate::ui::screens::creator::on_leave(self);
+            self.creator = None;
         }
         // The catalog reloads when it is entered again, so a finished import
         // or a fresh review shows up without restarting the application. Its
@@ -1340,6 +1374,14 @@ impl App {
         // Repertoire progress and the builder draft belong to the old profile.
         self.training = None;
         self.training_events.clear();
+        // Courses, progress, drafts and any open lesson belong to the old profile.
+        self.learn_ui = crate::ui::screens::learn::LearnUi::default();
+        self.lesson_player = None;
+        self.creator = None;
+        self.lesson_events.clear();
+        self.creator_events.clear();
+        self.syzygy = crate::learn::syzygy::SyzygyUi::default();
+        self.endgames = crate::ui::screens::training::EndgamesUi::default();
         // A batch belongs to the profile that built it.
         self.engine.stop(EngineRole::Coach);
         self.queue_reset_epoch();
@@ -1547,6 +1589,8 @@ impl App {
                 }
                 Route::GameReview => push_engine_event(&mut self.review_events, event),
                 Route::Training => push_engine_event(&mut self.training_events, event),
+                Route::LessonPlayer => push_engine_event(&mut self.lesson_events, event),
+                Route::CourseCreator => push_engine_event(&mut self.creator_events, event),
                 _ if self.queue.phase == crate::review::queue::Phase::Running => {
                     push_engine_event(&mut self.queue_events, event)
                 }
@@ -2025,6 +2069,13 @@ pub(crate) mod test_support {
             mistake_request: None,
             training: None,
             training_events: Vec::new(),
+            learn_ui: crate::ui::screens::learn::LearnUi::default(),
+            lesson_player: None,
+            creator: None,
+            lesson_events: Vec::new(),
+            creator_events: Vec::new(),
+            syzygy: crate::learn::syzygy::SyzygyUi::default(),
+            endgames: crate::ui::screens::training::EndgamesUi::default(),
             sync_job: None,
             db_path: PathBuf::from(":memory:"),
             ctx: egui::Context::default(),

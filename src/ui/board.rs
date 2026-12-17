@@ -5,7 +5,7 @@
 //! the game, never its own copy of it: every move you can see is a move that
 //! exists in `chess_core::Game`.
 
-use egui::{pos2, vec2, Align2, Color32, CornerRadius, Pos2, Rect, Response, Sense, Stroke, Ui};
+use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
 
 use crate::assets::fonts;
 use crate::assets::pieces::PieceArt;
@@ -20,14 +20,19 @@ use shakmaty::{Color, Move, Role, Square};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BoardAction {
     /// A complete move, ready to play.
-    Move { from: Square, to: Square, promotion: Option<Role> },
+    Move {
+        from: Square,
+        to: Square,
+        promotion: Option<Role>,
+    },
     /// The player must choose a promotion piece first.
     Promote { from: Square, to: Square },
 }
 
 /// How much input the board accepts this frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Mode {    /// The player is to move: legal moves only.
+pub enum Mode {
+    /// The player is to move: legal moves only.
     Play { player: Color },
     /// The opponent is to move: a move may be queued, but not played.
     ///
@@ -175,9 +180,39 @@ pub(crate) fn badge_centre(rect: Rect, cell: Rect, square: f32, diameter: f32) -
 pub struct BoardOverlay {
     /// From-square and to-square of the engine's preferred move.
     pub arrow: Option<(Square, Square)>,
+    /// Lesson arrows in the course colour letters (G, R, Y, B).
+    pub arrows: Vec<OverlayArrow>,
+    /// Lesson square highlights in the course colour letters.
+    pub highlights: Vec<OverlayHighlight>,
     pub marks: Vec<BoardMark>,
     /// Pop-in animation for badges; callers turn this off under reduced motion.
     pub animate: bool,
+}
+
+/// One lesson arrow, stored as plain squares so the board does not depend on
+/// the course module.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OverlayArrow {
+    pub from: Square,
+    pub to: Square,
+    pub colour: char,
+}
+
+/// One highlighted square from a lesson annotation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OverlayHighlight {
+    pub square: Square,
+    pub colour: char,
+}
+
+/// Map a course colour letter onto a theme token.
+fn overlay_colour(theme: &Theme, colour: char) -> crate::theme::Rgba {
+    match colour.to_ascii_uppercase() {
+        'R' => theme.bad,
+        'Y' => theme.warn,
+        'B' => theme.accent_highlight,
+        _ => theme.good,
+    }
 }
 
 /// Draw the board and handle input.
@@ -218,9 +253,7 @@ pub fn show(
     let pointer = ui.ctx().pointer_interact_pos();
     // A fast drag can cross into a neighbouring square before egui crosses
     // its drag threshold; the piece to pick up is always under the press.
-    let press_at = ui
-        .input(|i| i.pointer.press_origin())
-        .or(pointer);
+    let press_at = ui.input(|i| i.pointer.press_origin()).or(pointer);
     let hovered_square = pointer.and_then(|p| square_at(rect, grid, square, flip, p));
     let now = ui.input(|i| i.time);
 
@@ -233,18 +266,18 @@ pub fn show(
         state.slide = None;
         if overlay.animate
             && let Some((from, to)) = state.last_move
-                && let Some((colour, role)) = chess_core::piece_at(game.board(), to)
-                    && cell_of(rect, square, grid, from).is_some()
-                        && cell_of(rect, square, grid, to).is_some()
-                    {
-                        state.slide = Some(SlideAnim {
-                            from,
-                            to,
-                            colour,
-                            role,
-                            started: now,
-                        });
-                    }
+            && let Some((colour, role)) = chess_core::piece_at(game.board(), to)
+            && cell_of(rect, square, grid, from).is_some()
+            && cell_of(rect, square, grid, to).is_some()
+        {
+            state.slide = Some(SlideAnim {
+                from,
+                to,
+                colour,
+                role,
+                started: now,
+            });
+        }
     }
     let mut slide_draw: Option<(Color, Role, Pos2)> = None;
     let mut sliding_from_to: Option<Square> = None;
@@ -281,7 +314,10 @@ pub fn show(
     for (row, grid_row) in grid.iter().enumerate() {
         for (col, &sq) in grid_row.iter().enumerate() {
             let cell = Rect::from_min_size(
-                pos2(rect.left() + col as f32 * square, rect.top() + row as f32 * square),
+                pos2(
+                    rect.left() + col as f32 * square,
+                    rect.top() + row as f32 * square,
+                ),
                 vec2(square, square),
             );
             let light = (col + row) % 2 == 0;
@@ -294,23 +330,25 @@ pub fn show(
 
             // Move highlights sit over the square colour, not over the piece.
             if let Some((from, to)) = state.last_move
-                && (sq == from || sq == to) {
-                    painter.rect_filled(cell, CornerRadius::ZERO, theme.accent.with_alpha(46));
-                }
+                && (sq == from || sq == to)
+            {
+                painter.rect_filled(cell, CornerRadius::ZERO, theme.accent.with_alpha(46));
+            }
             if state.selected == Some(sq) {
                 painter.rect_filled(cell, CornerRadius::ZERO, theme.accent.with_alpha(92));
             }
             // A queued premove reads as a lighter, dashed-feeling highlight.
             if let Some((from, to)) = state.premove
-                && (sq == from || sq == to) {
-                    painter.rect_filled(cell, CornerRadius::ZERO, theme.warn.with_alpha(54));
-                    painter.rect_stroke(
-                        cell.shrink(1.0),
-                        CornerRadius::ZERO,
-                        Stroke::new(1.5, theme.warn.with_alpha(170)),
-                        egui::StrokeKind::Inside,
-                    );
-                }
+                && (sq == from || sq == to)
+            {
+                painter.rect_filled(cell, CornerRadius::ZERO, theme.warn.with_alpha(54));
+                painter.rect_stroke(
+                    cell.shrink(1.0),
+                    CornerRadius::ZERO,
+                    Stroke::new(1.5, theme.warn.with_alpha(170)),
+                    egui::StrokeKind::Inside,
+                );
+            }
             if hovered_square == Some(sq) && interactive {
                 painter.rect_filled(cell, CornerRadius::ZERO, theme.text.with_alpha(16));
             }
@@ -347,17 +385,29 @@ pub fn show(
         }
     }
 
+    // Lesson square highlights sit over the squares and under the pieces.
+    for mark in &overlay.highlights {
+        if let Some(cell) = cell_of(rect, square, grid, mark.square) {
+            painter.rect_filled(
+                cell,
+                CornerRadius::ZERO,
+                overlay_colour(theme, mark.colour).with_alpha(96),
+            );
+        }
+    }
+
     // Classification fills sit above the board squares and last-move gold and
     // below the pieces: destination ~55% alpha, from-square ~30%.
     for mark in &overlay.marks {
         if let Some(from) = mark.from
-            && let Some(cell) = cell_of(rect, square, grid, from) {
-                painter.rect_filled(
-                    cell,
-                    CornerRadius::ZERO,
-                    badges::with_alpha(badges::colour(mark.class), FILL_FROM_ALPHA),
-                );
-            }
+            && let Some(cell) = cell_of(rect, square, grid, from)
+        {
+            painter.rect_filled(
+                cell,
+                CornerRadius::ZERO,
+                badges::with_alpha(badges::colour(mark.class), FILL_FROM_ALPHA),
+            );
+        }
     }
     for mark in &overlay.marks {
         if let Some(cell) = cell_of(rect, square, grid, mark.to) {
@@ -385,11 +435,7 @@ pub fn show(
                 Stroke::new(square * 0.055, theme.accent.with_alpha(150)),
             );
         } else {
-            painter.circle_filled(
-                cell.center(),
-                square * 0.115,
-                theme.accent.with_alpha(150),
-            );
+            painter.circle_filled(cell.center(), square * 0.115, theme.accent.with_alpha(150));
         }
     }
 
@@ -406,21 +452,40 @@ pub fn show(
                 continue;
             }
             let cell = Rect::from_min_size(
-                pos2(rect.left() + col as f32 * square, rect.top() + row as f32 * square),
+                pos2(
+                    rect.left() + col as f32 * square,
+                    rect.top() + row as f32 * square,
+                ),
                 vec2(square, square),
             );
-            draw_piece(&painter, pieces, ui.ctx(), (colour, role), cell, square, ppp);
+            draw_piece(
+                &painter,
+                pieces,
+                ui.ctx(),
+                (colour, role),
+                cell,
+                square,
+                ppp,
+            );
         }
     }
     if let Some((colour, role, centre)) = slide_draw {
         let cell = Rect::from_center_size(centre, vec2(square, square));
-        draw_piece(&painter, pieces, ui.ctx(), (colour, role), cell, square, ppp);
+        draw_piece(
+            &painter,
+            pieces,
+            ui.ctx(),
+            (colour, role),
+            cell,
+            square,
+            ppp,
+        );
     }
 
-    // Coach overlays. The arrow is drawn first so a badge on its destination
-    // square stays readable on top.
-    if let Some((from, to)) = overlay.arrow
-        && let (Some(a), Some(b)) = (
+    // Coach and lesson arrows. They are drawn after the pieces and before
+    // badges so a badge on the destination square stays readable on top.
+    let paint_arrow = |from: Square, to: Square, colour: crate::theme::Rgba| {
+        if let (Some(a), Some(b)) = (
             cell_of(rect, square, grid, from),
             cell_of(rect, square, grid, to),
         ) {
@@ -433,7 +498,7 @@ pub fn show(
             let tail = start + dir * (square * 0.16);
             painter.line_segment(
                 [tail, tip],
-                Stroke::new((square * 0.07).clamp(3.0, 7.0), theme.accent.with_alpha(185)),
+                Stroke::new((square * 0.07).clamp(3.0, 7.0), colour.with_alpha(185)),
             );
             let head = (square * 0.26).clamp(10.0, 24.0);
             let half = head * 0.52;
@@ -444,10 +509,17 @@ pub fn show(
                     tip - dir * head + normal * half,
                     tip - dir * head - normal * half,
                 ],
-                theme.accent.with_alpha(205),
+                colour.with_alpha(205),
                 Stroke::NONE,
             ));
         }
+    };
+    if let Some((from, to)) = overlay.arrow {
+        paint_arrow(from, to, theme.accent);
+    }
+    for arrow in &overlay.arrows {
+        paint_arrow(arrow.from, arrow.to, overlay_colour(theme, arrow.colour));
+    }
     // Classification badges use vector icons, above the pieces and below the
     // dragged piece (which the input block paints afterwards).
     let mut badge_scale = 1.0f32;
@@ -485,47 +557,58 @@ pub fn show(
         Mode::Play { .. } => {
             if response.drag_started()
                 && let Some(from) = press_at.and_then(|p| square_at(rect, grid, square, flip, p))
-                    && let Some((colour, role)) = chess_core::piece_at(game.board(), from)
-                        && colour == game.turn() {
-                            state.selected = Some(from);
-                            state.drag_from = Some(from);
-                            state.drag_piece = Some((colour, role));
-                            crate::perf::latency::reflect(crate::perf::latency::Kind::DragStart);
-                        }
+                && let Some((colour, role)) = chess_core::piece_at(game.board(), from)
+                && colour == game.turn()
+            {
+                state.selected = Some(from);
+                state.drag_from = Some(from);
+                state.drag_piece = Some((colour, role));
+                crate::perf::latency::reflect(crate::perf::latency::Kind::DragStart);
+            }
 
             if response.dragged()
-                && let (Some((colour, role)), Some(p)) = (state.drag_piece, pointer) {
-                    let cell = Rect::from_center_size(p, vec2(square, square));
-                    draw_piece(&painter, pieces, ui.ctx(), (colour, role), cell, square * 1.06, ppp);
-                }
+                && let (Some((colour, role)), Some(p)) = (state.drag_piece, pointer)
+            {
+                let cell = Rect::from_center_size(p, vec2(square, square));
+                draw_piece(
+                    &painter,
+                    pieces,
+                    ui.ctx(),
+                    (colour, role),
+                    cell,
+                    square * 1.06,
+                    ppp,
+                );
+            }
 
             if response.clicked()
-                && let Some(target) = pointer.and_then(|p| square_at(rect, grid, square, flip, p)) {
-                    match state.selected {
-                        Some(from) if from != target => {
-                            action = resolve(game, from, target, state);
-                        }
-                        Some(_) => state.selected = None,
-                        None => {
-                            if let Some(piece) = game.board().piece_at(target)
-                                && piece.color == game.turn() {
-                                    state.selected = Some(target);
-                                }
+                && let Some(target) = pointer.and_then(|p| square_at(rect, grid, square, flip, p))
+            {
+                match state.selected {
+                    Some(from) if from != target => {
+                        action = resolve(game, from, target, state);
+                    }
+                    Some(_) => state.selected = None,
+                    None => {
+                        if let Some(piece) = game.board().piece_at(target)
+                            && piece.color == game.turn()
+                        {
+                            state.selected = Some(target);
                         }
                     }
                 }
+            }
 
             if response.drag_stopped() {
                 if let (Some(from), Some(p)) = (state.drag_from, pointer)
                     && let Some(target) = square_at(rect, grid, square, flip, p)
-                        && target != from {
-                            action = resolve(game, from, target, state);
-                            if matches!(action, Some(BoardAction::Move { .. })) {
-                                crate::perf::latency::reflect(
-                                    crate::perf::latency::Kind::DropPlaced,
-                                );
-                            }
-                        }
+                    && target != from
+                {
+                    action = resolve(game, from, target, state);
+                    if matches!(action, Some(BoardAction::Move { .. })) {
+                        crate::perf::latency::reflect(crate::perf::latency::Kind::DropPlaced);
+                    }
+                }
                 state.drag_from = None;
                 state.drag_piece = None;
             }
@@ -533,44 +616,57 @@ pub fn show(
         Mode::Premove { player } => {
             if response.drag_started()
                 && let Some(from) = press_at.and_then(|p| square_at(rect, grid, square, flip, p))
-                    && let Some((colour, role)) = chess_core::piece_at(game.board(), from)
-                        && colour == player {
-                            state.selected = Some(from);
-                            state.drag_from = Some(from);
-                            state.drag_piece = Some((colour, role));
-                            state.premove = None;
-                        }
+                && let Some((colour, role)) = chess_core::piece_at(game.board(), from)
+                && colour == player
+            {
+                state.selected = Some(from);
+                state.drag_from = Some(from);
+                state.drag_piece = Some((colour, role));
+                state.premove = None;
+            }
             if response.dragged()
-                && let (Some((colour, role)), Some(p)) = (state.drag_piece, pointer) {
-                    let cell = Rect::from_center_size(p, vec2(square, square));
-                    draw_piece(&painter, pieces, ui.ctx(), (colour, role), cell, square * 1.06, ppp);
-                }
+                && let (Some((colour, role)), Some(p)) = (state.drag_piece, pointer)
+            {
+                let cell = Rect::from_center_size(p, vec2(square, square));
+                draw_piece(
+                    &painter,
+                    pieces,
+                    ui.ctx(),
+                    (colour, role),
+                    cell,
+                    square * 1.06,
+                    ppp,
+                );
+            }
             if response.clicked()
-                && let Some(target) = pointer.and_then(|p| square_at(rect, grid, square, flip, p)) {
-                    match state.selected {
-                        Some(from) if from != target => {
-                            state.premove = Some((from, target));
-                            state.selected = None;
-                        }
-                        Some(_) => {
-                            state.selected = None;
+                && let Some(target) = pointer.and_then(|p| square_at(rect, grid, square, flip, p))
+            {
+                match state.selected {
+                    Some(from) if from != target => {
+                        state.premove = Some((from, target));
+                        state.selected = None;
+                    }
+                    Some(_) => {
+                        state.selected = None;
+                        state.premove = None;
+                    }
+                    None => {
+                        if let Some(piece) = game.board().piece_at(target)
+                            && piece.color == player
+                        {
+                            state.selected = Some(target);
                             state.premove = None;
-                        }
-                        None => {
-                            if let Some(piece) = game.board().piece_at(target)
-                                && piece.color == player {
-                                    state.selected = Some(target);
-                                    state.premove = None;
-                                }
                         }
                     }
                 }
+            }
             if response.drag_stopped() {
                 if let (Some(from), Some(p)) = (state.drag_from, pointer)
                     && let Some(target) = square_at(rect, grid, square, flip, p)
-                        && target != from {
-                            state.premove = Some((from, target));
-                        }
+                    && target != from
+                {
+                    state.premove = Some((from, target));
+                }
                 state.drag_from = None;
                 state.drag_piece = None;
                 state.selected = None;
@@ -697,7 +793,13 @@ fn cell_of(rect: Rect, square: f32, grid: [[Square; 8]; 8], target: Square) -> O
     None
 }
 
-fn square_at(rect: Rect, grid: [[Square; 8]; 8], square: f32, _flip: bool, p: Pos2) -> Option<Square> {
+fn square_at(
+    rect: Rect,
+    grid: [[Square; 8]; 8],
+    square: f32,
+    _flip: bool,
+    p: Pos2,
+) -> Option<Square> {
     if !rect.contains(p) {
         return None;
     }
@@ -730,8 +832,7 @@ pub fn promotion_picker(
             } else {
                 theme.glass_tint.with_alpha(200)
             };
-            ui.painter()
-                .rect_filled(rect, CornerRadius::same(6), bg);
+            ui.painter().rect_filled(rect, CornerRadius::same(6), bg);
             ui.painter().rect_stroke(
                 rect,
                 CornerRadius::same(6),
@@ -794,7 +895,10 @@ mod tests {
             square_at(rect, flipped, square, true, pos2(75.0, 75.0)),
             Some(Square::A8)
         );
-        assert_eq!(square_at(rect, normal, square, false, pos2(85.0, 5.0)), None);
+        assert_eq!(
+            square_at(rect, normal, square, false, pos2(85.0, 5.0)),
+            None
+        );
     }
 
     #[test]

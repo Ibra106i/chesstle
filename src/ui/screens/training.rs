@@ -342,6 +342,11 @@ impl TrainingUi {
         self.session.as_ref().is_some_and(|s| s.is_active())
     }
 
+    /// Harness-only: select the Endgames tab.
+    pub(crate) fn perf_prepare_endgames(&mut self) {
+        self.tab = 1;
+    }
+
     pub fn on_leave(&mut self) {
         self.deviation_work = None;
         self.explorer_eval = None;
@@ -1456,6 +1461,236 @@ struct Pending {
     learn_next: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DrillPhase {
+    Idle,
+    Probing,
+    Learner,
+    Judging,
+    Finished,
+}
+
+struct MoveResult {
+    after: crate::learn::syzygy::Probe,
+    grade: crate::learn::endgames::MoveGrade,
+}
+
+/// State for the Endgames tab: one theory drill at a time, played against
+/// tablebase defence. Every tablebase probe runs on a worker job.
+pub struct EndgamesUi {
+    mode: crate::learn::endgames::DrillMode,
+    drill_id: String,
+    board: BoardState,
+    pieces: PieceArt,
+    pieces_rev: Option<u64>,
+    game: Option<Game>,
+    flip: bool,
+    phase: DrillPhase,
+    before: Option<crate::learn::endgames::WdlDtz>,
+    pending_uci: Option<String>,
+    grade: Option<crate::learn::endgames::MoveGrade>,
+    note: Option<String>,
+    error: Option<String>,
+    install_prompt: bool,
+    probe_job: Option<Job<Result<crate::learn::syzygy::Probe, String>>>,
+    move_job: Option<Job<Result<MoveResult, String>>>,
+}
+
+impl Default for EndgamesUi {
+    fn default() -> Self {
+        Self {
+            mode: crate::learn::endgames::DrillMode::ConvertWin,
+            drill_id: String::new(),
+            board: BoardState::default(),
+            pieces: PieceArt::new(),
+            pieces_rev: None,
+            game: None,
+            flip: false,
+            phase: DrillPhase::Idle,
+            before: None,
+            pending_uci: None,
+            grade: None,
+            note: None,
+            error: None,
+            install_prompt: false,
+            probe_job: None,
+            move_job: None,
+        }
+    }
+}
+
+impl EndgamesUi {
+    /// Harness-only: true once the opening probe job has settled (either the
+    /// drill is playable or the install prompt/error is showing).
+    pub(crate) fn perf_ready(&self) -> bool {
+        self.probe_job.is_none()
+            && self.move_job.is_none()
+            && !matches!(self.phase, DrillPhase::Probing | DrillPhase::Judging)
+            && (self.game.is_some() || self.install_prompt || self.error.is_some())
+    }
+
+    fn sync_pieces(&mut self, app: &App) {
+        if self.pieces_rev != Some(app.pieces_revision) {
+            self.pieces.set_sources(app.pieces_custom.clone());
+            self.pieces_rev = Some(app.pieces_revision);
+        }
+    }
+
+    fn load(&mut self, drill: &'static crate::learn::endgames::DrillDef, app: &mut App) {
+        self.drill_id = drill.id.to_string();
+        self.error = None;
+        self.install_prompt = false;
+        self.notice_clear();
+        self.board.cancel_interaction();
+        self.board.last_move = None;
+        match Game::from_fen(drill.fen) {
+            Ok(game) => {
+                self.game = Some(game);
+                self.start_probe(app);
+            }
+            Err(e) => {
+                self.game = None;
+                self.phase = DrillPhase::Idle;
+                self.error = Some(format!("Could not set up the drill: {e}"));
+            }
+        }
+    }
+
+    fn notice_clear(&mut self) {
+        self.grade = None;
+        self.note = None;
+        self.before = None;
+        self.pending_uci = None;
+    }
+
+    fn start_probe(&mut self, app: &mut App) {
+        let Some(game) = self.game.as_ref() else {
+            return;
+        };
+        let fen = game.fen();
+        self.before = None;
+        self.phase = DrillPhase::Probing;
+        let dir = crate::learn::syzygy::SyzygyUi::dir();
+        self.probe_job = Some(app.io_job(move || {
+            let mut prober = crate::learn::syzygy::Prober::open(&dir)?;
+            prober.probe(&fen)
+        }));
+    }
+
+    fn submit_uci(&mut self, app: &mut App, uci: String) {
+        let Some(before) = self.before else {
+            return;
+        };
+        let Some(game) = self.game.as_ref() else {
+            return;
+        };
+        let fen = game.fen();
+        self.pending_uci = Some(uci.clone());
+        self.phase = DrillPhase::Judging;
+        self.error = None;
+        let dir = crate::learn::syzygy::SyzygyUi::dir();
+        self.move_job = Some(app.io_job(move || {
+            let mut prober = crate::learn::syzygy::Prober::open(&dir)?;
+            let (_, after) = prober.probe_after(&fen, &uci)?;
+            let grade = crate::learn::endgames::judge_move(&before, &after.to_wdl_dtz());
+            Ok(MoveResult { after, grade })
+        }));
+    }
+
+    fn apply_board_action(&mut self, app: &mut App, action: BoardAction) {
+        match action {
+            BoardAction::Promote { from, to } => {
+                self.board.pending_promotion = Some((from, to));
+            }
+            BoardAction::Move {
+                from,
+                to,
+                promotion,
+            } => {
+                if self.phase != DrillPhase::Learner {
+                    return;
+                }
+                let Some(game) = self.game.as_ref() else {
+                    return;
+                };
+                let Some(mv) = game.find_move(from, to, promotion) else {
+                    return;
+                };
+                let uci = crate::chess_core::move_to_uci(mv);
+                self.board.last_move = Some((from, to));
+                self.submit_uci(app, uci);
+            }
+        }
+    }
+
+    fn poll(&mut self, app: &mut App) {
+        if let Some(job) = self.probe_job.as_mut() {
+            match job.poll() {
+                Some(Ok(probe)) => {
+                    self.probe_job = None;
+                    self.before = Some(probe.to_wdl_dtz());
+                    let over = self.game.as_ref().is_some_and(|g| g.is_over());
+                    self.phase = if over {
+                        DrillPhase::Finished
+                    } else {
+                        DrillPhase::Learner
+                    };
+                    if over {
+                        self.note = Some("The game is over. Restart to try again.".into());
+                    }
+                }
+                Some(Err(e)) => {
+                    self.probe_job = None;
+                    self.install_prompt = e.contains("Settings > Endgames");
+                    self.error = Some(e);
+                    self.phase = DrillPhase::Idle;
+                }
+                None => {}
+            }
+        }
+        if let Some(job) = self.move_job.as_mut() {
+            match job.poll() {
+                Some(Ok(result)) => {
+                    self.move_job = None;
+                    let uci = self.pending_uci.take();
+                    if let Some(game) = self.game.as_mut() {
+                        if let Some(uci) = uci.as_deref() {
+                            let _ = game.play_uci(uci);
+                        }
+                        self.grade = Some(result.grade.clone());
+                        self.note = Some(result.grade.note.clone());
+                        if result.grade.mistake {
+                            self.phase = DrillPhase::Finished;
+                        } else {
+                            if let Some(best) = result.after.best_uci.as_deref() {
+                                let _ = game.play_uci(best);
+                            }
+                            if game.is_over() {
+                                let base = result.grade.note.clone();
+                                self.note =
+                                    Some(format!("{base} The game is over. Restart to try again."));
+                                self.phase = DrillPhase::Finished;
+                            } else {
+                                self.start_probe(app);
+                            }
+                        }
+                    } else {
+                        self.phase = DrillPhase::Finished;
+                    }
+                }
+                Some(Err(e)) => {
+                    self.move_job = None;
+                    self.pending_uci = None;
+                    self.install_prompt = e.contains("Settings > Endgames");
+                    self.error = Some(e);
+                    self.phase = DrillPhase::Idle;
+                }
+                None => {}
+            }
+        }
+    }
+}
+
 /// Screen entry point.
 pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     let theme = app.theme().clone().with_board_skin(app.board_skin);
@@ -1534,7 +1769,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     ui.add_space(widgets::GAP);
 
     if state.tab == 1 {
-        draw_endgames(ui, &theme);
+        draw_endgames(app, ui, &theme);
         app.training = Some(state);
         return;
     }
@@ -1629,35 +1864,297 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     app.training = Some(state);
 }
 
-fn draw_endgames(ui: &mut Ui, theme: &crate::theme::Theme) {
-    widgets::card(ui, theme, 22.0, |ui| {
-        ui.horizontal(|ui| {
-            let (r, _) = ui.allocate_exact_size(vec2(6.0, 34.0), Sense::hover());
-            ui.painter()
-                .rect_filled(r, CornerRadius::same(2), theme.accent.with_alpha(150));
+fn draw_endgames(app: &mut App, ui: &mut Ui, theme: &crate::theme::Theme) {
+    use crate::learn::endgames::{self, DrillDef, DrillMode};
+    let mut state = std::mem::take(&mut app.endgames);
+    state.sync_pieces(app);
+    state.poll(app);
+
+    if state.game.is_none()
+        && state.probe_job.is_none()
+        && state.move_job.is_none()
+        && !state.install_prompt
+        && state.error.is_none()
+    {
+        let list = endgames::drills_for(state.mode);
+        if let Some(drill) = list.first() {
+            state.load(drill, app);
+        }
+    }
+
+    if state.install_prompt || state.error.is_some() {
+        widgets::card(ui, theme, 22.0, |ui| {
+            widgets::section_label(ui, theme, "Tablebases needed");
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(state.error.clone().unwrap_or_else(|| {
+                    "Install the 3 to 5 piece Syzygy tables in Settings > Endgames.".into()
+                }))
+                .font(fonts::prose(12.0))
+                .color(theme.text_dim.c()),
+            );
             ui.add_space(10.0);
-            ui.vertical(|ui| {
-                ui.label(
-                    RichText::new("Endgames")
-                        .font(fonts::heading(15.0))
-                        .color(theme.text.c()),
-                );
-                ui.label(
-                    RichText::new("Step 10")
-                        .font(egui::FontId::proportional(11.0))
-                        .color(theme.text_dim.c()),
-                );
+            ui.horizontal(|ui| {
+                if widgets::button(ui, theme, "Open Settings", ButtonKind::Primary).clicked() {
+                    app.persist_setting(app.active_profile, "ui.settings_tab", "7");
+                    app.navigate(crate::app::Route::Settings, ui.ctx());
+                }
+                if state.game.is_some()
+                    && widgets::button(ui, theme, "Retry", ButtonKind::Secondary).clicked()
+                {
+                    state.error = None;
+                    state.install_prompt = false;
+                    state.start_probe(app);
+                }
             });
         });
-        ui.add_space(8.0);
-        ui.label(
-            RichText::new(
-                "Endgame drills arrive in Step 10. The openings workspace on the other tab is ready to use.",
-            )
-            .font(fonts::prose(12.0))
-            .color(theme.text_dim.c()),
-        );
+        app.endgames = state;
+        return;
+    }
+
+    let mut mode_idx = if state.mode == DrillMode::DefendDraw {
+        1
+    } else {
+        0
+    };
+    widgets::segmented(
+        ui,
+        theme,
+        egui::Id::unique("endgame-modes"),
+        &[DrillMode::ConvertWin.label(), DrillMode::DefendDraw.label()],
+        &mut mode_idx,
+    );
+    let new_mode = DrillMode::ALL[mode_idx.min(1)];
+    if new_mode != state.mode {
+        state.mode = new_mode;
+        state.drill_id.clear();
+        state.game = None;
+        state.probe_job = None;
+        state.move_job = None;
+        state.notice_clear();
+        state.error = None;
+        state.install_prompt = false;
+        if let Some(drill) = endgames::drills_for(state.mode).first() {
+            state.load(drill, app);
+        }
+    }
+    ui.add_space(6.0);
+    ui.horizontal_wrapped(|ui| {
+        for drill in endgames::drills_for(state.mode) {
+            let selected = state.drill_id == drill.id;
+            let kind = if selected {
+                ButtonKind::Secondary
+            } else {
+                ButtonKind::Ghost
+            };
+            if widgets::button(ui, theme, drill.title, kind).clicked() && !selected {
+                state.load(drill, app);
+            }
+        }
     });
+    ui.add_space(widgets::GAP);
+
+    let Some(current_drill): Option<&'static DrillDef> = endgames::drill(state.drill_id.as_str())
+    else {
+        app.endgames = state;
+        return;
+    };
+    let Some(game) = state.game.clone() else {
+        app.endgames = state;
+        return;
+    };
+
+    let learner_white = endgames::white_to_move(current_drill.fen);
+    let learner_colour = if learner_white {
+        PieceColour::White
+    } else {
+        PieceColour::Black
+    };
+    let waiting = matches!(state.phase, DrillPhase::Probing | DrillPhase::Judging);
+    let mode = if state.phase == DrillPhase::Learner
+        && !waiting
+        && game.turn() == learner_colour
+        && !game.is_over()
+    {
+        Mode::Play {
+            player: game.turn(),
+        }
+    } else {
+        Mode::Locked
+    };
+
+    let mut board_action: Option<BoardAction> = None;
+    let total_w = ui.available_width();
+    let board_w = (total_w * 0.58).clamp(280.0, 640.0);
+    ui.horizontal_top(|ui| {
+        ui.allocate_ui_with_layout(vec2(board_w, 0.0), Layout::top_down(Align::Min), |ui| {
+            widgets::card(ui, theme, 12.0, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(current_drill.title)
+                            .font(fonts::heading(13.0))
+                            .color(theme.text.c()),
+                    );
+                    widgets::chip(ui, theme, current_drill.theme, theme.text_dim.c());
+                });
+                ui.add_space(8.0);
+                let side = (ui.available_width() - 8.0).min(520.0);
+                let overlay = BoardOverlay::default();
+                ui.horizontal(|ui| {
+                    let pad = ((ui.available_width() - side) * 0.5).max(0.0);
+                    ui.add_space(pad);
+                    let (_, action) = board::show(
+                        ui,
+                        theme,
+                        &mut state.pieces,
+                        &game,
+                        state.flip,
+                        side,
+                        &mut state.board,
+                        &overlay,
+                        mode,
+                    );
+                    if let Some(a) = action {
+                        board_action = Some(a);
+                    }
+                });
+                if let Some((from, to)) = state.board.pending_promotion {
+                    let mut chosen = None;
+                    ui.horizontal(|ui| {
+                        widgets::section_label(ui, theme, "Promote to");
+                        chosen = board::promotion_picker(
+                            ui,
+                            theme,
+                            &mut state.pieces,
+                            game.turn(),
+                            42.0,
+                        );
+                    });
+                    if let Some(role) = chosen {
+                        state.board.pending_promotion = None;
+                        board_action = Some(BoardAction::Move {
+                            from,
+                            to,
+                            promotion: Some(role),
+                        });
+                    }
+                }
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if widgets::button(ui, theme, "Flip", ButtonKind::Ghost).clicked() {
+                        state.flip = !state.flip;
+                    }
+                    if widgets::button(ui, theme, "Restart", ButtonKind::Ghost).clicked() {
+                        state.load(current_drill, app);
+                    }
+                    if widgets::button(ui, theme, "Next drill", ButtonKind::Ghost).clicked() {
+                        let list = endgames::drills_for(state.mode);
+                        let next = list
+                            .iter()
+                            .position(|d| d.id == current_drill.id)
+                            .map(|i| (i + 1) % list.len())
+                            .and_then(|i| list.get(i).copied());
+                        if let Some(next) = next {
+                            state.load(next, app);
+                        }
+                    }
+                });
+            });
+        });
+        ui.add_space(widgets::GAP);
+        ui.vertical(|ui| {
+            widgets::card(ui, theme, 18.0, |ui| {
+                widgets::section_label(ui, theme, "Goal");
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(current_drill.mode.goal())
+                        .font(fonts::heading(14.0))
+                        .color(theme.text.c()),
+                );
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(current_drill.intro)
+                        .font(fonts::prose(12.0))
+                        .color(theme.text_dim.c()),
+                );
+                ui.add_space(10.0);
+                widgets::divider(ui, theme);
+                ui.add_space(10.0);
+                widgets::section_label(ui, theme, "Position");
+                ui.add_space(4.0);
+                let status = match state.phase {
+                    DrillPhase::Probing => "Reading the tablebase for this position.",
+                    DrillPhase::Learner => "Your move. The opponent answers with perfect defence.",
+                    DrillPhase::Judging => "Checking your move against the tablebase.",
+                    DrillPhase::Finished => "Drill finished. Restart or pick another position.",
+                    DrillPhase::Idle => "Pick a position to start.",
+                };
+                ui.label(
+                    RichText::new(status)
+                        .font(fonts::prose(12.0))
+                        .color(theme.text_dim.c()),
+                );
+                if matches!(state.phase, DrillPhase::Probing | DrillPhase::Judging) {
+                    ui.add_space(6.0);
+                    ui.spinner();
+                }
+                if let Some(before) = state.before {
+                    ui.add_space(8.0);
+                    let outcome = match before.wdl {
+                        w if w > 0 => "Winning position.",
+                        w if w < 0 => "Losing position.",
+                        _ => "Drawn position.",
+                    };
+                    ui.label(
+                        RichText::new(outcome)
+                            .font(fonts::prose(11.5))
+                            .color(theme.text_dim.c()),
+                    );
+                }
+                if let Some(grade) = state.grade.as_ref() {
+                    ui.add_space(10.0);
+                    let colour = if grade.mistake {
+                        theme.bad.c()
+                    } else if grade.best {
+                        theme.good.c()
+                    } else {
+                        theme.warn.c()
+                    };
+                    ui.label(
+                        RichText::new(if grade.mistake {
+                            "Mistake"
+                        } else if grade.best {
+                            "Best line"
+                        } else {
+                            "Still on track"
+                        })
+                        .font(fonts::heading(13.0))
+                        .color(colour),
+                    );
+                    if let Some(extra) = endgames::extra_moves_lost(grade) {
+                        ui.label(
+                            RichText::new(extra)
+                                .font(fonts::prose(11.5))
+                                .color(theme.text_dim.c()),
+                        );
+                    }
+                }
+                if let Some(note) = state.note.as_ref() {
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new(note.as_str())
+                            .font(fonts::prose(12.0))
+                            .color(theme.text.c()),
+                    );
+                }
+            });
+        });
+    });
+
+    if let Some(action) = board_action {
+        state.apply_board_action(app, action);
+    }
+    app.endgames = state;
 }
 
 fn draw_missing_pack(

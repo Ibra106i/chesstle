@@ -851,6 +851,8 @@ fn route_content(app: &mut App, ui: &mut egui::Ui) {
         Route::Settings => crate::ui::screens::settings::draw(app, ui),
         Route::ThemeEditor => crate::ui::screens::theme_editor::draw(app, ui),
         Route::LearnHome => crate::ui::screens::learn::draw(app, ui),
+        Route::LessonPlayer => crate::ui::screens::lesson::draw(app, ui),
+        Route::CourseCreator => crate::ui::screens::creator::draw(app, ui),
         Route::BotLadder => crate::ui::screens::ladder::draw(app, ui),
         Route::BotBuilder => crate::ui::screens::bot_builder::draw(app, ui),
         Route::Calibration => crate::ui::screens::calibration::draw(app, ui),

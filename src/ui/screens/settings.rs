@@ -49,6 +49,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         "Account",
         "Keyboard",
         "About",
+        "Endgames",
     ];
     if widgets::segmented(
         ui,
@@ -68,8 +69,277 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         3 => appearance(app, ui),
         4 => account(app, ui),
         5 => keyboard(ui, &theme, app.locale),
+        6 => about(app, ui),
+        7 => endgames(app, ui),
         _ => about(app, ui),
     }
+}
+
+fn format_bytes(bytes: u64) -> String {
+    const MB: f64 = 1024.0 * 1024.0;
+    if bytes >= 1024 * 1024 * 1024 {
+        format!("{:.1} GB", bytes as f64 / (MB * 1024.0))
+    } else if bytes >= 1024 * 1024 {
+        format!("{:.1} MB", bytes as f64 / MB)
+    } else if bytes >= 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{bytes} bytes")
+    }
+}
+
+/// Endgames tab: optional Syzygy tablebase manager.
+fn endgames(app: &mut App, ui: &mut egui::Ui) {
+    let theme = app.theme().clone();
+    let mut sy = std::mem::take(&mut app.syzygy);
+    if !sy.loaded {
+        sy.start_load(app);
+    }
+    sy.poll();
+
+    let mut reload = false;
+    let mut save_reload = false;
+    let mut download = false;
+    let mut pause = false;
+    let mut verify = false;
+    let mut ask_delete = false;
+    let mut confirm_delete = false;
+    let mut cancel_delete = false;
+
+    widgets::card(ui, &theme, 20.0, |ui| {
+        widgets::section_label(ui, &theme, "Endgame tablebases");
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new(
+                "Syzygy tables let the endgame drills judge moves with perfect defence. The optional 3 to 5 piece set is about 1 GB. It is downloaded one file at a time, can be paused and resumed, and every finished file is checked against the published SHA-256 hash.",
+            )
+            .font(FontId::proportional(11.5))
+            .color(theme.text_dim.c()),
+        );
+        ui.add_space(10.0);
+        ui.horizontal_wrapped(|ui| {
+            let status = sy.status.clone().unwrap_or_default();
+            let label = status.state_label();
+            let colour = if status.fully_verified() {
+                theme.good.c()
+            } else if label == "NOT VERIFIED" {
+                theme.warn.c()
+            } else {
+                theme.text_dim.c()
+            };
+            widgets::chip(ui, &theme, label, colour);
+            if status.expected > 0 {
+                widgets::chip(
+                    ui,
+                    &theme,
+                    &format!("{} of {} files", status.present, status.expected),
+                    theme.text_dim.c(),
+                );
+                widgets::chip(
+                    ui,
+                    &theme,
+                    &format!("{} on disk", format_bytes(status.bytes_on_disk)),
+                    theme.text_dim.c(),
+                );
+            } else {
+                widgets::chip(
+                    ui,
+                    &theme,
+                    &format!("{} files on disk", status.present),
+                    theme.text_dim.c(),
+                );
+            }
+            if let Some(plan) = sy.plan.as_ref() {
+                let total: u64 = plan.iter().map(|f| f.size).sum();
+                widgets::chip(
+                    ui,
+                    &theme,
+                    &format!("{} to download", format_bytes(total)),
+                    theme.text_dim.c(),
+                );
+            }
+            if !sy.base_saved.is_empty() {
+                widgets::chip(
+                    ui,
+                    &theme,
+                    &format!("Source: {}", sy.base_saved),
+                    theme.text_dim.c(),
+                );
+            }
+        });
+        ui.add_space(12.0);
+        widgets::section_label(ui, &theme, "Source");
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            let width = (ui.available_width() - 260.0).max(200.0);
+            widgets::text_field_sized(
+                ui,
+                &theme,
+                &mut sy.base_url,
+                "Tablebase base URL",
+                false,
+                width,
+            );
+            if widgets::button(ui, &theme, "Save and reload", ButtonKind::Secondary).clicked() {
+                save_reload = true;
+            }
+            if widgets::button(ui, &theme, "Reload list", ButtonKind::Ghost).clicked() {
+                reload = true;
+            }
+        });
+        ui.label(
+            RichText::new(
+                "The official list is fetched from this base URL. A mirror must use the same folder layout and published hashes.",
+            )
+            .font(FontId::proportional(11.0))
+            .color(theme.text_dim.c()),
+        );
+
+        ui.add_space(12.0);
+        widgets::divider(ui, &theme);
+        ui.add_space(12.0);
+        widgets::section_label(ui, &theme, "Download and verify");
+        ui.add_space(6.0);
+        if let Some(handle) = sy.download.as_ref() {
+            let progress = handle
+                .progress
+                .lock()
+                .map(|p| p.clone())
+                .unwrap_or_default();
+            let fraction = if progress.bytes_total > 0 {
+                progress.bytes_done as f32 / progress.bytes_total as f32
+            } else {
+                0.0
+            };
+            widgets::progress(ui, &theme, fraction, 8.0);
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(format!(
+                    "{}: {} of {} ({} of {})",
+                    if progress.phase.is_empty() {
+                        "Downloading"
+                    } else {
+                        progress.phase.as_str()
+                    },
+                    progress.file,
+                    progress.file_total,
+                    format_bytes(progress.bytes_done),
+                    format_bytes(progress.bytes_total),
+                ))
+                .font(FontId::proportional(11.0))
+                .color(theme.text_dim.c()),
+            );
+            ui.add_space(8.0);
+            if widgets::button(ui, &theme, "Pause", ButtonKind::Secondary).clicked() {
+                pause = true;
+            }
+        } else {
+            let has_plan = sy.plan.is_some();
+            let status = sy.status.clone().unwrap_or_default();
+            let label = if status.present > 0 && !status.complete() {
+                "Resume download"
+            } else if status.complete() {
+                "Download again"
+            } else {
+                "Download 3 to 5 piece tables"
+            };
+            if has_plan {
+                if widgets::button(ui, &theme, label, ButtonKind::Primary).clicked() {
+                    download = true;
+                }
+            } else if widgets::disabled_button(ui, &theme, label).clicked() {
+                // Disabled until the official file list is available.
+            }
+            if status.present == 0 {
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(
+                        "No tables are installed yet. Endgame drills will ask for them instead of guessing.",
+                    )
+                    .font(FontId::proportional(11.0))
+                    .color(theme.text_dim.c()),
+                );
+            }
+        }
+        ui.add_space(10.0);
+        ui.horizontal_wrapped(|ui| {
+            let can_verify = sy.plan.is_some() && sy.verify_job.is_none() && sy.download.is_none();
+            if can_verify {
+                if widgets::button(ui, &theme, "Verify SHA-256", ButtonKind::Secondary).clicked() {
+                    verify = true;
+                }
+            } else if widgets::disabled_button(ui, &theme, "Verify SHA-256").clicked() {
+                // Nothing to verify until the file list and files are present.
+            }
+            if sy.confirm_delete {
+                if widgets::button(ui, &theme, "Delete anyway", ButtonKind::Danger).clicked() {
+                    confirm_delete = true;
+                }
+                if widgets::button(ui, &theme, "Cancel", ButtonKind::Ghost).clicked() {
+                    cancel_delete = true;
+                }
+            } else if widgets::button(ui, &theme, "Delete tables", ButtonKind::Danger).clicked() {
+                ask_delete = true;
+            }
+        });
+        if sy.confirm_delete {
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(
+                    "Deleting removes every downloaded table file and the verified list from the app data folder. Profiles, courses and progress are not touched.",
+                )
+                .font(FontId::proportional(11.0))
+                .color(theme.warn.c()),
+            );
+        }
+        if let Some(notice) = sy.notice.as_ref() {
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new(notice.as_str())
+                    .font(FontId::proportional(11.5))
+                    .color(theme.good.c()),
+            );
+        }
+        if let Some(error) = sy.error.as_ref() {
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new(error.as_str())
+                    .font(FontId::proportional(11.5))
+                    .color(theme.bad.c()),
+            );
+        }
+    });
+
+    if ask_delete {
+        sy.confirm_delete = true;
+    }
+    if cancel_delete {
+        sy.confirm_delete = false;
+    }
+    if confirm_delete {
+        sy.confirm_delete = false;
+        sy.start_delete(app);
+    }
+    if save_reload {
+        sy.error = None;
+        sy.notice = None;
+        sy.reload_with_url(app);
+    }
+    if reload {
+        sy.error = None;
+        sy.notice = None;
+        sy.start_load(app);
+    }
+    if download {
+        sy.start_download(app);
+    }
+    if pause {
+        sy.pause();
+    }
+    if verify {
+        sy.start_verify(app);
+    }
+    app.syzygy = sy;
 }
 
 /// About tab: app identity, Terms of Use and Privacy summaries. The full

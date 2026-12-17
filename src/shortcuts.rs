@@ -88,6 +88,15 @@ pub const SHORTCUTS: &[ShortcutSection] = &[
         ],
     },
     ShortcutSection {
+        title: "Lesson Player",
+        rows: &[
+            ("Left / Right", "Step back / forward through the lesson"),
+            ("Enter", "Advance to the next step or question"),
+            ("H", "Show the hint"),
+            ("Esc", "Back to Learn"),
+        ],
+    },
+    ShortcutSection {
         title: "Clipboard",
         rows: &[
             ("Ctrl+C", "Copy FEN"),
@@ -184,6 +193,14 @@ pub fn handle(app: &mut App, ctx: &Context) {
         }
         if app.route == Route::Training {
             training::handle_escape(app, crate::data::now());
+            return;
+        }
+        if app.route == Route::LessonPlayer {
+            app.navigate(Route::LearnHome, ctx);
+            return;
+        }
+        if app.route == Route::CourseCreator {
+            app.navigate(Route::LearnHome, ctx);
             return;
         }
         cancel_board_interaction(app);
@@ -386,6 +403,26 @@ pub fn handle(app: &mut App, ctx: &Context) {
         }
     }
 
+    // Lesson Player keys: Enter advances, H shows the hint. Left/Right are
+    // handled with hold-repeat in apply_nav.
+    if app.route == Route::LessonPlayer {
+        let unix_now = crate::data::now();
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter)) {
+            crate::ui::screens::lesson::handle_key(
+                app,
+                crate::ui::screens::lesson::LessonKey::Enter,
+                unix_now,
+            );
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::H)) {
+            crate::ui::screens::lesson::handle_key(
+                app,
+                crate::ui::screens::lesson::LessonKey::Hint,
+                unix_now,
+            );
+        }
+    }
+
     // Wheel over the active board steps the history instead of scrolling the
     // outer page.
     handle_wheel(app, ctx);
@@ -480,7 +517,7 @@ fn handle_wheel(app: &mut App, ctx: &Context) {
 }
 
 fn handle_nav(app: &mut App, ctx: &Context, now: f64) {
-    if !board_routes(app) {
+    if !board_routes(app) && app.route != Route::LessonPlayer {
         app.key_repeat.clear();
         return;
     }
@@ -598,6 +635,25 @@ fn apply_nav(app: &mut App, key: Key, shift: bool) -> bool {
             changed
         }
         Route::Training => training::apply_nav(app, key, crate::data::now()),
+        Route::LessonPlayer => match key {
+            Key::ArrowLeft => {
+                crate::ui::screens::lesson::handle_key(
+                    app,
+                    crate::ui::screens::lesson::LessonKey::Back,
+                    crate::data::now(),
+                );
+                true
+            }
+            Key::ArrowRight => {
+                crate::ui::screens::lesson::handle_key(
+                    app,
+                    crate::ui::screens::lesson::LessonKey::Forward,
+                    crate::data::now(),
+                );
+                true
+            }
+            _ => false,
+        },
         _ => false,
     }
 }
