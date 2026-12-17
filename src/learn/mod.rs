@@ -5,6 +5,7 @@ pub mod course;
 pub mod library;
 pub mod opening_pack;
 pub mod options;
+pub mod player;
 pub mod repertoire;
 pub mod srs;
 pub mod trainer;
