@@ -214,8 +214,15 @@ Verification evidence is in the Step 11 section of `docs/AUDIT.md` and
   action routes to its real screen. Evidence in the Step 12 F48 section of
   `docs/AUDIT.md` and D113.
 
-Remaining Step 12 items: F49 starter content pack, release CI artefacts and
-the final F1 to F55 regression table.
+- F49 starter content pack: opening tree pack and named opening lines, the
+  300,000-row SAMPLE starter puzzle pack, 21 tactics themes across four bands,
+  the verified endgame course and the 15-lesson middle-game course all ship
+  and seed offline; `content/README.md` lists every source and licence, and
+  `learn::starter` verifies the bundle and a fresh profile. Evidence in the
+  Step 12 F49 section of `docs/AUDIT.md` and D114.
+
+Remaining Step 12 items: release CI artefacts and the final F1 to F55
+regression table.
 
 ## Phase 3 rules
 

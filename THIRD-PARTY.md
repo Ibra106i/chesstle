@@ -87,6 +87,20 @@ once, in the Step 10 course format.
 Lichess is a trademark of Lichess.org; the app is not affiliated with or
 endorsed by Lichess.
 
+### Middle-game curriculum
+
+`content/middlegame/*.md` holds 15 authored lessons on pawn structures,
+plans, piece activity, king safety and prophylaxis. The text is original to
+Chesstle and licensed CC-BY-4.0 like the bundled mid-game course in
+`chesstle-middlegame`; `src/learn/middlegame.rs` compiles the files into the
+course and seeds it once per profile.
+
+## Starter content overview
+
+[`content/README.md`](content/README.md) lists every starter-pack component
+(courses, opening library, opening tree pack and starter puzzle pack) with its
+source, licence, shipped file and verification entry point.
+
 ## Opening data
 
 The Opening Trainer ships two CC0 opening datasets. Neither contains user

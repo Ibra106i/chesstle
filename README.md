@@ -63,3 +63,6 @@ cargo test --bin chess-trainer
 - [`docs/TERMS.md`](docs/TERMS.md) and [`docs/PRIVACY.md`](docs/PRIVACY.md):
   in-app About drafts for owner and legal review.
 - `review_config.toml`: classification thresholds and sacrifice constants.
+- [`content/README.md`](content/README.md): every starter learning component,
+  its source, licence and shipped file.
+- [`THIRD-PARTY.md`](THIRD-PARTY.md): full third-party notices and licences.

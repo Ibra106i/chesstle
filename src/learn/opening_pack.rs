@@ -23,6 +23,8 @@ use shakmaty::{CastlingMode, Chess, EnPassantMode, Position};
 
 /// Version written into the pack metadata. The app refuses other versions.
 pub const PACK_VERSION: u32 = 1;
+/// File name of the bundled monthly opening tree pack.
+pub const PACK_FILE: &str = "lichess_2013-01.sqlite";
 /// How many plies from the start of each game are counted.
 pub const MAX_PLIES: usize = 24;
 /// Default prune threshold for moves and positions.
@@ -519,6 +521,32 @@ pub fn write_pack_sqlite(
     }
     std::fs::rename(&tmp, path).map_err(|e| format!("renaming pack into place: {e}"))?;
     Ok(())
+}
+
+/// Locate the bundled opening tree pack next to the binary or in the source
+/// tree. Returns `None` when the file is missing from an installation.
+pub fn find_bundled_pack() -> Option<std::path::PathBuf> {
+    let mut roots = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        let mut dir = exe.parent().map(std::path::Path::to_path_buf);
+        for _ in 0..4 {
+            let Some(current) = dir.clone() else { break };
+            roots.push(current.join("assets").join("openings"));
+            dir = current.parent().map(std::path::Path::to_path_buf);
+        }
+    }
+    roots.push(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("assets")
+            .join("openings"),
+    );
+    for root in roots {
+        let candidate = root.join(PACK_FILE);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
 }
 
 #[cfg(test)]

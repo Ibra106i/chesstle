@@ -381,8 +381,7 @@ fn open_node(state: &mut PathwayUi, app: &mut App, node: &PathwayNodeRow, ctx: &
             let profile = app.active_profile;
             let key_for_job = key.clone();
             let job = app.db_job(move |db| {
-                crate::learn::tactics::ensure_tactics_curriculum(db, profile)?;
-                crate::learn::middlegame::ensure_middlegame_curriculum(db, profile)?;
+                crate::learn::starter::install_starter_courses(db, profile)?;
                 let courses = db
                     .list_courses(profile)
                     .map_err(|e| format!("Could not list courses: {e}"))?;

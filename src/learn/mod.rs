@@ -14,6 +14,7 @@ pub mod player;
 pub mod puzzles;
 pub mod repertoire;
 pub mod srs;
+pub mod starter;
 pub mod syzygy;
 pub mod tactics;
 pub mod today;

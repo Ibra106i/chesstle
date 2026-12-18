@@ -57,9 +57,7 @@ fn load_today(
     day: &str,
     now: i64,
 ) -> Result<TodayState, String> {
-    crate::learn::curriculum::ensure_curriculum(db, profile)?;
-    crate::learn::tactics::ensure_tactics_curriculum(db, profile)?;
-    crate::learn::middlegame::ensure_middlegame_curriculum(db, profile)?;
+    crate::learn::starter::install_starter_courses(db, profile)?;
     let time_box = db
         .today_time_box(profile)
         .map_err(|e| format!("Could not read the Today setting: {e}"))?;
@@ -232,9 +230,7 @@ fn start_action(app: &mut App, action: &TodayAction, ctx: &egui::Context) {
             let profile = app.active_profile;
             let key = lesson_key.clone();
             let job = app.db_job(move |db| {
-                crate::learn::curriculum::ensure_curriculum(db, profile)?;
-                crate::learn::tactics::ensure_tactics_curriculum(db, profile)?;
-                crate::learn::middlegame::ensure_middlegame_curriculum(db, profile)?;
+                crate::learn::starter::install_starter_courses(db, profile)?;
                 db.lesson_id_by_key(profile, &key)
                     .map_err(|e| format!("Could not look up the lesson: {e}"))
             });

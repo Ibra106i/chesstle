@@ -916,3 +916,21 @@ was checked through code and headless tests rather than a visual review. The
 Today panel uses an in-memory database in the screen tests; the file-backed
 worker path is covered by the shared worker-job tests and the `today_idle`
 perf scenario. Streaks are stored in UTC day strings from `format_date`.
+
+## Step 12 audit: starter content pack (F49)
+
+Date: 2026-12-18. A fresh install starts learning offline with no downloads.
+`src/learn/starter.rs` records the starter components and their licences,
+installs the bundled courses into a profile and verifies the bundled files;
+`content/README.md` lists every component, source, licence, shipped file and
+rebuild command, and is linked from `README.md` and `THIRD-PARTY.md`.
+
+| Feature | Status | Evidence |
+|---|---|---|
+| F49 starter content pack | DONE | Opening tree pack and named lines: `assets/openings/lichess_2013-01.sqlite` (121,332 Lichess 2013-01 games, 1,703 positions, 3,301 moves) and the five CC0 `chess-openings` TSVs (3,000+ lines) import once per database on a worker through `learn::opening_pack::find_bundled_pack` and `learn::library`. Starter puzzle pack: `assets/puzzles/lichess_db_puzzle.sqlite` holds 300,000 SAMPLE rows across ratings 400 to 2997 and imports once on a worker from Home. Tactics lessons: 21 themes in `content/tactics/` expanded to 84 lessons in `chesstle-tactics`. Endgame course: intro plus 11 Play-it-out drills in `chesstle-endgames` with positions checked by `tools/verify_endgames.rs`. Middle-game course: 15 lessons in `content/middlegame/` compiled into `chesstle-middlegame`. `install_starter_courses` seeds all three courses from Home, Learn and Pathway through one call. `content/README.md` and `THIRD-PARTY.md` list every source and licence. 3 starter tests verify the manifest, the bundled files (opening library parses with 0 skipped, opening pack and puzzle pack non-empty and readable) and a fresh profile receiving all 3 courses with formulas matching drills, theme bands and lessons; each component also has its own unit tests. `cargo test --bin chess-trainer` is run with the final regression; clippy and fmt are clean. |
+
+Limits: the starter puzzle pack is the 300,000-row SAMPLE, not the 3.8 million
+row full export, and the opening tree covers one month of Lichess rated games.
+The fresh-install test uses an in-memory database and checks the bundled files
+from the source tree; the release installer packaging is verified separately in
+the release artefact check.

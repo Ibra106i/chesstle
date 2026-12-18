@@ -52,8 +52,6 @@ const DEVIATION_DEPTH: u32 = 12;
 /// How many building families are listed at once. The library has thousands of
 /// rows, so the list is filtered and capped rather than dumped in full.
 const FAMILY_RESULTS: usize = 40;
-/// Standalone pack file searched in the bundled asset directories.
-const PACK_FILE: &str = "lichess_2013-01.sqlite";
 
 fn unix_now() -> i64 {
     SystemTime::now()
@@ -1031,7 +1029,7 @@ fn import_to_profile(
     }
     match db.opening_pack_info() {
         Ok(Some(info)) => outcome.pack = Some(info),
-        Ok(None) => match find_bundled_pack() {
+        Ok(None) => match crate::learn::opening_pack::find_bundled_pack() {
             Some(path) => match db.import_opening_pack(&path) {
                 Ok(_) => {
                     outcome.pack = db.opening_pack_info().ok().flatten();
@@ -1045,38 +1043,14 @@ fn import_to_profile(
             },
             None => {
                 outcome.error = Some(format!(
-                    "No opening tree pack was found at assets/openings/{PACK_FILE}."
+                    "No opening tree pack was found at assets/openings/{}.",
+                    crate::learn::opening_pack::PACK_FILE
                 ));
             }
         },
         Err(e) => outcome.error = Some(format!("Could not read the opening tree pack: {e}")),
     }
     Ok(outcome)
-}
-
-/// Locate the bundled pack next to the binary or in the source tree.
-fn find_bundled_pack() -> Option<std::path::PathBuf> {
-    let mut roots = Vec::new();
-    if let Ok(exe) = std::env::current_exe() {
-        let mut dir = exe.parent().map(std::path::Path::to_path_buf);
-        for _ in 0..4 {
-            let Some(current) = dir.clone() else { break };
-            roots.push(current.join("assets").join("openings"));
-            dir = current.parent().map(std::path::Path::to_path_buf);
-        }
-    }
-    roots.push(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("assets")
-            .join("openings"),
-    );
-    for root in roots {
-        let candidate = root.join(PACK_FILE);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    None
 }
 
 fn replay_uci(moves: &[String]) -> Game {
