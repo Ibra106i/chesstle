@@ -1,0 +1,139 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libxkbcommon-dev pkg-config
+      - name: Version stamp
+        run: |
+          VERSION=$(python3 -c "import tomllib; print(tomllib.load(open('Cargo.toml','rb'))['package']['version'])")
+          SHA=$(git rev-parse --short=7 HEAD)
+          echo "CHESSTLE_VERSION_STAMP=${VERSION}+${SHA}" >> "$GITHUB_ENV"
+      - name: Release build
+        run: cargo build --release --bin chess-trainer
+      - name: Download appimagetool
+        run: |
+          curl -L -o /tmp/appimagetool-x86_64.AppImage \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x /tmp/appimagetool-x86_64.AppImage
+      - name: Package Linux artefacts
+        run: |
+          python3 scripts/package.py --platform linux \
+            --binary target/release/chess-trainer \
+            --engine-dir assets/engine/linux-x86-64 \
+            --out dist --formats portable,deb,appimage \
+            --appimagetool /tmp/appimagetool-x86_64.AppImage \
+            --stamp "$CHESSTLE_VERSION_STAMP"
+      - name: Checksums
+        run: |
+          cd dist/linux
+          sha256sum Chesstle-*.tar.gz Chesstle-*.AppImage chesstle_*.deb > SHA256SUMS-linux-x86_64.txt
+          cat SHA256SUMS-linux-x86_64.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chesstle-linux-x86-64
+          path: |
+            dist/linux/Chesstle-*.tar.gz
+            dist/linux/Chesstle-*.AppImage
+            dist/linux/chesstle_*.deb
+            dist/linux/SHA256SUMS-linux-x86_64.txt
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Version stamp
+        shell: pwsh
+        run: |
+          $version = python -c "import tomllib; print(tomllib.load(open('Cargo.toml','rb'))['package']['version'])"
+          $sha = git rev-parse --short=7 HEAD
+          "CHESSTLE_VERSION_STAMP=$version+$sha" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Fetch Stockfish 19 for Windows
+        run: python scripts/fetch_stockfish.py --platform windows-x86-64 --out-dir engine/windows-x86-64
+      - name: Release build
+        run: cargo build --release --bin chess-trainer
+      - name: Package Windows artefacts
+        shell: pwsh
+        run: |
+          python scripts/package.py --platform windows `
+            --binary target/release/chess-trainer.exe `
+            --engine-dir engine/windows-x86-64 `
+            --out dist --formats zip,installer `
+            --stamp "$env:CHESSTLE_VERSION_STAMP"
+      - name: Checksums
+        shell: pwsh
+        run: |
+          cd dist/windows
+          Get-FileHash Chesstle-* -Algorithm SHA256 | ForEach-Object { "$($_.Hash)  $($_.Path | Split-Path -Leaf)" } | Set-Content SHA256SUMS-windows-x86_64.txt
+          Get-Content SHA256SUMS-windows-x86_64.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chesstle-windows-x86-64
+          path: |
+            dist/windows/Chesstle-*-setup.exe
+            dist/windows/Chesstle-*.zip
+            dist/windows/SHA256SUMS-windows-x86_64.txt
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Version stamp
+        run: |
+          VERSION=$(python3 -c "import tomllib; print(tomllib.load(open('Cargo.toml','rb'))['package']['version'])")
+          SHA=$(git rev-parse --short=7 HEAD)
+          echo "CHESSTLE_VERSION_STAMP=${VERSION}+${SHA}" >> "$GITHUB_ENV"
+      - name: Fetch Stockfish 19 for macOS
+        run: python3 scripts/fetch_stockfish.py --platform macos-universal --out-dir engine/macos-universal
+      - name: Release build
+        run: cargo build --release --bin chess-trainer
+      - name: Package macOS artefacts
+        run: |
+          python3 scripts/package.py --platform macos \
+            --binary target/release/chess-trainer \
+            --engine-dir engine/macos-universal \
+            --out dist --formats app,dmg \
+            --stamp "$CHESSTLE_VERSION_STAMP"
+      - name: Checksums
+        run: |
+          cd dist/macos
+          shasum -a 256 Chesstle-*.dmg > SHA256SUMS-macos-universal.txt
+          cat SHA256SUMS-macos-universal.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chesstle-macos-universal
+          path: |
+            dist/macos/Chesstle-*.dmg
+            dist/macos/SHA256SUMS-macos-universal.txt
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
+          generate_release_notes: true

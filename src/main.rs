@@ -17,6 +17,7 @@ mod sound;
 mod theme;
 mod ui;
 mod ui_thread;
+mod version;
 
 #[cfg(test)]
 #[path = "../tests/adversarial/mod.rs"]
@@ -25,6 +26,13 @@ mod adversarial;
 use tracing_subscriber::EnvFilter;
 
 fn main() -> eframe::Result<()> {
+    if std::env::args()
+        .skip(1)
+        .any(|arg| arg == "--version" || arg == "-V")
+    {
+        println!("{}", version::display());
+        return Ok(());
+    }
     let filter = EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| EnvFilter::new("info,chess_trainer=debug"));
     use tracing_subscriber::layer::SubscriberExt;

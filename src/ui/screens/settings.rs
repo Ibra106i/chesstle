@@ -351,7 +351,7 @@ fn about(app: &mut App, ui: &mut egui::Ui) {
         widgets::section_label(ui, &theme, "About Chesstle");
         ui.add_space(8.0);
         ui.label(
-            RichText::new(format!("Chesstle {}", env!("CARGO_PKG_VERSION")))
+            RichText::new(crate::version::display())
                 .font(fonts::heading(16.0))
                 .color(theme.text.c()),
         );
