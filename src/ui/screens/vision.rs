@@ -46,6 +46,7 @@ pub struct VisionUi {
     feedback: Option<(String, bool)>,
     saved: bool,
     last_best: Option<u32>,
+    typed_square: String,
 }
 
 impl Default for VisionUi {
@@ -70,11 +71,32 @@ impl Default for VisionUi {
             feedback: None,
             saved: true,
             last_best: None,
+            typed_square: String::new(),
         }
     }
 }
 
 impl VisionUi {
+    #[cfg(test)]
+    pub fn is_active(&self) -> bool {
+        self.active
+    }
+
+    fn select_drill(&mut self, drill: VisionDrill) {
+        if drill == self.drill {
+            return;
+        }
+        self.drill = drill;
+        self.active = false;
+        self.ends_at = None;
+        self.saved = true;
+        self.feedback = None;
+        self.typed_square.clear();
+        self.seed = self.seed.wrapping_add(17);
+        self.next_prompt();
+        self.scores_key = None;
+    }
+
     fn start_round(&mut self) {
         let now = Instant::now();
         self.active = true;
@@ -233,6 +255,27 @@ impl VisionUi {
             }
         }
     }
+
+    fn submit_typed(&mut self, text: &str, app: &mut App) {
+        let square = text.trim().to_ascii_lowercase();
+        if square.len() != 2 {
+            self.feedback = Some(("Type a square such as e4.".into(), false));
+            return;
+        }
+        match self.drill {
+            VisionDrill::SquareColour => {
+                let light = matches!(square.as_str(), "l" | "light");
+                let dark = matches!(square.as_str(), "d" | "dark");
+                if !light && !dark {
+                    self.feedback = Some(("Type Light or Dark.".into(), false));
+                    return;
+                }
+                let correct = square_is_light(&self.prompt.target) == Some(light);
+                self.answer(correct, app);
+            }
+            _ => self.click_square(&square, app),
+        }
+    }
 }
 
 fn draw_grid(ui: &mut Ui, theme: &Theme, state: &mut VisionUi, pending: &mut Vec<String>) {
@@ -316,6 +359,53 @@ fn draw_grid(ui: &mut Ui, theme: &Theme, state: &mut VisionUi, pending: &mut Vec
     });
 }
 
+/// Keyboard action for Vision.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VisionKey {
+    StartStop,
+    Drill(usize),
+    Light,
+    Dark,
+}
+
+pub fn handle_shortcut(app: &mut App, key: VisionKey) {
+    let mut state = std::mem::take(&mut app.vision_ui);
+    match key {
+        VisionKey::StartStop => {
+            if state.active {
+                state.finish_round(app);
+            } else {
+                state.start_round();
+            }
+        }
+        VisionKey::Drill(index) => {
+            state.select_drill(VisionDrill::from_index(index));
+        }
+        VisionKey::Light | VisionKey::Dark => {
+            if state.active && state.drill == VisionDrill::SquareColour {
+                let want_light = matches!(key, VisionKey::Light);
+                let correct = square_is_light(&state.prompt.target) == Some(want_light);
+                state.answer(correct, app);
+            }
+        }
+    }
+    app.vision_ui = state;
+}
+
+/// Escape ends an active Vision round; returns false when the Training screen
+/// should handle Escape itself (leaving the tab).
+pub fn handle_escape(app: &mut App) -> bool {
+    let mut state = std::mem::take(&mut app.vision_ui);
+    let consumed = if state.active {
+        state.finish_round(app);
+        true
+    } else {
+        false
+    };
+    app.vision_ui = state;
+    consumed
+}
+
 pub fn draw(app: &mut App, ui: &mut Ui) {
     let theme = app.theme().clone().with_board_skin(app.board_skin);
     let mut state = std::mem::take(&mut app.vision_ui);
@@ -353,17 +443,7 @@ pub fn draw(app: &mut App, ui: &mut Ui) {
             &["Find the square", "Square colour", "Knight path"],
             &mut drill_idx,
         ) {
-            let new_drill = VisionDrill::from_index(drill_idx);
-            if new_drill != state.drill {
-                state.drill = new_drill;
-                state.active = false;
-                state.ends_at = None;
-                state.saved = true;
-                state.feedback = None;
-                state.seed = state.seed.wrapping_add(17);
-                state.next_prompt();
-                state.scores_key = None;
-            }
+            state.select_drill(VisionDrill::from_index(drill_idx));
         }
         ui.add_space(10.0);
 
@@ -467,6 +547,23 @@ pub fn draw(app: &mut App, ui: &mut Ui) {
         for square in clicked_squares {
             state.click_square(&square, app);
         }
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            let hint = match state.drill {
+                VisionDrill::SquareColour => "Type Light or Dark, then Enter",
+                VisionDrill::KnightPath => "Type the next square, then Enter",
+                VisionDrill::Coordinate => "Type the square, then Enter",
+            };
+            let response =
+                widgets::text_field_sized(ui, &theme, &mut state.typed_square, hint, false, 220.0);
+            let submitted = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let typed = state.typed_square.trim().to_string();
+            let button = widgets::button(ui, &theme, "Answer", ButtonKind::Secondary).clicked();
+            if (submitted || button) && !typed.is_empty() {
+                state.submit_typed(&typed, app);
+                state.typed_square.clear();
+            }
+        });
 
         if let Some((text, ok)) = state.feedback.clone() {
             ui.add_space(6.0);

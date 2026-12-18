@@ -1397,10 +1397,15 @@ pub fn apply_nav(app: &mut App, key: egui::Key, now: i64) -> bool {
 /// Escape on the Training route steps back one level: end a session, leave a
 /// sub-workspace, close the Endgames shell, or cancel a board selection.
 pub fn handle_escape(app: &mut App, now: i64) {
+    if app.training.as_ref().is_some_and(|state| state.tab == 2)
+        && crate::ui::screens::vision::handle_escape(app)
+    {
+        return;
+    }
     let Some(mut state) = app.training.take() else {
         return;
     };
-    if state.tab == 1 {
+    if state.tab == 1 || state.tab == 2 {
         state.tab = 0;
     } else if state.workspace == Workspace::Train && state.session.is_some() {
         stop_session(app, &mut state, now);
@@ -1420,6 +1425,26 @@ pub fn open_endgames(app: &mut App) {
     app.training = Some(state);
 }
 
+/// Open the Vision tab from another screen.
+#[allow(dead_code)]
+pub fn open_vision(app: &mut App) {
+    let mut state = app.training.take().unwrap_or_default();
+    state.tab = 2;
+    app.training = Some(state);
+}
+
+/// Switch the Training tab by keyboard: 0 Openings, 1 Endgames, 2 Vision.
+pub fn select_tab(app: &mut App, tab: usize) {
+    let mut state = app.training.take().unwrap_or_default();
+    state.tab = tab.min(2);
+    app.training = Some(state);
+}
+
+/// Current Training tab (0 Openings, 1 Endgames, 2 Vision).
+pub fn active_tab(app: &App) -> usize {
+    app.training.as_ref().map(|state| state.tab).unwrap_or(0)
+}
+
 /// Open the Openings tab from another screen (Pathway Map).
 pub fn open_openings(app: &mut App) {
     if let Some(state) = app.training.as_mut() {
@@ -1428,25 +1453,47 @@ pub fn open_openings(app: &mut App) {
 }
 
 pub fn flip_active(app: &mut App) {
-    if let Some(state) = app.training.as_mut() {
-        state.flip = !state.flip;
+    match active_tab(app) {
+        1 => app.endgames.flip = !app.endgames.flip,
+        0 => {
+            if let Some(state) = app.training.as_mut() {
+                state.flip = !state.flip;
+            }
+        }
+        _ => {}
     }
 }
 
 pub fn cancel_board_interaction(app: &mut App) {
-    if let Some(state) = app.training.as_mut() {
-        state.board.cancel_interaction();
+    match active_tab(app) {
+        1 => app.endgames.board.cancel_interaction(),
+        0 => {
+            if let Some(state) = app.training.as_mut() {
+                state.board.cancel_interaction();
+            }
+        }
+        _ => {}
     }
 }
 
 /// FEN for Ctrl+C on the Training route.
 pub fn current_fen(app: &App) -> Option<String> {
-    let state = app.training.as_ref()?;
-    Some(state.current_game().fen())
+    match active_tab(app) {
+        1 => app.endgames.game.as_ref().map(Game::fen),
+        0 => {
+            let state = app.training.as_ref()?;
+            Some(state.current_game().fen())
+        }
+        _ => None,
+    }
 }
 
 pub fn active_board_rect(app: &App) -> Option<egui::Rect> {
-    app.training.as_ref().and_then(|s| s.board.last_rect)
+    match active_tab(app) {
+        1 => app.endgames.board.last_rect,
+        0 => app.training.as_ref().and_then(|s| s.board.last_rect),
+        _ => None,
+    }
 }
 
 /// Actions collected while drawing the columns and applied afterwards, so the
@@ -1508,6 +1555,7 @@ pub struct EndgamesUi {
     install_prompt: bool,
     probe_job: Option<Job<Result<crate::learn::syzygy::Probe, String>>>,
     move_job: Option<Job<Result<MoveResult, String>>>,
+    typed_move: String,
 }
 
 impl Default for EndgamesUi {
@@ -1529,6 +1577,7 @@ impl Default for EndgamesUi {
             install_prompt: false,
             probe_job: None,
             move_job: None,
+            typed_move: String::new(),
         }
     }
 }
@@ -1609,6 +1658,30 @@ impl EndgamesUi {
             let grade = crate::learn::endgames::judge_move(&before, &after.to_wdl_dtz());
             Ok(MoveResult { after, grade })
         }));
+    }
+
+    fn submit_typed_move(&mut self, app: &mut App, text: &str) {
+        if self.phase != DrillPhase::Learner {
+            return;
+        }
+        let Some(game) = self.game.as_ref() else {
+            return;
+        };
+        let Some(mv) = game.parse_move_input(text.trim()) else {
+            self.note = Some(format!(
+                "Could not read the move '{}'. Use UCI (e.g. e5e6) or SAN (e.g. e6).",
+                text.trim()
+            ));
+            return;
+        };
+        let from = crate::chess_core::move_from(mv);
+        let to = crate::chess_core::move_to(mv);
+        let uci = crate::chess_core::move_to_uci(mv);
+        if let (Some(from), Some(to)) = (from, to) {
+            self.board.last_move = Some((from, to));
+        }
+        self.typed_move.clear();
+        self.submit_uci(app, uci);
     }
 
     fn apply_board_action(&mut self, app: &mut App, action: BoardAction) {
@@ -2057,6 +2130,28 @@ fn draw_endgames(app: &mut App, ui: &mut Ui, theme: &crate::theme::Theme) {
                             promotion: Some(role),
                         });
                     }
+                }
+                ui.add_space(6.0);
+                let mut typed_submit = false;
+                ui.horizontal(|ui| {
+                    let response = widgets::text_field_sized(
+                        ui,
+                        theme,
+                        &mut state.typed_move,
+                        "Type a move: e5e6 or e6",
+                        false,
+                        (ui.available_width() - 82.0).max(120.0),
+                    );
+                    if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        typed_submit = true;
+                    }
+                    if widgets::button(ui, theme, "Move", ButtonKind::Secondary).clicked() {
+                        typed_submit = true;
+                    }
+                });
+                if typed_submit && !state.typed_move.trim().is_empty() {
+                    let text = state.typed_move.clone();
+                    state.submit_typed_move(app, &text);
                 }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {

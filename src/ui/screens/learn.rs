@@ -98,6 +98,33 @@ fn delete_course(app: &mut App, course_id: i64) {
     app.learn_ui.deleted_id = Some(course_id);
 }
 
+/// Keyboard actions for the Learn hub.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LearnKey {
+    PlayNext,
+    Pathway,
+    Creator,
+}
+
+pub fn handle_shortcut(app: &mut App, key: LearnKey, ctx: &egui::Context) {
+    match key {
+        LearnKey::PlayNext => {
+            if let Some((_, lesson)) = app.learn_ui.continue_item.clone() {
+                lesson::open_lesson(app, lesson.id, ctx);
+            } else if let Some((_, lesson)) = app.learn_ui.due.first().cloned() {
+                lesson::open_lesson(app, lesson.id, ctx);
+            } else if let Some(course) = app.learn_ui.courses.first()
+                && let Ok(lessons) = app.db.course_lessons(app.active_profile, course.id)
+                && let Some(lesson) = lessons.first()
+            {
+                lesson::open_lesson(app, lesson.id, ctx);
+            }
+        }
+        LearnKey::Pathway => app.navigate(Route::PathwayMap, ctx),
+        LearnKey::Creator => app.navigate(Route::CourseCreator, ctx),
+    }
+}
+
 /// Start importing a `.course` archive from a path. Exposed for tests.
 pub fn import_path(app: &mut App, path: &Path) {
     let path = path.to_path_buf();

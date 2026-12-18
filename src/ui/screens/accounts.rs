@@ -318,6 +318,38 @@ impl AccountsUi {
     }
 }
 
+/// Keyboard actions for Accounts & Import.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccountsKey {
+    SyncFirst,
+}
+
+pub fn handle_shortcut(app: &mut App, key: AccountsKey) {
+    match key {
+        AccountsKey::SyncFirst => {
+            let mut state = std::mem::take(&mut app.accounts_ui);
+            state.seed(app);
+            state.pump(app);
+            let accounts = app
+                .db
+                .linked_accounts(app.active_profile)
+                .unwrap_or_default();
+            if let Some(account) = accounts.first() {
+                let target = AccountTarget {
+                    account_id: account.id,
+                    platform: account.platform,
+                    username: account.username.clone(),
+                    since: account.last_sync_at,
+                };
+                start_sync(app, &mut state, target);
+            } else {
+                state.error = Some("Link a Chess.com or Lichess username first.".into());
+            }
+            app.accounts_ui = state;
+        }
+    }
+}
+
 pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     let theme = app.theme().clone();
     let mut state = std::mem::take(&mut app.accounts_ui);

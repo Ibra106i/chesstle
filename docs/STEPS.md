@@ -187,6 +187,21 @@ consumed by the Puzzles screen.
 Verification evidence is in the Step 11 section of `docs/AUDIT.md` and
 `docs/PERF.md`.
 
+## Step 12 work in progress
+
+- F33 Rush/Daily puzzle modes, F35 Vision trainer and blindfold Live Game, and
+  F36 Theme Editor presets, live button states, asset pickers and JSON files
+  are delivered (commits `e857cd1` and `fcac2c6`); their audit rows are
+  recorded with the final Step 12 table.
+- F37 shortcut and usability completion: keyboard handlers for every sidebar
+  screen, typed SAN/UCI entry on Live Game, the free review board and
+  Endgames, and a table-vs-handler drift test; evidence in the Step 12 F37
+  section of `docs/AUDIT.md` and D110.
+
+Remaining Step 12 items: F38 engine version check, F44 middlegame curriculum,
+F48 Today screen, F49 starter content pack, release CI artefacts and the final
+F1 to F55 regression table.
+
 ## Phase 3 rules
 
 The eight Phase 3 rules supplied with the Phase 3 brief are recorded as D86 and

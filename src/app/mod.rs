@@ -2066,9 +2066,9 @@ fn load_themes(db: &Db, profile: i64) -> ThemeStore {
             .filter(|t| t.validate().is_ok() && !t.builtin);
         // Restore the two editable preset slots by position, then append any
         // duplicated or imported themes after them.
-        for slot in 2..4 {
+        for slot in store.themes.iter_mut().skip(2).take(2) {
             if let Some(t) = saved.next() {
-                store.themes[slot] = t;
+                *slot = t;
             }
         }
         store.themes.extend(saved);

@@ -48,6 +48,8 @@ pub struct LessonPlayerUi {
     request: Option<u64>,
     awaiting_defence: bool,
     play_message: Option<String>,
+    find_input: String,
+    play_input: String,
     pub error: Option<String>,
     pub just_finished: bool,
     pub finish_saved: bool,
@@ -73,6 +75,8 @@ impl LessonPlayerUi {
             request: None,
             awaiting_defence: false,
             play_message: None,
+            find_input: String::new(),
+            play_input: String::new(),
             error: None,
             just_finished: false,
             finish_saved: false,
@@ -298,6 +302,11 @@ pub fn handle_key(app: &mut App, key: LessonKey, now: i64) {
             LessonKey::Hint => {
                 session.show_hint();
             }
+            LessonKey::Select(choice) => {
+                if session.kind() == LessonKind::Quiz {
+                    session.quiz_select(choice);
+                }
+            }
         }
     }
     let step = state.session.as_ref().map(|s| s.step).unwrap_or(0);
@@ -315,6 +324,7 @@ pub enum LessonKey {
     Forward,
     Enter,
     Hint,
+    Select(usize),
 }
 
 fn square_to_uci(
@@ -435,7 +445,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     let mut quiz_check = false;
     let mut quiz_next = false;
     let mut find_ucio: Option<String> = None;
-    let mut find_input = String::new();
+    let mut play_ucio: Option<String> = None;
 
     page_header(
         ui,
@@ -744,18 +754,21 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                         if !session.solved && !session.explanation_shown {
                             ui.add_space(10.0);
                             ui.horizontal(|ui| {
-                                widgets::text_field_sized(
+                                let response = widgets::text_field_sized(
                                     ui,
                                     &theme,
-                                    &mut find_input,
+                                    &mut state.find_input,
                                     "or type a move: Nf3 or g1f3",
                                     false,
                                     200.0,
                                 );
+                                let entered = response.lost_focus()
+                                    && ui.input(|i| i.key_pressed(egui::Key::Enter));
                                 if widgets::button(ui, &theme, "Try", ButtonKind::Secondary)
                                     .clicked()
+                                    || entered
                                 {
-                                    find_ucio = Some(find_input.trim().to_string());
+                                    find_ucio = Some(state.find_input.trim().to_string());
                                 }
                             });
                         }
@@ -813,6 +826,34 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                             widgets::chip(ui, &theme, "goal missed", theme.bad.c());
                         }
                         ui.add_space(10.0);
+                        let can_move = !session.play_goal_met
+                            && !session.play_goal_failed
+                            && !state.awaiting_defence
+                            && session
+                                .play_game
+                                .as_ref()
+                                .is_some_and(|g| !g.is_over() && g.turn() == session.player_colour);
+                        if can_move {
+                            ui.horizontal(|ui| {
+                                let response = widgets::text_field_sized(
+                                    ui,
+                                    &theme,
+                                    &mut state.play_input,
+                                    "Type your move: Nf3 or g1f3",
+                                    false,
+                                    220.0,
+                                );
+                                let entered = response.lost_focus()
+                                    && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                                if widgets::button(ui, &theme, "Play move", ButtonKind::Secondary)
+                                    .clicked()
+                                    || entered
+                                {
+                                    play_ucio = Some(state.play_input.trim().to_string());
+                                }
+                            });
+                            ui.add_space(6.0);
+                        }
                         if widgets::button(ui, &theme, "Reset attempt", ButtonKind::Secondary)
                             .clicked()
                         {
@@ -929,7 +970,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                 ui.add_space(6.0);
                 ui.label(
                     RichText::new(
-                        "Left and Right step through the line. Enter advances. H shows the hint.",
+                        "Left and Right step through the line. Enter advances or checks. H shows the hint. In a quiz, 1 to 9 picks an answer. Type a move and press Enter in Find the move and Play it out.",
                     )
                     .font(FontId::proportional(11.5))
                     .color(theme.text_dim.c()),
@@ -993,6 +1034,24 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
             uci = crate::chess_core::move_to_uci(m);
         }
         let _ = session.try_move(&uci);
+        state.find_input.clear();
+    }
+    if let Some(text) = play_ucio {
+        let uci = if let Some(mv) = session.display_game().parse_move_input(&text) {
+            crate::chess_core::move_to_uci(mv)
+        } else {
+            text
+        };
+        match session.play_move(&uci) {
+            PlayOutcome::Played => play_clicked = true,
+            PlayOutcome::GoalMet => state.play_message = Some("Goal met.".into()),
+            PlayOutcome::GoalFailed => {
+                state.play_message = Some("The game ended against the goal.".into());
+            }
+            PlayOutcome::Illegal => state.play_message = Some("That move is not legal.".into()),
+            PlayOutcome::NotApplicable => {}
+        }
+        state.play_input.clear();
     }
     if let Some(choice) = quiz_choice {
         session.quiz_select(choice);
@@ -1026,6 +1085,11 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                 }
             }
             LessonKey::Hint => session.show_hint(),
+            LessonKey::Select(choice) => {
+                if session.kind() == LessonKind::Quiz {
+                    session.quiz_select(choice);
+                }
+            }
         }
     }
     if play_clicked {

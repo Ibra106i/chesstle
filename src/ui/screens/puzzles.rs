@@ -666,8 +666,7 @@ impl PuzzlesUi {
         let profile = app.active_profile;
         let solved = play.status == PlayStatus::Solved;
         let attempted = play.attempted_move.clone();
-        let duration =
-            Some((crate::data::now() - self.started_at).clamp(0, i64::from(u32::MAX)) as u32);
+        let duration = (crate::data::now() - self.started_at).clamp(0, i64::from(u32::MAX)) as u32;
         if self.mistake_active {
             if let Some(id) = self.mistake_puzzle_id {
                 app.spawn_db_bg(move |db| {
@@ -690,14 +689,7 @@ impl PuzzlesUi {
             let rating = self.profile.rating.max(0) as u32;
             let band = band_for_rating(rating);
             app.spawn_db_bg(move |db| {
-                let _ = db.save_daily_result(
-                    profile,
-                    &day,
-                    band,
-                    &puzzle_id,
-                    solved,
-                    duration.unwrap_or(0),
-                );
+                let _ = db.save_daily_result(profile, &day, band, &puzzle_id, solved, duration);
             });
             self.loaded = false;
             self.data_key = None;
@@ -710,7 +702,7 @@ impl PuzzlesUi {
                     &puzzle_id,
                     solved,
                     attempted.as_deref(),
-                    duration,
+                    Some(duration),
                     crate::data::now(),
                     mastery,
                 );

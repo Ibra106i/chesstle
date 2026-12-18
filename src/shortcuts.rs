@@ -37,6 +37,11 @@ pub const SHORTCUTS: &[ShortcutSection] = &[
             ("F", "Flip the active board"),
             ("N", "New game"),
             ("Ctrl+1 … Ctrl+8", "First eight sidebar pages"),
+            ("Tab / Shift+Tab", "Move focus between controls"),
+            (
+                "Type a move + Enter",
+                "Play a SAN or UCI move on the active board",
+            ),
             ("?", "Keyboard shortcut sheet"),
             ("Esc", "Cancel selection or close overlay"),
         ],
@@ -78,6 +83,10 @@ pub const SHORTCUTS: &[ShortcutSection] = &[
     ShortcutSection {
         title: "Training",
         rows: &[
+            (
+                "Alt+1 / Alt+2 / Alt+3",
+                "Switch Openings / Endgames / Vision tabs",
+            ),
             ("Space", "Start / stop the training session"),
             ("Left / Right", "Step through the line in Learn mode"),
             ("Enter", "Next move in Learn, or continue after a verdict"),
@@ -85,6 +94,15 @@ pub const SHORTCUTS: &[ShortcutSection] = &[
             ("R", "Retry the current line"),
             ("1 … 5", "Rate recall when a line finishes"),
             ("Esc", "Back out of Endgames or a session"),
+        ],
+    },
+    ShortcutSection {
+        title: "Vision trainer",
+        rows: &[
+            ("Space", "Start / stop the 60 second round"),
+            ("1 / 2 / 3", "Find the square / Square colour / Knight path"),
+            ("L / D", "Answer Light or Dark in Square colour"),
+            ("Esc", "End the active round"),
         ],
     },
     ShortcutSection {
@@ -111,7 +129,71 @@ pub const SHORTCUTS: &[ShortcutSection] = &[
             ("Left / Right", "Step back / forward through the lesson"),
             ("Enter", "Advance to the next step or question"),
             ("H", "Show the hint"),
+            ("1 … 9", "Pick a quiz answer"),
             ("Esc", "Back to Learn"),
+        ],
+    },
+    ShortcutSection {
+        title: "Review Queue",
+        rows: &[
+            ("Enter", "Start or resume reviewing the queue"),
+            ("P", "Pause or resume the running queue"),
+            ("X", "Stop the queue and keep unfinished games"),
+        ],
+    },
+    ShortcutSection {
+        title: "Course Creator",
+        rows: &[
+            ("M", "Start a new course"),
+            (
+                "Enter",
+                "Preview the selected lesson or advance the preview",
+            ),
+            ("Left / Right", "Step back / forward in the learner preview"),
+            ("C", "Close the learner preview"),
+            ("V", "Validate the course"),
+            ("E", "Export the .course file"),
+        ],
+    },
+    ShortcutSection {
+        title: "Game Catalog",
+        rows: &[
+            ("/", "Focus the search field"),
+            ("Enter", "Open the first visible game in review"),
+            ("Space", "Select or deselect the first visible game"),
+            ("Q", "Queue the selected games"),
+            ("C", "Clear the catalog filters"),
+        ],
+    },
+    ShortcutSection {
+        title: "Calibration",
+        rows: &[
+            ("Enter", "Start the configured gauntlet"),
+            ("X", "Stop the gauntlet"),
+        ],
+    },
+    ShortcutSection {
+        title: "Accounts & Import",
+        rows: &[("S", "Sync the first linked account")],
+    },
+    ShortcutSection {
+        title: "Learn",
+        rows: &[
+            ("Enter", "Play the next lesson"),
+            ("P", "Open the Pathway Map"),
+            ("C", "Open the Course Creator"),
+        ],
+    },
+    ShortcutSection {
+        title: "Home",
+        rows: &[("G", "Start a new game"), ("S", "Open Accounts & Import")],
+    },
+    ShortcutSection {
+        title: "Insights",
+        rows: &[
+            ("R", "Re-profile the games and pathway"),
+            ("M", "Practise my mistakes"),
+            ("T", "Retry loading the statistics"),
         ],
     },
     ShortcutSection {
@@ -122,6 +204,94 @@ pub const SHORTCUTS: &[ShortcutSection] = &[
             ("Ctrl+V", "Paste FEN or PGN into the analysis board"),
         ],
     },
+];
+
+/// Every (section, key) pair the dispatcher actually routes. Kept separately
+/// from [`SHORTCUTS`] so a documented row and a working handler cannot drift
+/// apart; `shortcut_table_matches_the_handler_registry` fails if they do.
+#[cfg(test)]
+pub const HANDLED_SHORTCUTS: &[(&str, &str)] = &[
+    ("Navigation", "F1"),
+    ("Navigation", "F2"),
+    ("Navigation", "F3"),
+    ("Navigation", "F6"),
+    ("Navigation", "F8"),
+    ("Navigation", "F"),
+    ("Navigation", "N"),
+    ("Navigation", "Ctrl+1 … Ctrl+8"),
+    ("Navigation", "Tab / Shift+Tab"),
+    ("Navigation", "Type a move + Enter"),
+    ("Navigation", "?"),
+    ("Navigation", "Esc"),
+    ("Moves and history", "Left / Right"),
+    ("Moves and history", "Up / Home"),
+    ("Moves and history", "Down / End"),
+    ("Moves and history", "Hold Left / Right"),
+    ("Moves and history", "Mouse wheel over board"),
+    ("Moves and history", "Shift+Left / Shift+Right"),
+    ("Moves and history", "Up / Down"),
+    ("Moves and history", "Delete"),
+    ("Review and analysis", "Space"),
+    ("Review and analysis", "H"),
+    ("Review and analysis", "B"),
+    ("Review and analysis", "R"),
+    ("Review and analysis", "A"),
+    ("Live game", "Left / Right"),
+    ("Live game", "End"),
+    ("Live game", "Ctrl+Z"),
+    ("Training", "Alt+1 / Alt+2 / Alt+3"),
+    ("Training", "Space"),
+    ("Training", "Left / Right"),
+    ("Training", "Enter"),
+    ("Training", "H"),
+    ("Training", "R"),
+    ("Training", "1 … 5"),
+    ("Training", "Esc"),
+    ("Vision trainer", "Space"),
+    ("Vision trainer", "1 / 2 / 3"),
+    ("Vision trainer", "L / D"),
+    ("Vision trainer", "Esc"),
+    ("Puzzles", "H"),
+    ("Puzzles", "S"),
+    ("Puzzles", "R"),
+    ("Puzzles", "Enter / Space"),
+    ("Pathway Map", "Arrow keys"),
+    ("Pathway Map", "+ / -"),
+    ("Pathway Map", "0"),
+    ("Pathway Map", "Enter"),
+    ("Lesson Player", "Left / Right"),
+    ("Lesson Player", "Enter"),
+    ("Lesson Player", "H"),
+    ("Lesson Player", "1 … 9"),
+    ("Lesson Player", "Esc"),
+    ("Review Queue", "Enter"),
+    ("Review Queue", "P"),
+    ("Review Queue", "X"),
+    ("Course Creator", "M"),
+    ("Course Creator", "Enter"),
+    ("Course Creator", "Left / Right"),
+    ("Course Creator", "C"),
+    ("Course Creator", "V"),
+    ("Course Creator", "E"),
+    ("Game Catalog", "/"),
+    ("Game Catalog", "Enter"),
+    ("Game Catalog", "Space"),
+    ("Game Catalog", "Q"),
+    ("Game Catalog", "C"),
+    ("Calibration", "Enter"),
+    ("Calibration", "X"),
+    ("Accounts & Import", "S"),
+    ("Learn", "Enter"),
+    ("Learn", "P"),
+    ("Learn", "C"),
+    ("Home", "G"),
+    ("Home", "S"),
+    ("Insights", "R"),
+    ("Insights", "M"),
+    ("Insights", "T"),
+    ("Clipboard", "Ctrl+C"),
+    ("Clipboard", "Ctrl+Shift+C"),
+    ("Clipboard", "Ctrl+V"),
 ];
 
 /// ~30 steps/s repeat for held navigation keys.
@@ -393,36 +563,62 @@ pub fn handle(app: &mut App, ctx: &Context) {
         }
     }
 
-    // Training keys: Space toggle, H hint, R retry, Enter next, 1 to 5 rate.
+    // Training keys: Alt+1/2/3 switch tabs; the active tab owns its keys.
     if app.route == Route::Training {
         let unix_now = crate::data::now();
-        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Space)) {
-            training::handle_shortcut(app, TrainingKey::Toggle, unix_now);
+        // Alt+1..3 are checked first because plain digit shortcuts ignore an
+        // extra Alt in egui's logical modifier matching.
+        for (key, target) in [(Key::Num1, 0usize), (Key::Num2, 1), (Key::Num3, 2)] {
+            if ctx.input_mut(|i| i.consume_key(Modifiers::ALT, key)) {
+                training::select_tab(app, target);
+            }
         }
-        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::H)) {
-            training::handle_shortcut(app, TrainingKey::Hint, unix_now);
-        }
-        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::R)) {
-            training::handle_shortcut(app, TrainingKey::Retry, unix_now);
-        }
-        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter)) {
-            training::handle_shortcut(app, TrainingKey::Enter, unix_now);
-        }
-        for (key, quality) in [
-            (Key::Num1, 1u8),
-            (Key::Num2, 2),
-            (Key::Num3, 3),
-            (Key::Num4, 4),
-            (Key::Num5, 5),
-        ] {
-            if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, key)) {
-                training::handle_shortcut(app, TrainingKey::Rate(quality), unix_now);
+        let tab = training::active_tab(app);
+        if tab == 2 {
+            use crate::ui::screens::vision::VisionKey;
+            if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Space)) {
+                crate::ui::screens::vision::handle_shortcut(app, VisionKey::StartStop);
+            }
+            for (key, drill) in [(Key::Num1, 0usize), (Key::Num2, 1), (Key::Num3, 2)] {
+                if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, key)) {
+                    crate::ui::screens::vision::handle_shortcut(app, VisionKey::Drill(drill));
+                }
+            }
+            if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::L)) {
+                crate::ui::screens::vision::handle_shortcut(app, VisionKey::Light);
+            }
+            if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::D)) {
+                crate::ui::screens::vision::handle_shortcut(app, VisionKey::Dark);
+            }
+        } else if tab == 0 {
+            if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Space)) {
+                training::handle_shortcut(app, TrainingKey::Toggle, unix_now);
+            }
+            if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::H)) {
+                training::handle_shortcut(app, TrainingKey::Hint, unix_now);
+            }
+            if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::R)) {
+                training::handle_shortcut(app, TrainingKey::Retry, unix_now);
+            }
+            if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter)) {
+                training::handle_shortcut(app, TrainingKey::Enter, unix_now);
+            }
+            for (key, quality) in [
+                (Key::Num1, 1u8),
+                (Key::Num2, 2),
+                (Key::Num3, 3),
+                (Key::Num4, 4),
+                (Key::Num5, 5),
+            ] {
+                if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, key)) {
+                    training::handle_shortcut(app, TrainingKey::Rate(quality), unix_now);
+                }
             }
         }
     }
 
-    // Lesson Player keys: Enter advances, H shows the hint. Left/Right are
-    // handled with hold-repeat in apply_nav.
+    // Lesson Player keys: Enter advances, H shows the hint, 1 to 9 pick a
+    // quiz answer. Left/Right are handled with hold-repeat in apply_nav.
     if app.route == Route::LessonPlayer {
         let unix_now = crate::data::now();
         if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter)) {
@@ -438,6 +634,25 @@ pub fn handle(app: &mut App, ctx: &Context) {
                 crate::ui::screens::lesson::LessonKey::Hint,
                 unix_now,
             );
+        }
+        for (key, choice) in [
+            (Key::Num1, 0usize),
+            (Key::Num2, 1),
+            (Key::Num3, 2),
+            (Key::Num4, 3),
+            (Key::Num5, 4),
+            (Key::Num6, 5),
+            (Key::Num7, 6),
+            (Key::Num8, 7),
+            (Key::Num9, 8),
+        ] {
+            if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, key)) {
+                crate::ui::screens::lesson::handle_key(
+                    app,
+                    crate::ui::screens::lesson::LessonKey::Select(choice),
+                    unix_now,
+                );
+            }
         }
     }
 
@@ -510,6 +725,123 @@ pub fn handle(app: &mut App, ctx: &Context) {
         }
         if handled {
             crate::perf::latency::reflect(crate::perf::latency::Kind::PathwayCommand);
+        }
+    }
+
+    // Review Queue keys.
+    if app.route == Route::ReviewQueue {
+        use crate::ui::screens::queue::QueueKey;
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter)) {
+            crate::ui::screens::queue::handle_shortcut(app, QueueKey::Start);
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::P)) {
+            crate::ui::screens::queue::handle_shortcut(app, QueueKey::TogglePause);
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::X)) {
+            crate::ui::screens::queue::handle_shortcut(app, QueueKey::Stop);
+        }
+    }
+
+    // Course Creator keys.
+    if app.route == Route::CourseCreator {
+        use crate::ui::screens::creator::CreatorKey;
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::M)) {
+            crate::ui::screens::creator::handle_shortcut(app, CreatorKey::New);
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter)) {
+            crate::ui::screens::creator::handle_shortcut(app, CreatorKey::PreviewNext);
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowLeft)) {
+            crate::ui::screens::creator::handle_shortcut(app, CreatorKey::PreviewBack);
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowRight)) {
+            crate::ui::screens::creator::handle_shortcut(app, CreatorKey::PreviewNext);
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::C)) {
+            crate::ui::screens::creator::handle_shortcut(app, CreatorKey::PreviewClose);
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::V)) {
+            crate::ui::screens::creator::handle_shortcut(app, CreatorKey::Validate);
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::E)) {
+            crate::ui::screens::creator::handle_shortcut(app, CreatorKey::Export);
+        }
+    }
+
+    // Game Catalog keys.
+    if app.route == Route::GameCatalog {
+        use crate::ui::screens::catalog::CatalogKey;
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Slash)) {
+            crate::ui::screens::catalog::handle_shortcut(app, CatalogKey::FocusSearch, ctx);
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter)) {
+            crate::ui::screens::catalog::handle_shortcut(app, CatalogKey::OpenFirst, ctx);
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Space)) {
+            crate::ui::screens::catalog::handle_shortcut(app, CatalogKey::ToggleSelectFirst, ctx);
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Q)) {
+            crate::ui::screens::catalog::handle_shortcut(app, CatalogKey::QueueSelected, ctx);
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::C)) {
+            crate::ui::screens::catalog::handle_shortcut(app, CatalogKey::ClearFilters, ctx);
+        }
+    }
+
+    // Calibration keys.
+    if app.route == Route::Calibration {
+        use crate::ui::screens::calibration::CalibrationKey;
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter)) {
+            crate::ui::screens::calibration::handle_shortcut(app, CalibrationKey::Start);
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::X)) {
+            crate::ui::screens::calibration::handle_shortcut(app, CalibrationKey::Stop);
+        }
+    }
+
+    // Accounts & Import keys.
+    if app.route == Route::Accounts && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::S)) {
+        crate::ui::screens::accounts::handle_shortcut(
+            app,
+            crate::ui::screens::accounts::AccountsKey::SyncFirst,
+        );
+    }
+
+    // Learn keys.
+    if app.route == Route::LearnHome {
+        use crate::ui::screens::learn::LearnKey;
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter)) {
+            crate::ui::screens::learn::handle_shortcut(app, LearnKey::PlayNext, ctx);
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::P)) {
+            crate::ui::screens::learn::handle_shortcut(app, LearnKey::Pathway, ctx);
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::C)) {
+            crate::ui::screens::learn::handle_shortcut(app, LearnKey::Creator, ctx);
+        }
+    }
+
+    // Home keys.
+    if app.route == Route::Home {
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::G)) {
+            app.navigate(Route::LiveGame, ctx);
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::S)) {
+            app.navigate(Route::Accounts, ctx);
+        }
+    }
+
+    // Insights keys.
+    if app.route == Route::Insights {
+        use crate::ui::screens::insights::InsightsKey;
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::R)) {
+            crate::ui::screens::insights::handle_shortcut(app, InsightsKey::ReProfile, ctx);
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::M)) {
+            crate::ui::screens::insights::handle_shortcut(app, InsightsKey::PracticeMistakes, ctx);
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::T)) {
+            crate::ui::screens::insights::handle_shortcut(app, InsightsKey::Retry, ctx);
         }
     }
 
@@ -1146,6 +1478,28 @@ mod tests {
     }
 
     #[test]
+    fn shortcut_table_matches_the_handler_registry() {
+        let mut table: Vec<(&str, &str)> = SHORTCUTS
+            .iter()
+            .flat_map(|section| {
+                section
+                    .rows
+                    .iter()
+                    .map(move |(key, _)| (section.title, *key))
+            })
+            .collect();
+        let mut handled = HANDLED_SHORTCUTS.to_vec();
+        table.sort_unstable();
+        handled.sort_unstable();
+        assert_eq!(
+            table, handled,
+            "the ? shortcut sheet and the handlers have drifted apart"
+        );
+        table.dedup();
+        assert_eq!(table.len(), handled.len(), "duplicate handled shortcut row");
+    }
+
+    #[test]
     fn repeat_fires_immediately_then_about_thirty_times_a_second() {
         let mut repeat = RepeatState::default();
         let key = Some((Key::ArrowLeft, false));
@@ -1376,6 +1730,124 @@ mod tests {
             },
         );
         assert_eq!(app.route, Route::SIDEBAR[4]);
+    }
+
+    #[test]
+    fn screen_shortcut_handlers_route_home_learn_creator_catalog_and_vision() {
+        let ctx = egui::Context::default();
+
+        // Home: G starts a game, S opens Accounts & Import.
+        let mut app = test_app();
+        run(
+            &ctx,
+            &mut app,
+            RawInput {
+                events: vec![key_event(Key::G, Modifiers::NONE)],
+                ..Default::default()
+            },
+        );
+        assert_eq!(app.route, Route::LiveGame);
+        app.route = Route::Home;
+        run(
+            &ctx,
+            &mut app,
+            RawInput {
+                events: vec![key_event(Key::S, Modifiers::NONE)],
+                ..Default::default()
+            },
+        );
+        assert_eq!(app.route, Route::Accounts);
+
+        // Learn: P opens the Pathway Map.
+        app.route = Route::LearnHome;
+        run(
+            &ctx,
+            &mut app,
+            RawInput {
+                events: vec![key_event(Key::P, Modifiers::NONE)],
+                ..Default::default()
+            },
+        );
+        assert_eq!(app.route, Route::PathwayMap);
+
+        // Course Creator: V validates the current draft.
+        app.route = Route::CourseCreator;
+        app.creator = Some(crate::ui::screens::creator::CreatorUi::default());
+        run(
+            &ctx,
+            &mut app,
+            RawInput {
+                events: vec![key_event(Key::V, Modifiers::NONE)],
+                ..Default::default()
+            },
+        );
+        assert!(
+            app.creator
+                .as_ref()
+                .and_then(|c| c.status.as_deref())
+                .is_some()
+        );
+
+        // Game Catalog: C clears active filters.
+        app.creator = None;
+        app.route = Route::GameCatalog;
+        app.catalog_ui.search = "sicilian".into();
+        run(
+            &ctx,
+            &mut app,
+            RawInput {
+                events: vec![key_event(Key::C, Modifiers::NONE)],
+                ..Default::default()
+            },
+        );
+        assert!(app.catalog_ui.search.is_empty());
+
+        // Training: Alt+2 selects Endgames, Alt+3 selects Vision; Space starts
+        // a Vision round.
+        app.route = Route::Training;
+        run(
+            &ctx,
+            &mut app,
+            RawInput {
+                events: vec![key_event(Key::Num2, Modifiers::ALT)],
+                ..Default::default()
+            },
+        );
+        assert_eq!(training::active_tab(&app), 1);
+        run(
+            &ctx,
+            &mut app,
+            RawInput {
+                events: vec![key_event(Key::Num3, Modifiers::ALT)],
+                ..Default::default()
+            },
+        );
+        assert_eq!(training::active_tab(&app), 2);
+        run(
+            &ctx,
+            &mut app,
+            RawInput {
+                events: vec![key_event(Key::Space, Modifiers::NONE)],
+                ..Default::default()
+            },
+        );
+        assert!(app.vision_ui.is_active());
+    }
+
+    #[test]
+    fn free_board_accepts_a_typed_move_for_mouse_free_review() {
+        let mut free = crate::ui::screens::game_review::FreeBoard::default();
+        let game = Game::new();
+        free.typed_move = "e4".into();
+        assert!(free.submit_typed(&game, "e4"));
+        assert_eq!(free.tree.ply(), 1);
+        assert!(free.typed_move.is_empty());
+        assert!(!free.submit_typed(&game, "not-a-move"));
+        assert!(
+            free.error
+                .as_deref()
+                .is_some_and(|e| e.contains("Could not read"))
+        );
     }
 
     #[test]

@@ -533,18 +533,16 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                 ui.horizontal_wrapped(|ui| {
                     if widgets::button(ui, &theme, "Load .json file…", ButtonKind::Secondary)
                         .clicked()
-                    {
-                        if let Some(path) = rfd::FileDialog::new()
+                        && let Some(path) = rfd::FileDialog::new()
                             .set_title("Open theme JSON")
                             .add_filter("Theme JSON", &["json"])
                             .pick_file()
-                        {
-                            state.busy = Some("Reading theme JSON…");
-                            state.load_file_job = Some(app.io_job(move || {
-                                std::fs::read_to_string(&path)
-                                    .map_err(|e| format!("Could not read {}: {e}", path.display()))
-                            }));
-                        }
+                    {
+                        state.busy = Some("Reading theme JSON…");
+                        state.load_file_job = Some(app.io_job(move || {
+                            std::fs::read_to_string(&path)
+                                .map_err(|e| format!("Could not read {}: {e}", path.display()))
+                        }));
                     }
                     if widgets::button(ui, &theme, "Validate and import", ButtonKind::Primary)
                         .clicked()

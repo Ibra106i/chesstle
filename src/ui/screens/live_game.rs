@@ -1959,8 +1959,10 @@ fn eval_bar(
 
 /// The hint arrow and the two most recent classification badges.
 fn coach_overlay(state: &LiveGameState) -> BoardOverlay {
-    let mut overlay = BoardOverlay::default();
-    overlay.blindfold = state.blindfold;
+    let mut overlay = BoardOverlay {
+        blindfold: state.blindfold,
+        ..BoardOverlay::default()
+    };
     if state.coach.show_arrow
         && !state.finished()
         && state.is_player_turn()

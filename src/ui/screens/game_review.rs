@@ -449,6 +449,7 @@ pub struct FreeBoard {
     pub pending: Vec<Option<review::Line>>,
     pub fen_input: String,
     pub pgn_input: String,
+    pub typed_move: String,
     pub notice: Option<String>,
     pub error: Option<String>,
     pub tab: usize,
@@ -464,6 +465,34 @@ pub struct FreeBoard {
     pub probed_fen: Option<String>,
     /// Background FEN/PGN parse from the FEN/PGN tab.
     pub io_job: Option<Job<FreeParseResult>>,
+}
+
+impl FreeBoard {
+    /// Parse and play a typed SAN or UCI move on the free board. Returns true
+    /// when the tree position changed.
+    pub fn submit_typed(&mut self, game: &Game, text: &str) -> bool {
+        let text = text.trim();
+        if text.is_empty() {
+            return false;
+        }
+        let Some(mv) = game.parse_move_input(text) else {
+            self.error = Some(format!(
+                "Could not read the move '{text}'. Use SAN (Nf3) or UCI (g1f3)."
+            ));
+            return false;
+        };
+        let from = chess_core::move_from(mv);
+        let to = chess_core::move_to(mv);
+        if self.tree.select_or_play(mv).is_none() {
+            return false;
+        }
+        self.board.last_move = from.zip(to);
+        self.eval = None;
+        self.probed_fen = None;
+        self.error = None;
+        self.typed_move.clear();
+        true
+    }
 }
 
 impl Default for FreeBoard {
@@ -484,6 +513,7 @@ impl Default for FreeBoard {
             pending: Vec::new(),
             fen_input: String::new(),
             pgn_input: String::new(),
+            typed_move: String::new(),
             notice: None,
             error: None,
             tab: 0,
@@ -4072,6 +4102,31 @@ fn free_board(
                         }
                     });
                 });
+                ui.add_space(6.0);
+                let mut typed_submit = false;
+                ui.horizontal(|ui| {
+                    let response = widgets::text_field_sized(
+                        ui,
+                        theme,
+                        &mut screen.free.typed_move,
+                        "Type a move: Nf3 or g1f3",
+                        false,
+                        220.0,
+                    );
+                    if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        typed_submit = true;
+                    }
+                    if widgets::button(ui, theme, "Move", widgets::ButtonKind::Secondary).clicked()
+                    {
+                        typed_submit = true;
+                    }
+                });
+                if typed_submit {
+                    let text = screen.free.typed_move.clone();
+                    if screen.free.submit_typed(&game, &text) {
+                        after_change = true;
+                    }
+                }
                 ui.add_space(4.0);
                 ui.label(
                     RichText::new(screen.free.tree.current_fen())

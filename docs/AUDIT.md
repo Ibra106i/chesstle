@@ -849,3 +849,18 @@ nodes are flagged placeholders with a notice. The first-time pack import on a
 fresh profile database took roughly 14 seconds in the release binary on this
 machine; it is a one-time worker job. F33 Rush and Daily are not built because
 their text belongs to Step 12.
+
+## Step 12 audit: shortcuts and usability (F37)
+
+Date: 2026-12-18. F37 completes the keyboard audit so every sidebar route is
+reachable and operable without a mouse. The `?` sheet, Settings > Keyboard and
+`SHORTCUTS` in `src/shortcuts.rs` share one table; `HANDLED_SHORTCUTS` mirrors
+the handlers and `shortcut_table_matches_the_handler_registry` fails on any
+drift.
+
+| Feature | Status | Evidence |
+|---|---|---|
+| F37 shortcut and usability completion | DONE | Per-screen key enums and `handle_shortcut` entry points were added for Vision (`StartStop`, `Drill`, `Light`, `Dark`, typed square), Training (typed Endgames moves, Alt+1/2/3 tab switch, tab-aware flip/cancel/FEN), Lesson Player (quiz 1 to 9, typed Find-the-move/Play-it-out moves), Review Queue (Enter/P/X), Course Creator (M, Enter, Left/Right, C, V, E), Game Catalog (/, Enter, Space, Q, C), Calibration (Enter/X), Accounts (S), Learn (Enter/P/C), Home (G/S) and Insights (R/M/T). `FreeBoard` and Live Game accept typed SAN/UCI moves with Enter for mouse-free play and review. The shortcut table gained sections for every new screen and the general typed-move and Tab rows; 14 shortcut tests plus the new table-vs-handler, screen-routing and free-board typed-move tests pass. |
+
+Limits: the visual check is limited to code and headless tests because the
+`design/` reference images are not present in the workspace.

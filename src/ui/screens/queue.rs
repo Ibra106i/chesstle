@@ -118,6 +118,98 @@ fn begin_batch(app: &mut App, config: ReviewConfig, focus: Option<i64>, single: 
     prepare_engine(app);
 }
 
+/// Keyboard commands for the Review Queue screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QueueKey {
+    Start,
+    TogglePause,
+    Stop,
+}
+
+pub fn handle_shortcut(app: &mut App, key: QueueKey) {
+    let profile = app.active_profile;
+    match key {
+        QueueKey::Start => match app.queue.phase {
+            Phase::Running => {}
+            Phase::Paused => {
+                app.queue.resume();
+                prepare_engine(app);
+            }
+            _ => request_start_all(app, profile),
+        },
+        QueueKey::TogglePause => match app.queue.phase {
+            Phase::Running => {
+                if app.queue.pause() {
+                    app.engine.stop(EngineRole::Coach);
+                }
+            }
+            Phase::Paused => {
+                app.queue.resume();
+                prepare_engine(app);
+            }
+            _ => {}
+        },
+        QueueKey::Stop => {
+            if app.queue.phase != Phase::Idle {
+                request_stop(app, profile);
+            }
+        }
+    }
+}
+
+fn request_start_all(app: &mut App, profile: i64) {
+    if app.queue_ui.action_job.is_some() {
+        return;
+    }
+    let low_cpu = app.queue.low_cpu;
+    let depth_cap = app.queue.depth_cap;
+    let job = app.queue_db_job(move |db| {
+        let counts = db.queue_counts(profile).map_err(|e| e.to_string())?;
+        if counts.pending + counts.running == 0 {
+            return Err(if counts.total() == 0 {
+                "The queue is empty. Add games from the library first.".into()
+            } else {
+                "Every queued game has already been reviewed or marked done.".into()
+            });
+        }
+        let mut config = ReviewConfig::load(db, profile);
+        config.budget = queue_budget(&config, low_cpu, depth_cap);
+        Ok(QueueDone::Started(config))
+    });
+    app.queue_ui.busy = Some("Starting queue…");
+    app.queue_ui.action_job = Some(job);
+}
+
+fn request_stop(app: &mut App, profile: i64) {
+    let stop_engine = app.queue.run.as_ref().is_some_and(|run| run.is_waiting());
+    let item = app.queue.current_item;
+    app.queue_reset_epoch();
+    app.queue.run = None;
+    app.queue.current_item = None;
+    app.queue.current_game = None;
+    app.queue.focus = None;
+    app.queue.single = false;
+    app.queue.phase = Phase::Idle;
+    if stop_engine {
+        app.engine.stop(EngineRole::Coach);
+    }
+    let job = app.queue_db_job(move |db| {
+        if let Some(id) = item {
+            let _ = db.set_queue_state(
+                profile,
+                id,
+                QueueState::Pending,
+                Some("Stopped before this game was finished."),
+            );
+        }
+        let _ = db.reset_running_queue(profile);
+        Ok(QueueDone::Stopped)
+    });
+    app.queue_ui.busy = Some("Stopping…");
+    app.queue_ui.action_job = Some(job);
+    app.toast("Queue stopped. Unfinished games stay in the queue.", false);
+}
+
 /// Load the profile's saved filters once on a worker; until they arrive the
 /// "Queue unreviewed" control says so and cannot be pressed with stale data.
 fn ensure_filters(app: &mut App) {
@@ -339,24 +431,8 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         app.queue.resume();
         prepare_engine(app);
     }
-    if start_all && !busy {
-        let low_cpu = app.queue.low_cpu;
-        let depth_cap = app.queue.depth_cap;
-        let job = app.queue_db_job(move |db| {
-            let counts = db.queue_counts(profile).map_err(|e| e.to_string())?;
-            if counts.pending + counts.running == 0 {
-                return Err(if counts.total() == 0 {
-                    "The queue is empty. Add games from the library first.".into()
-                } else {
-                    "Every queued game has already been reviewed or marked done.".into()
-                });
-            }
-            let mut config = ReviewConfig::load(db, profile);
-            config.budget = queue_budget(&config, low_cpu, depth_cap);
-            Ok(QueueDone::Started(config))
-        });
-        app.queue_ui.busy = Some("Starting queue…");
-        app.queue_ui.action_job = Some(job);
+    if start_all {
+        request_start_all(app, profile);
     }
     if let Some(id) = start_one
         && !busy
@@ -381,33 +457,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         app.queue_ui.action_job = Some(job);
     }
     if stop {
-        let stop_engine = app.queue.run.as_ref().is_some_and(|run| run.is_waiting());
-        let item = app.queue.current_item;
-        app.queue_reset_epoch();
-        app.queue.run = None;
-        app.queue.current_item = None;
-        app.queue.current_game = None;
-        app.queue.focus = None;
-        app.queue.single = false;
-        app.queue.phase = Phase::Idle;
-        if stop_engine {
-            app.engine.stop(EngineRole::Coach);
-        }
-        let job = app.queue_db_job(move |db| {
-            if let Some(id) = item {
-                let _ = db.set_queue_state(
-                    profile,
-                    id,
-                    QueueState::Pending,
-                    Some("Stopped before this game was finished."),
-                );
-            }
-            let _ = db.reset_running_queue(profile);
-            Ok(QueueDone::Stopped)
-        });
-        app.queue_ui.busy = Some("Stopping…");
-        app.queue_ui.action_job = Some(job);
-        app.toast("Queue stopped. Unfinished games stay in the queue.", false);
+        request_stop(app, profile);
     }
     if queue_unreviewed && !busy {
         if !filters_loaded {

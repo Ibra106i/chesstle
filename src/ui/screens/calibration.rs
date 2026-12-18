@@ -739,6 +739,24 @@ fn score_line(result: &PairingResult) -> String {
     )
 }
 
+/// Keyboard actions for the Calibration tool.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CalibrationKey {
+    Start,
+    Stop,
+}
+
+pub fn handle_shortcut(app: &mut App, key: CalibrationKey) {
+    match key {
+        CalibrationKey::Start => start(app),
+        CalibrationKey::Stop => {
+            if let Some(g) = app.calibration.as_ref().and_then(|s| s.gauntlet.as_ref()) {
+                g.stop();
+            }
+        }
+    }
+}
+
 /// Launch the configured gauntlet on its own thread and open a run row.
 fn start(app: &mut App) {
     let ladder = app.db.ladder().unwrap_or_default();

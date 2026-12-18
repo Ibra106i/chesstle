@@ -1818,24 +1818,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                     }
                 }
                 if let Some(action) = preview_action.take() {
-                    match action {
-                        PreviewAction::Back => {
-                            if let Some(p) = state.preview.as_mut() {
-                                p.step_by(-1);
-                            }
-                        }
-                        PreviewAction::Next => {
-                            if let Some(p) = state.preview.as_mut() {
-                                let _ = p.advance();
-                            }
-                        }
-                        PreviewAction::QuizSelect(i) => {
-                            if let Some(p) = state.preview.as_mut() {
-                                p.quiz_select(i);
-                            }
-                        }
-                        PreviewAction::Close => state.preview = None,
-                    }
+                    apply_preview_action(&mut state, action);
                 }
                 if (lesson_changed
                     || board_action.is_some()
@@ -1881,6 +1864,106 @@ enum PreviewAction {
     Next,
     QuizSelect(usize),
     Close,
+}
+
+fn apply_preview_action(state: &mut CreatorUi, action: PreviewAction) {
+    match action {
+        PreviewAction::Back => {
+            if let Some(p) = state.preview.as_mut() {
+                p.step_by(-1);
+            }
+        }
+        PreviewAction::Next => {
+            if let Some(p) = state.preview.as_mut() {
+                let _ = p.advance();
+            }
+        }
+        PreviewAction::QuizSelect(i) => {
+            if let Some(p) = state.preview.as_mut() {
+                p.quiz_select(i);
+            }
+        }
+        PreviewAction::Close => state.preview = None,
+    }
+}
+
+/// Keyboard actions for the Course Creator.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CreatorKey {
+    New,
+    Validate,
+    Export,
+    PreviewNext,
+    PreviewBack,
+    PreviewClose,
+}
+
+pub fn handle_shortcut(app: &mut App, key: CreatorKey) {
+    let Some(mut state) = app.creator.take() else {
+        return;
+    };
+    match key {
+        CreatorKey::New => {
+            state.draft = DraftFile::fresh();
+            state.selected_lesson = None;
+            state.selected_move = None;
+            state.preview = None;
+            state.validation.clear();
+            state.note_cursor = 0;
+            state.dirty = true;
+            state.status = Some("New course started.".into());
+        }
+        CreatorKey::Validate => {
+            state.validation = state.draft.to_course().validate();
+            state.status = Some(if state.validation.is_empty() {
+                "Course is valid.".into()
+            } else {
+                format!("{} issue(s) to fix.", state.validation.len())
+            });
+        }
+        CreatorKey::Export => export_draft(app, &mut state),
+        CreatorKey::PreviewNext => {
+            if state.preview.is_some() {
+                apply_preview_action(&mut state, PreviewAction::Next);
+            } else if let Some(idx) = state.selected_lesson
+                && let Some(lesson) = state.draft.lessons.get(idx).cloned()
+            {
+                state.preview = Some(Session::open(lesson, 0, false));
+            }
+        }
+        CreatorKey::PreviewBack => apply_preview_action(&mut state, PreviewAction::Back),
+        CreatorKey::PreviewClose => apply_preview_action(&mut state, PreviewAction::Close),
+    }
+    app.creator = Some(state);
+}
+
+fn export_draft(app: &mut App, state: &mut CreatorUi) {
+    let course = state.draft.to_course();
+    let errors = course.validate();
+    if !errors.is_empty() {
+        state.validation = errors;
+        state.status = Some("Fix validation issues before exporting.".into());
+        return;
+    }
+    let default_name = format!(
+        "{}.course",
+        if course.id.is_empty() {
+            "course"
+        } else {
+            &course.id
+        }
+    );
+    if let Some(path) = rfd::FileDialog::new()
+        .add_filter("Chesstle course", &["course"])
+        .set_file_name(&default_name)
+        .save_file()
+    {
+        state.export_job = Some(app.io_job(move || {
+            let bytes = course.export()?;
+            std::fs::write(&path, &bytes).map_err(|e| format!("Could not write the file: {e}"))?;
+            Ok((path, bytes.len()))
+        }));
+    }
 }
 
 #[derive(Default)]
@@ -1960,33 +2043,7 @@ fn apply_creator_actions(
         }
     }
     if actions.do_export {
-        let course = state.draft.to_course();
-        let errors = course.validate();
-        if !errors.is_empty() {
-            state.validation = errors;
-            state.status = Some("Fix validation issues before exporting.".into());
-        } else {
-            let default_name = format!(
-                "{}.course",
-                if course.id.is_empty() {
-                    "course"
-                } else {
-                    &course.id
-                }
-            );
-            if let Some(path) = rfd::FileDialog::new()
-                .add_filter("Chesstle course", &["course"])
-                .set_file_name(&default_name)
-                .save_file()
-            {
-                state.export_job = Some(app.io_job(move || {
-                    let bytes = course.export()?;
-                    std::fs::write(&path, &bytes)
-                        .map_err(|e| format!("Could not write the file: {e}"))?;
-                    Ok((path, bytes.len()))
-                }));
-            }
-        }
+        export_draft(app, state);
     }
     if actions.do_trainer
         && let Some(idx) = state.selected_lesson

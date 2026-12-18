@@ -57,6 +57,7 @@ pub struct CatalogUi {
     pub platform: Option<Platform>,
     pub sort: CatalogSort,
     pub search: String,
+    search_focus: bool,
     pub view_grid: bool,
     pub selected: HashSet<i64>,
     pub favourites: HashSet<i64>,
@@ -133,6 +134,7 @@ impl Default for CatalogUi {
             platform: None,
             sort: CatalogSort::Newest,
             search: String::new(),
+            search_focus: false,
             view_grid: false,
             selected: HashSet::new(),
             favourites: HashSet::new(),
@@ -160,6 +162,77 @@ impl Default for CatalogUi {
 
 /// What the rows asked for this frame. Applied after the list so drawing can
 /// borrow the rows and the replay cache at the same time.
+/// Keyboard actions for the Game Catalog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CatalogKey {
+    FocusSearch,
+    OpenFirst,
+    ToggleSelectFirst,
+    QueueSelected,
+    ClearFilters,
+}
+
+pub fn handle_shortcut(app: &mut App, key: CatalogKey, ctx: &egui::Context) {
+    let mut state = std::mem::take(&mut app.catalog_ui);
+    state.refresh_view();
+    match key {
+        CatalogKey::FocusSearch => state.search_focus = true,
+        CatalogKey::OpenFirst => {
+            if let Some(id) = state
+                .visible
+                .first()
+                .and_then(|&idx| state.rows.get(idx))
+                .map(|row| row.id)
+            {
+                if app.review.is_none() {
+                    app.review = Some(ReviewScreen::default());
+                }
+                if let Some(mut screen) = app.review.take() {
+                    screen.auto_selected = true;
+                    screen.open_game(app, id);
+                    app.review = Some(screen);
+                }
+                app.catalog_ui = state;
+                app.navigate(Route::GameReview, ctx);
+                return;
+            }
+        }
+        CatalogKey::ToggleSelectFirst => {
+            if let Some(id) = state
+                .visible
+                .first()
+                .and_then(|&idx| state.rows.get(idx))
+                .map(|row| row.id)
+                && !state.selected.remove(&id)
+            {
+                state.selected.insert(id);
+            }
+        }
+        CatalogKey::QueueSelected => {
+            if state.queue_job.is_none() {
+                let profile = app.active_profile;
+                let mut ids: Vec<i64> = state.selected.iter().copied().collect();
+                ids.sort_unstable();
+                if !ids.is_empty() {
+                    state.notice = Some("Adding selected games to the review queue…".into());
+                    state.queue_job = Some(app.db_job(move |db| {
+                        db.enqueue_games(profile, &ids)
+                            .map_err(|e| format!("Could not add games to the queue: {e}"))
+                    }));
+                }
+            }
+        }
+        CatalogKey::ClearFilters => {
+            state.tab = CatalogTab::All;
+            state.platform = None;
+            state.sort = CatalogSort::Newest;
+            state.search.clear();
+            state.notice = None;
+        }
+    }
+    app.catalog_ui = state;
+}
+
 #[derive(Default)]
 struct Actions {
     review: Option<i64>,
@@ -614,7 +687,7 @@ fn filters_card(
             paint_tabs(ui, theme, locale, &mut state.tab, &counts);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let w = (ui.available_width() - 10.0).clamp(200.0, 300.0);
-                widgets::text_field_sized(
+                let response = widgets::text_field_sized(
                     ui,
                     theme,
                     &mut state.search,
@@ -622,6 +695,10 @@ fn filters_card(
                     false,
                     w,
                 );
+                if state.search_focus {
+                    response.request_focus();
+                    state.search_focus = false;
+                }
             });
         });
         ui.add_space(8.0);

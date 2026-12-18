@@ -347,6 +347,52 @@ pub(crate) fn start_mistake_practice(
     app.navigate(Route::Puzzles, ctx);
 }
 
+/// Keyboard actions for Insights.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InsightsKey {
+    ReProfile,
+    PracticeMistakes,
+    Retry,
+}
+
+pub fn handle_shortcut(app: &mut App, key: InsightsKey, ctx: &egui::Context) {
+    match key {
+        InsightsKey::ReProfile => {
+            app.schedule_profile_recompute(true);
+            app.toast("Re-profiling your games and pathway.", false);
+        }
+        InsightsKey::PracticeMistakes => {
+            let mut state = std::mem::take(&mut app.insights);
+            state.poll_io();
+            state.ensure_loaded(app);
+            state.poll_io();
+            state.poll_extra();
+            state.ensure_extra(app);
+            state.poll_extra();
+            let now = unix_now();
+            state.refresh_snapshot(now);
+            let request = state
+                .snapshot
+                .as_ref()
+                .map(|snapshot| snapshot.mistake_request.clone())
+                .filter(practice_enabled);
+            app.insights = state;
+            if let Some(request) = request {
+                start_mistake_practice(app, ctx, request);
+            } else {
+                app.toast(
+                    "No reviewed problem moves to practise yet. Review a game first.",
+                    true,
+                );
+            }
+        }
+        InsightsKey::Retry => {
+            app.insights.retry();
+            ctx.request_repaint();
+        }
+    }
+}
+
 /// Draw the Insights screen.
 pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     let theme = app.theme().clone();
