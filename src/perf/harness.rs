@@ -949,7 +949,7 @@ fn scenario_endgames_tab(
 /// Seed a deterministic 300-node, 25-layer pathway graph directly through the
 /// real persistence path so the Pathway Map scenarios measure drawing a large
 /// graph rather than a small profile-derived plan. Every node carries a
-/// placeholder middlegame payload so an accidental Enter only sets the notice.
+/// middlegame lesson payload pointing at a shipped lesson.
 fn ensure_perf_pathway(app: &mut App) -> anyhow::Result<usize> {
     use crate::learn::pathway::{NodeKind, PathwayPlan, PlannedEdge, PlannedNode};
     let profile = app.active_profile;
@@ -978,8 +978,9 @@ fn ensure_perf_pathway(app: &mut App) -> anyhow::Result<usize> {
             source_key: format!("perf:node:{i}"),
             kind,
             title: format!("Performance step {}", i + 1),
-            payload_json: r#"{"role":"middlegame","placeholder":true,"reason":"perf fixture"}"#
-                .into(),
+            payload_json:
+                r#"{"role":"middlegame","structure":"carlsbad","lesson_key":"middlegame-carlsbad","label":"Carlsbad"}"#
+                    .into(),
             state: state.into(),
             weakness: 1.0 - i as f64 / 400.0,
             layer: (i / PER_LAYER) as u32,

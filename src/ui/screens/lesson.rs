@@ -48,6 +48,10 @@ pub struct LessonPlayerUi {
     request: Option<u64>,
     awaiting_defence: bool,
     play_message: Option<String>,
+    plan_request: Option<u64>,
+    plan_white_to_move: bool,
+    plan_eval: Option<(i32, u32)>,
+    plan_message: Option<String>,
     find_input: String,
     play_input: String,
     pub error: Option<String>,
@@ -75,6 +79,10 @@ impl LessonPlayerUi {
             request: None,
             awaiting_defence: false,
             play_message: None,
+            plan_request: None,
+            plan_white_to_move: true,
+            plan_eval: None,
+            plan_message: None,
             find_input: String::new(),
             play_input: String::new(),
             error: None,
@@ -146,9 +154,46 @@ fn load(app: &mut App, state: &mut LessonPlayerUi) {
     }));
 }
 
+fn format_eval(white_cp: i32) -> String {
+    let pawns = white_cp as f64 / 100.0;
+    if pawns > 0.0 {
+        format!("+{pawns:.2}")
+    } else {
+        format!("{pawns:.2}")
+    }
+}
+
 fn apply_engine_event(state: &mut LessonPlayerUi, event: crate::engine::EngineEvent) {
     use crate::engine::EngineEvent;
     match event {
+        EngineEvent::Info {
+            role: crate::engine::EngineRole::Coach,
+            id,
+            info,
+        } if Some(id) == state.plan_request => {
+            if let Some(score) = info.score {
+                let white_cp = score.white_cp(state.plan_white_to_move);
+                state.plan_eval = Some((white_cp, info.depth));
+            }
+        }
+        EngineEvent::BestMove {
+            role: crate::engine::EngineRole::Coach,
+            id,
+            ..
+        } if Some(id) == state.plan_request => {
+            state.plan_request = None;
+            let eval = state.plan_eval.map(|(cp, _)| cp);
+            state.plan_message = Some(match state.plan_eval {
+                Some((cp, depth)) => format!(
+                    "Engine after the model line: {} (depth {depth}).",
+                    format_eval(cp)
+                ),
+                None => "Engine finished the plan review.".into(),
+            });
+            if let Some(session) = state.session.as_mut() {
+                session.complete_plan(eval);
+            }
+        }
         EngineEvent::BestMove {
             role: crate::engine::EngineRole::Coach,
             id,
@@ -180,12 +225,43 @@ fn apply_engine_event(state: &mut LessonPlayerUi, event: crate::engine::EngineEv
         | EngineEvent::Failed {
             role: crate::engine::EngineRole::Coach,
             message,
-        } if state.awaiting_defence => {
-            state.awaiting_defence = false;
-            state.request = None;
-            state.play_message = Some(format!("The coach engine is unavailable: {message}"));
+        } if state.awaiting_defence || state.plan_request.is_some() => {
+            if state.awaiting_defence {
+                state.awaiting_defence = false;
+                state.request = None;
+                state.play_message = Some(format!("The coach engine is unavailable: {message}"));
+            }
+            if state.plan_request.is_some() {
+                state.plan_request = None;
+                state.plan_message = Some(format!("The coach engine is unavailable: {message}"));
+                if let Some(session) = state.session.as_mut() {
+                    session.complete_plan(None);
+                }
+            }
         }
         _ => {}
+    }
+}
+
+fn request_plan_score(app: &mut App, state: &mut LessonPlayerUi) {
+    let Some(session) = state.session.as_ref() else {
+        return;
+    };
+    let game = session.display_game();
+    state.plan_eval = None;
+    state.plan_message = None;
+    state.plan_white_to_move = game.turn() == shakmaty::Color::White;
+    let mut req = crate::engine::AnalyzeRequest::new(0, game.fen());
+    req.movetime_ms = Some(400);
+    req.depth = Some(14);
+    match app.engine.analyze(crate::engine::EngineRole::Coach, req) {
+        Some(id) => state.plan_request = Some(id),
+        None => {
+            state.plan_message = Some("No chess engine is available to score this plan.".into());
+            if let Some(session) = state.session.as_mut() {
+                session.complete_plan(None);
+            }
+        }
     }
 }
 
@@ -268,6 +344,13 @@ fn persist_completion(app: &mut App, state: &mut LessonPlayerUi) {
                 3
             }
         }
+        LessonKind::FindPlan => {
+            if session.plan_correct == Some(true) {
+                if session.hint_shown { 4 } else { 5 }
+            } else {
+                2
+            }
+        }
         _ => 4,
     };
     let now = crate::data::now();
@@ -286,6 +369,7 @@ pub fn handle_key(app: &mut App, key: LessonKey, now: i64) {
     let Some(mut state) = app.lesson_player.take() else {
         return;
     };
+    let mut plan_started = false;
     if let Some(session) = state.session.as_mut() {
         match key {
             LessonKey::Back => {
@@ -305,9 +389,16 @@ pub fn handle_key(app: &mut App, key: LessonKey, now: i64) {
             LessonKey::Select(choice) => {
                 if session.kind() == LessonKind::Quiz {
                     session.quiz_select(choice);
+                } else if session.kind() == LessonKind::FindPlan
+                    && session.select_plan(choice).is_some()
+                {
+                    plan_started = true;
                 }
             }
         }
+    }
+    if plan_started {
+        request_plan_score(app, &mut state);
     }
     let step = state.session.as_ref().map(|s| s.step).unwrap_or(0);
     if step != state.last_step_saved {
@@ -352,8 +443,10 @@ fn overlay_for(session: &Session, app: &App) -> BoardOverlay {
         animate: !app.perf.reduced_motion,
         ..BoardOverlay::default()
     };
-    if matches!(session.kind(), LessonKind::WatchLine | LessonKind::Read)
-        && session.step > 0
+    if matches!(
+        session.kind(),
+        LessonKind::WatchLine | LessonKind::Read | LessonKind::FindPlan
+    ) && session.step > 0
         && let Some(mv) = session.lesson.moves.get(session.step - 1)
     {
         overlay.arrows = mv
@@ -446,6 +539,10 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     let mut quiz_next = false;
     let mut find_ucio: Option<String> = None;
     let mut play_ucio: Option<String> = None;
+    let mut plan_choice: Option<usize> = None;
+    let mut plan_started = false;
+    let mut link_puzzle: Option<String> = None;
+    let mut link_opening: Option<String> = None;
 
     page_header(
         ui,
@@ -860,6 +957,114 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                             reset_clicked = true;
                         }
                     }
+                    LessonKind::FindPlan => {
+                        if !session.lesson.intro.is_empty() {
+                            ui.label(
+                                RichText::new(&session.lesson.intro)
+                                    .font(FontId::proportional(13.0))
+                                    .color(theme.text.c()),
+                            );
+                            ui.add_space(8.0);
+                        }
+                        if let Some(item) = session.plan_item().cloned() {
+                            ui.label(
+                                RichText::new(item.prompt)
+                                    .font(FontId::proportional(13.0))
+                                    .color(theme.text_dim.c()),
+                            );
+                            ui.add_space(8.0);
+                            for (i, choice) in item.choices.iter().enumerate() {
+                                let selected = session.plan_selected == Some(i);
+                                let resp = widgets::selectable_row(
+                                    ui,
+                                    &theme,
+                                    selected,
+                                    &format!("{}. {}", (b'A' + i as u8) as char, choice),
+                                );
+                                if resp.clicked() && session.plan_selected.is_none() {
+                                    plan_choice = Some(i);
+                                }
+                                ui.add_space(4.0);
+                            }
+                            if session.hint_shown
+                                && let Some(hint) = session.lesson.hint.as_deref()
+                            {
+                                ui.add_space(6.0);
+                                ui.label(
+                                    RichText::new(format!("Hint: {hint}"))
+                                        .font(FontId::proportional(12.5))
+                                        .color(theme.warn.c()),
+                                );
+                            }
+                            if let Some(correct) = session.plan_correct {
+                                ui.add_space(8.0);
+                                widgets::chip(
+                                    ui,
+                                    &theme,
+                                    if correct {
+                                        "matches the model plan"
+                                    } else {
+                                        "another plan fits better"
+                                    },
+                                    if correct { theme.good.c() } else { theme.bad.c() },
+                                );
+                                ui.add_space(8.0);
+                                if !item.explanation.is_empty() {
+                                    ui.label(
+                                        RichText::new(&item.explanation)
+                                            .font(FontId::proportional(12.5))
+                                            .color(theme.text.c()),
+                                    );
+                                }
+                                if !session.uci.is_empty() {
+                                    ui.add_space(6.0);
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "Model line shown on the board: {} moves.",
+                                            session.uci.len()
+                                        ))
+                                        .font(FontId::proportional(12.0))
+                                        .color(theme.text_dim.c()),
+                                    );
+                                }
+                                if state.plan_request.is_some() {
+                                    ui.label(
+                                        RichText::new("Scoring the plan with the engine…")
+                                            .font(FontId::proportional(12.0))
+                                            .color(theme.text_dim.c()),
+                                    );
+                                }
+                                if let Some(msg) = &state.plan_message {
+                                    ui.label(
+                                        RichText::new(msg)
+                                            .font(FontId::proportional(12.0))
+                                            .color(theme.accent.c()),
+                                    );
+                                }
+                            }
+                            ui.add_space(8.0);
+                            ui.horizontal(|ui| {
+                                if session.has_hint()
+                                    && session.plan_selected.is_none()
+                                    && widgets::button(
+                                        ui,
+                                        &theme,
+                                        "Hint (H)",
+                                        ButtonKind::Secondary,
+                                    )
+                                    .clicked()
+                                {
+                                    pending_key = Some(LessonKey::Hint);
+                                }
+                            });
+                        } else {
+                            ui.label(
+                                RichText::new("This lesson has no plan choices yet.")
+                                    .font(FontId::proportional(12.5))
+                                    .color(theme.text_dim.c()),
+                            );
+                        }
+                    }
                     LessonKind::Quiz => {
                         let total_q = session.quiz_total();
                         if total_q == 0 {
@@ -950,6 +1155,35 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                         }
                     }
                 }
+                if session.lesson.puzzle_theme.is_some() || session.lesson.opening.is_some() {
+                    ui.add_space(12.0);
+                    widgets::section_label(ui, &theme, "Keep practising");
+                    ui.add_space(6.0);
+                    ui.horizontal_wrapped(|ui| {
+                        if let Some(theme_slug) = session.lesson.puzzle_theme.clone()
+                            && widgets::button(
+                                ui,
+                                &theme,
+                                &format!("Puzzles: {}", theme_slug.replace('_', " ")),
+                                ButtonKind::Secondary,
+                            )
+                            .clicked()
+                        {
+                            link_puzzle = Some(theme_slug);
+                        }
+                        if let Some(opening) = session.lesson.opening.clone()
+                            && widgets::button(
+                                ui,
+                                &theme,
+                                &format!("Opening: {opening}"),
+                                ButtonKind::Ghost,
+                            )
+                            .clicked()
+                        {
+                            link_opening = Some(opening);
+                        }
+                    });
+                }
                 if state.just_finished && session.completed {
                     ui.add_space(12.0);
                     ui.label(
@@ -970,7 +1204,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                 ui.add_space(6.0);
                 ui.label(
                     RichText::new(
-                        "Left and Right step through the line. Enter advances or checks. H shows the hint. In a quiz, 1 to 9 picks an answer. Type a move and press Enter in Find the move and Play it out.",
+                        "Left and Right step through the line. Enter advances or checks. H shows the hint. In a quiz or Find the plan, 1 to 9 picks an answer. Type a move and press Enter in Find the move and Play it out. Find the plan scores the model line with the engine.",
                     )
                     .font(FontId::proportional(11.5))
                     .color(theme.text_dim.c()),
@@ -1062,6 +1296,11 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     if quiz_next {
         session.quiz_next();
     }
+    if let Some(choice) = plan_choice
+        && session.select_plan(choice).is_some()
+    {
+        plan_started = true;
+    }
     if reset_clicked {
         session.reset_play();
         state.play_message = None;
@@ -1088,9 +1327,18 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
             LessonKey::Select(choice) => {
                 if session.kind() == LessonKind::Quiz {
                     session.quiz_select(choice);
+                } else if session.kind() == LessonKind::FindPlan
+                    && session.select_plan(choice).is_some()
+                {
+                    plan_started = true;
                 }
             }
         }
+    }
+    if plan_started {
+        state.session = Some(session);
+        request_plan_score(app, &mut state);
+        session = state.session.take().expect("session");
     }
     if play_clicked {
         state.session = Some(session);
@@ -1106,7 +1354,17 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     state.session = Some(session);
     persist_completion(app, &mut state);
 
-    if let Some(route) = action_open {
+    if let Some(theme_slug) = link_puzzle {
+        on_leave(app);
+        app.lesson_player = None;
+        app.puzzles_ui.start_from_pathway(Some(theme_slug), None);
+        app.navigate(Route::Puzzles, ui.ctx());
+    } else if let Some(opening) = link_opening {
+        on_leave(app);
+        app.lesson_player = None;
+        crate::ui::screens::training::open_opening_search(app, &opening);
+        app.navigate(Route::Training, ui.ctx());
+    } else if let Some(route) = action_open {
         on_leave(app);
         app.lesson_player = None;
         app.navigate(route, ui.ctx());

@@ -1452,6 +1452,15 @@ pub fn open_openings(app: &mut App) {
     }
 }
 
+/// Open the Openings explorer with the search prefilled for a lesson link.
+pub fn open_opening_search(app: &mut App, name: &str) {
+    let mut state = app.training.take().unwrap_or_default();
+    state.tab = 0;
+    state.workspace = Workspace::Explore;
+    state.family_search = name.to_string();
+    app.training = Some(state);
+}
+
 pub fn flip_active(app: &mut App) {
     match active_tab(app) {
         1 => app.endgames.flip = !app.endgames.flip,

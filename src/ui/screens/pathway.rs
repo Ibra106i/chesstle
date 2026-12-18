@@ -346,7 +346,7 @@ fn pump(state: &mut PathwayUi, app: &mut App) {
                 }
                 None => {
                     state.notice = Some(format!(
-                        "The tactics lesson for {key} is not installed yet. Open Learn once to install the tactics course."
+                        "The lesson for {key} is not installed yet. Open Learn once to install the bundled courses."
                     ));
                 }
             },
@@ -364,21 +364,12 @@ fn open_node(state: &mut PathwayUi, app: &mut App, node: &PathwayNodeRow, ctx: &
         state.notice = Some("This step stays locked until the step before it is mastered.".into());
         return;
     }
-    if node.kind == "middlegame" {
-        let reason = state
-            .payloads
-            .get(&node.id)
-            .and_then(|p| p.reason.clone())
-            .unwrap_or_else(|| "Pawn-structure lessons ship in a later step.".into());
-        state.notice = Some(reason);
-        return;
-    }
     let Some(payload) = state.payloads.get(&node.id).cloned() else {
         state.notice = Some("This step has no trainer attached yet.".into());
         return;
     };
     match payload.role.as_str() {
-        "lesson" => {
+        "lesson" | "middlegame" => {
             if state.action_job.is_some() {
                 return;
             }
@@ -391,6 +382,7 @@ fn open_node(state: &mut PathwayUi, app: &mut App, node: &PathwayNodeRow, ctx: &
             let key_for_job = key.clone();
             let job = app.db_job(move |db| {
                 crate::learn::tactics::ensure_tactics_curriculum(db, profile)?;
+                crate::learn::middlegame::ensure_middlegame_curriculum(db, profile)?;
                 let courses = db
                     .list_courses(profile)
                     .map_err(|e| format!("Could not list courses: {e}"))?;
@@ -429,13 +421,6 @@ fn open_node(state: &mut PathwayUi, app: &mut App, node: &PathwayNodeRow, ctx: &
         "opening_line" | "opening_test" => {
             crate::ui::screens::training::open_openings(app);
             app.navigate(Route::Training, ctx);
-        }
-        "middlegame" => {
-            state.notice = Some(
-                payload
-                    .reason
-                    .unwrap_or_else(|| "Pawn-structure lessons ship in a later step.".into()),
-            );
         }
         _ => {
             state.notice = Some("This step has no trainer attached yet.".into());
@@ -1012,11 +997,12 @@ mod tests {
         assert!(!lesson.placeholder);
 
         let mid = decode_payload(
-            r#"{"role":"middlegame","placeholder":true,"reason":"Step 12 not shipped"}"#,
+            r#"{"role":"middlegame","structure":"carlsbad","lesson_key":"middlegame-carlsbad","label":"Carlsbad"}"#,
         );
         assert_eq!(mid.role, "middlegame");
-        assert!(mid.placeholder);
-        assert_eq!(mid.reason.as_deref(), Some("Step 12 not shipped"));
+        assert_eq!(mid.lesson_key.as_deref(), Some("middlegame-carlsbad"));
+        assert_eq!(mid.label.as_deref(), Some("Carlsbad"));
+        assert!(!mid.placeholder);
 
         let broken = decode_payload("not json");
         assert!(broken.role.is_empty());

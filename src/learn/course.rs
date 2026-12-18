@@ -29,7 +29,7 @@ pub const MAX_ENTRY_BYTES: u64 = 8 * 1024 * 1024;
 /// Maximum total uncompressed size of the whole archive (64 MiB).
 pub const MAX_ARCHIVE_BYTES: u64 = 64 * 1024 * 1024;
 
-/// The five lesson types the player understands.
+/// The six lesson types the player understands.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LessonKind {
@@ -38,15 +38,17 @@ pub enum LessonKind {
     WatchLine,
     FindMove,
     PlayItOut,
+    FindPlan,
     Quiz,
 }
 
 impl LessonKind {
-    pub const ALL: [LessonKind; 5] = [
+    pub const ALL: [LessonKind; 6] = [
         Self::Read,
         Self::WatchLine,
         Self::FindMove,
         Self::PlayItOut,
+        Self::FindPlan,
         Self::Quiz,
     ];
 
@@ -56,6 +58,7 @@ impl LessonKind {
             Self::WatchLine => "watch_line",
             Self::FindMove => "find_move",
             Self::PlayItOut => "play_it_out",
+            Self::FindPlan => "find_plan",
             Self::Quiz => "quiz",
         }
     }
@@ -67,6 +70,7 @@ impl LessonKind {
             "watch" | "watch_line" | "watchtheline" => Self::WatchLine,
             "find" | "find_move" | "find_the_move" | "findthe_move" => Self::FindMove,
             "play" | "play_it_out" | "playitout" => Self::PlayItOut,
+            "plan" | "find_plan" | "find_the_plan" | "findtheplan" => Self::FindPlan,
             "quiz" => Self::Quiz,
             _ => return None,
         })
@@ -78,6 +82,7 @@ impl LessonKind {
             Self::WatchLine => "Watch the line",
             Self::FindMove => "Find the move",
             Self::PlayItOut => "Play it out",
+            Self::FindPlan => "Find the plan",
             Self::Quiz => "Quiz",
         }
     }
@@ -302,9 +307,15 @@ pub struct Lesson {
     /// Side the learner plays in Play it out: `white` or `black`.
     #[serde(default)]
     pub player_colour: Option<String>,
-    /// Quiz items for a Quiz lesson.
+    /// Quiz items for a Quiz lesson, or the plan choices for Find the plan.
     #[serde(default)]
     pub quiz: Vec<QuizItem>,
+    /// Matching puzzle theme slug for follow-up practice, if any.
+    #[serde(default)]
+    pub puzzle_theme: Option<String>,
+    /// Matching opening name from the shipped table, if any.
+    #[serde(default)]
+    pub opening: Option<String>,
 }
 
 impl Lesson {
@@ -489,6 +500,47 @@ impl Course {
                         errors.push(format!("Lesson {n} player colour must be white or black."));
                     }
                 }
+                LessonKind::FindPlan => {
+                    if lesson.fen.as_deref().unwrap_or("").trim().is_empty() {
+                        errors.push(format!(
+                            "Lesson {n} needs a start position for Find the plan."
+                        ));
+                    }
+                    if lesson.moves.is_empty() {
+                        errors.push(format!(
+                            "Lesson {n} needs at least one model move for Find the plan."
+                        ));
+                    }
+                    if lesson.quiz.is_empty() {
+                        errors.push(format!("Lesson {n} has no plan choices."));
+                    }
+                    for (q, item) in lesson.quiz.iter().enumerate() {
+                        if item.choices.len() < 2 {
+                            errors.push(format!(
+                                "Lesson {n} plan {} needs at least two choices.",
+                                q + 1
+                            ));
+                        }
+                        if item.correct().is_empty()
+                            || item.correct().iter().any(|c| *c >= item.choices.len())
+                        {
+                            errors.push(format!(
+                                "Lesson {n} plan {} needs valid accepted answers.",
+                                q + 1
+                            ));
+                        }
+                    }
+                    if lesson
+                        .quiz
+                        .first()
+                        .map(|q| q.explanation.trim().is_empty())
+                        .unwrap_or(true)
+                    {
+                        errors.push(format!(
+                            "Lesson {n} needs an explanation for Find the plan."
+                        ));
+                    }
+                }
                 LessonKind::Quiz => {
                     if lesson.quiz.is_empty() {
                         errors.push(format!("Lesson {n} has no quiz questions."));
@@ -654,15 +706,19 @@ impl Course {
                         })
                         .cloned()
                 });
-            if (lesson.kind == LessonKind::Quiz || lesson.quiz.is_empty())
-                && let Some(quiz_path) = quiz_path
-            {
+            if let Some(quiz_path) = quiz_path {
                 let items: Vec<QuizItem> = parse_quiz_json(&content[&quiz_path])
                     .map_err(|e| format!("{quiz_path}: {e}"))?;
                 lesson.quiz = items;
             }
             if lesson.kind == LessonKind::Quiz && lesson.quiz.is_empty() {
                 return Err(format!("Quiz lesson {} has no quiz file.", lesson.key));
+            }
+            if lesson.kind == LessonKind::FindPlan && lesson.quiz.is_empty() {
+                return Err(format!(
+                    "Find the plan lesson {} has no plan file.",
+                    lesson.key
+                ));
             }
             lessons.push(lesson);
         }
@@ -1006,6 +1062,8 @@ pub fn parse_lesson_pgn(pgn: &str, fallback_key: &str) -> Result<Lesson, String>
         goal: tag("Goal"),
         player_colour: tag("PlayerColour").or_else(|| tag("Orientation")),
         quiz: Vec::new(),
+        puzzle_theme: tag("PuzzleTheme"),
+        opening: tag("Opening"),
     };
     // Validate the mainline and answers for every lesson type that uses them.
     if !lesson.moves.is_empty() {
@@ -1032,6 +1090,17 @@ pub fn parse_lesson_pgn(pgn: &str, fallback_key: &str) -> Result<Lesson, String>
         }
         if lesson.goal.as_deref().unwrap_or("").trim().is_empty() {
             return Err(format!("Play it out lesson {} needs a goal.", lesson.key));
+        }
+    }
+    if lesson.kind == LessonKind::FindPlan {
+        if lesson.fen.is_none() {
+            return Err(format!("Find the plan lesson {} needs a FEN.", lesson.key));
+        }
+        if lesson.moves.is_empty() {
+            return Err(format!(
+                "Find the plan lesson {} needs a model line.",
+                lesson.key
+            ));
         }
     }
     Ok(lesson)
@@ -1097,6 +1166,12 @@ pub fn lesson_to_pgn(lesson: &Lesson) -> String {
     }
     if let Some(v) = &lesson.player_colour {
         tag("PlayerColour", v);
+    }
+    if let Some(v) = &lesson.puzzle_theme {
+        tag("PuzzleTheme", v);
+    }
+    if let Some(v) = &lesson.opening {
+        tag("Opening", v);
     }
     if lesson.kind == LessonKind::FindMove && !lesson.answers.is_empty() {
         tag("Answer", &lesson.answers.join(" "));
@@ -1480,13 +1555,7 @@ mod tests {
 
     #[test]
     fn lesson_kind_keys_round_trip() {
-        for k in [
-            LessonKind::Read,
-            LessonKind::WatchLine,
-            LessonKind::FindMove,
-            LessonKind::PlayItOut,
-            LessonKind::Quiz,
-        ] {
+        for k in LessonKind::ALL {
             assert_eq!(LessonKind::from_key(k.key()), Some(k));
         }
     }

@@ -878,3 +878,22 @@ network request happens on launch or while the screen is idle.
 Live check: the official endpoint returned tag `sf_19` with asset digest
 `sha256:9defc0d4e55d49c65a6d042f3e571a39fcea499ade6dbe741b53b8c65e03611f`;
 the downloaded archive matched that hash and its layout matched the extractor.
+
+## Step 12 audit: middle-game curriculum (F44)
+
+Date: 2026-12-18. The bundled `chesstle-middlegame` course ships 15 original
+lessons: nine on pawn structures (isolated queen's pawn, Carlsbad, Maroczy
+bind, hedgehog, French chain, Caro-Kann structure, Sicilian structures,
+King's Indian structures, Stonewall) and six on plans, piece activity, king
+safety and prophylaxis, plus a pawn-structure primer. Lesson bodies live in
+`content/middlegame/` and are compiled into the course.
+
+| Feature | Status | Evidence |
+|---|---|---|
+| F44 middle-game curriculum | DONE | `src/learn/middlegame.rs` builds and validates the course in the Step 10 `.course` format (CC-BY-4.0, lessons under 200 words, ASCII, model lines replayed to legal SAN). Read lessons carry annotated model continuations; Find the plan lessons give a position from a verified line prefix, at least two plan choices with an accepted answer and explanation, replay the model continuation on selection, and ask the coach engine (400 ms, depth 14) to score the resulting position before marking the lesson complete. `LessonKind::FindPlan` is supported in the course format, PGN `PuzzleTheme`/`Opening` tags, JSON payload, creator editor and preview, lesson player, and validation. Each lesson links to a matching puzzle theme and opening; the Lesson Player shows Practise puzzles and Opening buttons that open the theme in Puzzles or prefill the Training opening search. Learn seeds the course once per profile and Pathway Map middlegame nodes now map to real lesson keys instead of placeholders. 6 middlegame tests cover course shape, word limit, legal FEN/model lines, mapping, export/import round trip and seeding; `learn::player::tests::find_plan_scores_the_choice_and_completes_after_engine_score` covers the plan state machine. `cargo test --bin chess-trainer` reports 614 passed, 0 failed, 0 ignored; clippy `-D warnings`, `cargo fmt --check` and `python3 scripts/design_lint.py` are clean. |
+
+Limits: no `design/` reference image exists for the Lesson Player, so the new
+plan panel was checked through code and headless tests rather than a visual
+review. The model lines are short teaching continuations, not full annotated
+master games, and the engine score is a short fixed-depth review rather than a
+deep analysis.

@@ -144,6 +144,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         app.learn_ui.load_job = Some(app.db_job(move |db| {
             crate::learn::curriculum::ensure_curriculum(db, profile)?;
             crate::learn::tactics::ensure_tactics_curriculum(db, profile)?;
+            crate::learn::middlegame::ensure_middlegame_curriculum(db, profile)?;
             let courses = db
                 .list_courses(profile)
                 .map_err(|e| format!("Could not list courses: {e}"))?;
@@ -241,6 +242,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                 app.learn_ui.load_job = Some(app.db_job(move |db| {
                     crate::learn::curriculum::ensure_curriculum(db, profile)?;
                     crate::learn::tactics::ensure_tactics_curriculum(db, profile)?;
+                    crate::learn::middlegame::ensure_middlegame_curriculum(db, profile)?;
                     let courses = db.list_courses(profile).map_err(|e| e.to_string())?;
                     let continue_item = db.continue_lesson(profile).map_err(|e| e.to_string())?;
                     let due = db.due_lessons(profile, now).map_err(|e| e.to_string())?;

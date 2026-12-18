@@ -76,6 +76,13 @@ pub struct Session {
     pub quiz_results: Vec<bool>,
     /// Quiz: whether a checked answer was right.
     pub quiz_last_correct: Option<bool>,
+    /// Find the plan: chosen plan index.
+    pub plan_selected: Option<usize>,
+    /// Find the plan: whether the chosen plan matches the model.
+    pub plan_correct: Option<bool>,
+    /// Find the plan: engine evaluation in white-relative centipawns after the
+    /// model continuation has been played.
+    pub plan_score: Option<i32>,
     /// Play it out: current game position.
     pub play_game: Option<crate::chess_core::Game>,
     /// Play it out: side the learner plays.
@@ -94,7 +101,7 @@ impl Session {
     /// Open a lesson, optionally resuming at a step for linear lessons.
     pub fn open(lesson: Lesson, resume_step: usize, already_completed: bool) -> Self {
         let uci = super::course::replay_uci_sequence(&lesson).unwrap_or_default();
-        let max_step = if lesson.kind == LessonKind::Quiz {
+        let max_step = if matches!(lesson.kind, LessonKind::Quiz | LessonKind::FindPlan) {
             0
         } else {
             uci.len()
@@ -135,6 +142,9 @@ impl Session {
             quiz_checked: false,
             quiz_results: Vec::new(),
             quiz_last_correct: None,
+            plan_selected: None,
+            plan_correct: None,
+            plan_score: None,
             play_game,
             player_colour,
             play_goal_met: false,
@@ -254,7 +264,12 @@ impl Session {
 
     /// Open the hint (H). Plain no-op when the lesson has none.
     pub fn show_hint(&mut self) {
-        if self.lesson.kind == LessonKind::FindMove && !self.solved {
+        let open = match self.lesson.kind {
+            LessonKind::FindMove => !self.solved,
+            LessonKind::FindPlan => self.plan_selected.is_none(),
+            _ => false,
+        };
+        if open {
             self.hint_shown = true;
         }
     }
@@ -263,6 +278,45 @@ impl Session {
     pub fn reveal(&mut self) {
         if self.lesson.kind == LessonKind::FindMove {
             self.explanation_shown = true;
+        }
+    }
+
+    // ---- Find the plan ---------------------------------------------------
+
+    /// The plan choice item for a Find the plan lesson.
+    pub fn plan_item(&self) -> Option<&QuizItem> {
+        (self.lesson.kind == LessonKind::FindPlan)
+            .then(|| self.lesson.quiz.first())
+            .flatten()
+    }
+
+    /// Pick a plan. Returns whether it matches the model plan, or None when
+    /// the lesson is not Find the plan, a plan was already picked, or the
+    /// choice is out of range. The board jumps to the end of the model
+    /// continuation so the plan can be judged a few moves later.
+    pub fn select_plan(&mut self, choice: usize) -> Option<bool> {
+        if self.lesson.kind != LessonKind::FindPlan || self.plan_selected.is_some() {
+            return None;
+        }
+        let item = self.lesson.quiz.first()?.clone();
+        if choice >= item.choices.len() {
+            return None;
+        }
+        let correct = super::course::grade_quiz(&item, choice);
+        self.plan_selected = Some(choice);
+        self.plan_correct = Some(correct);
+        self.explanation_shown = true;
+        self.step = self.uci.len();
+        Some(correct)
+    }
+
+    /// Record the engine score for the model line and mark the lesson
+    /// complete. `white_cp` is white-relative centipawns, or None when no
+    /// engine was available.
+    pub fn complete_plan(&mut self, white_cp: Option<i32>) {
+        if self.lesson.kind == LessonKind::FindPlan && self.plan_selected.is_some() {
+            self.plan_score = white_cp;
+            self.completed = true;
         }
     }
 
@@ -453,6 +507,13 @@ impl Session {
                     Advance::Idle
                 }
             }
+            LessonKind::FindPlan => {
+                if self.completed {
+                    Advance::Finished
+                } else {
+                    Advance::Idle
+                }
+            }
             LessonKind::PlayItOut => Advance::Idle,
             LessonKind::Quiz => {
                 if self.quiz_checked {
@@ -479,12 +540,14 @@ impl Session {
 
     /// Whether the lesson type uses the hint key.
     pub fn has_hint(&self) -> bool {
-        self.lesson.kind == LessonKind::FindMove
-            && self
-                .lesson
-                .hint
-                .as_deref()
-                .is_some_and(|h| !h.trim().is_empty())
+        matches!(
+            self.lesson.kind,
+            LessonKind::FindMove | LessonKind::FindPlan
+        ) && self
+            .lesson
+            .hint
+            .as_deref()
+            .is_some_and(|h| !h.trim().is_empty())
     }
 }
 
@@ -694,5 +757,70 @@ mod tests {
         let s = Session::open(line_lesson(), 1, false);
         assert_eq!(s.step, 1);
         assert_eq!(s.current_move_san(), Some("e4"));
+    }
+
+    fn plan_lesson() -> Lesson {
+        Lesson {
+            key: "plan".into(),
+            kind: LessonKind::FindPlan,
+            title: "Find the plan".into(),
+            fen: Some("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".into()),
+            intro: "Choose a plan.".into(),
+            moves: vec![
+                LessonMove {
+                    san: "d4".into(),
+                    comment: "Take the centre.".into(),
+                    ..LessonMove::default()
+                },
+                LessonMove {
+                    san: "d5".into(),
+                    comment: "Black answers.".into(),
+                    ..LessonMove::default()
+                },
+            ],
+            quiz: vec![QuizItem {
+                id: "p1".into(),
+                prompt: "Which plan fits?".into(),
+                choices: vec!["Central play".into(), "Kingside attack".into()],
+                answers: vec![0],
+                explanation: "Central play follows the model.".into(),
+            }],
+            hint: Some("Think about the centre.".into()),
+            ..Lesson::default()
+        }
+    }
+
+    #[test]
+    fn find_plan_scores_the_choice_and_completes_after_engine_score() {
+        let mut s = Session::open(plan_lesson(), 0, false);
+        assert_eq!(s.plan_item().unwrap().choices.len(), 2);
+        assert_eq!(s.step, 0);
+        assert!(!s.completed);
+        assert!(s.has_hint());
+        s.show_hint();
+        assert!(s.hint_shown);
+        // Out of range choices are ignored.
+        assert_eq!(s.select_plan(5), None);
+        assert!(s.plan_selected.is_none());
+        // Correct plan jumps to the end of the model continuation.
+        assert_eq!(s.select_plan(0), Some(true));
+        assert_eq!(s.step, 2);
+        assert!(s.explanation_shown);
+        assert!(!s.completed);
+        assert_eq!(s.display_game().san_history(), vec!["d4", "d5"]);
+        // A second choice is ignored.
+        assert_eq!(s.select_plan(1), None);
+        assert_eq!(s.advance(), Advance::Idle);
+        s.complete_plan(Some(35));
+        assert!(s.completed);
+        assert_eq!(s.plan_score, Some(35));
+        assert_eq!(s.advance(), Advance::Finished);
+
+        // Wrong plan is recorded but still completes once scored.
+        let mut w = Session::open(plan_lesson(), 0, false);
+        assert_eq!(w.select_plan(1), Some(false));
+        w.complete_plan(None);
+        assert!(w.completed);
+        assert_eq!(w.plan_score, None);
     }
 }

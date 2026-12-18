@@ -643,10 +643,9 @@ pub fn plan_pathway(
         }
     }
 
-    // Middlegame: pawn-structure placeholders, flagged as placeholders.
-    // Step 12 ships the pawn-structure lessons; until then the positional
-    // themes that map to Lichess `pawnEndgame` become one placeholder node per
-    // structure, keyed by its label so two structures never collide.
+    // Middlegame: positional themes that map to Lichess `pawnEndgame` become
+    // one real lesson node per structure, keyed by its label so two structures
+    // never collide. Each maps to a shipped F44 middle-game lesson.
     let mut seen_structures: BTreeSet<String> = BTreeSet::new();
     for miss in &snapshot.positional_missed {
         if miss.theme != "pawnEndgame" {
@@ -670,18 +669,18 @@ pub fn plan_pathway(
         if slug.is_empty() || !seen_structures.insert(slug.clone()) {
             continue;
         }
+        let lesson_key = crate::learn::middlegame::lesson_key_for_structure(&slug);
         let payload = serde_json::json!({
             "role": "middlegame",
             "structure": slug,
-            "placeholder": true,
-            "reason": "Step 12 pawn-structure lessons are not shipped yet",
+            "lesson_key": lesson_key,
             "label": miss.label,
         })
         .to_string();
         candidates.push(Candidate {
             key: format!("middlegame:{slug}"),
             kind: NodeKind::Middlegame,
-            title: format!("{} pawn structure (placeholder)", miss.label),
+            title: format!("Study the {} pawn structure", miss.label),
             weakness: miss.score,
             payload,
             children: Vec::new(),
@@ -878,14 +877,17 @@ mod tests {
         // Mistake node and endgame node.
         assert!(a.nodes.iter().any(|n| n.source_key == "mistake:fork"));
         assert!(a.nodes.iter().any(|n| n.source_key == "endgame:rook"));
-        // Middlegame placeholder is flagged.
+        // Middlegame node links to a shipped lesson.
         let mid = a
             .nodes
             .iter()
             .find(|n| n.kind == NodeKind::Middlegame)
-            .expect("middlegame placeholder");
+            .expect("middlegame node");
         let json: serde_json::Value = serde_json::from_str(&mid.payload_json).unwrap();
-        assert_eq!(json["placeholder"], true);
+        assert_eq!(json["role"], "middlegame");
+        assert!(json.get("placeholder").is_none());
+        assert_eq!(json["lesson_key"], "middlegame-isolated-queens-pawn");
+        assert!(!mid.title.contains("placeholder"));
     }
 
     #[test]

@@ -5,6 +5,7 @@ pub mod course;
 pub mod curriculum;
 pub mod endgames;
 pub mod library;
+pub mod middlegame;
 pub mod mistakes;
 pub mod opening_pack;
 pub mod options;

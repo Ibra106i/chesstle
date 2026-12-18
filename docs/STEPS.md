@@ -201,9 +201,14 @@ Verification evidence is in the Step 11 section of `docs/AUDIT.md` and
   download, staged install and rollback, with NOT VERIFIED on network/digest
   failures; evidence in the Step 12 F38 section of `docs/AUDIT.md` and D111.
 
-Remaining Step 12 items: F44 middlegame curriculum,
-F48 Today screen, F49 starter content pack, release CI artefacts and the final
-F1 to F55 regression table.
+- F44 middle-game curriculum: 15 original lessons over pawn structures,
+  plans, piece activity, king safety and prophylaxis in the `chesstle-middlegame`
+  course; Find the plan lessons are scored by the engine, lessons link to
+  matching puzzles and openings, and Pathway middlegame nodes open the real
+  lessons; evidence in the Step 12 F44 section of `docs/AUDIT.md` and D112.
+
+Remaining Step 12 items: F48 Today screen, F49 starter content pack,
+release CI artefacts and the final F1 to F55 regression table.
 
 ## Phase 3 rules
 

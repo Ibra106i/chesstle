@@ -297,8 +297,8 @@ first run imports the bundled 300,000-row starter pack
 (`assets/puzzles/lichess_db_puzzle.sqlite`) on a worker; the harness waits for
 that import and for the screen to reload before measuring, so the measured run
 has 300,003 puzzle rows in the database. The `pathway_*` scenarios seed 300
-nodes over 25 layers (12 per layer, every node kind and state, placeholder
-middlegame payloads) through `Db::save_pathway_plan` on a worker before the
+nodes over 25 layers (12 per layer, every node kind and state, middlegame
+lesson payloads) through `Db::save_pathway_plan` on a worker before the
 graph loads, and the `pathway_open_300` scenario fails if fewer than 300 nodes
 are loaded. Command:
 
@@ -351,7 +351,7 @@ not the 3.8 million-row full export; the first import took roughly 14 seconds
 on this machine and is done once per profile database. The 300-node pathway
 fixture is synthetic and exercises layout, culling, pan/zoom and selection,
 not the full profile-derived graph of a real account; the middlegame nodes in
-it are placeholders until Step 12 adds pawn-structure content. Puzzle
+it point at shipped pawn-structure lessons. Puzzle
 selection is measured here from a 300,003-row bank; a full-pack database has
 about 12.7 times as many rows and its candidate query was not timed in this
 harness.

@@ -452,6 +452,7 @@ fn new_lesson(kind: LessonKind) -> Lesson {
         LessonKind::WatchLine => "Watch the line".to_string(),
         LessonKind::FindMove => "Find the move".to_string(),
         LessonKind::PlayItOut => "Play it out".to_string(),
+        LessonKind::FindPlan => "Find the plan".to_string(),
         LessonKind::Quiz => "Quiz".to_string(),
     };
     let mut lesson = Lesson {
@@ -468,6 +469,16 @@ fn new_lesson(kind: LessonKind) -> Lesson {
         LessonKind::PlayItOut => {
             lesson.goal = Some("win".into());
             lesson.player_colour = Some("white".into());
+        }
+        LessonKind::FindPlan => {
+            lesson.hint = Some(String::new());
+            lesson.quiz.push(QuizItem {
+                id: "p1".into(),
+                prompt: "Which plan fits this position?".into(),
+                choices: vec!["Plan one".into(), "Plan two".into()],
+                answers: vec![0],
+                explanation: String::new(),
+            });
         }
         LessonKind::Quiz => {
             lesson.quiz.push(QuizItem {
@@ -745,13 +756,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                 ui.add_space(8.0);
                 widgets::section_label(ui, &theme, "Add lesson");
                 ui.add_space(4.0);
-                for kind in [
-                    LessonKind::Read,
-                    LessonKind::WatchLine,
-                    LessonKind::FindMove,
-                    LessonKind::PlayItOut,
-                    LessonKind::Quiz,
-                ] {
+                for kind in LessonKind::ALL {
                     if widgets::button(ui, &theme, kind.label(), ButtonKind::Ghost).clicked() {
                         add_kind = Some(kind);
                     }
@@ -991,7 +996,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                             ui,
                             &theme,
                             egui::Id::unique("creator-kind"),
-                            &["Read", "Watch", "Find", "Play", "Quiz"],
+                            &["Read", "Watch", "Find", "Play", "Plan", "Quiz"],
                             &mut kind_idx,
                         ) {
                             lesson.kind = LessonKind::ALL[kind_idx];
@@ -1051,6 +1056,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                         | LessonKind::WatchLine
                         | LessonKind::FindMove
                         | LessonKind::PlayItOut
+                        | LessonKind::FindPlan
                 ) {
                     let avail = ui.available_width();
                     let board_w = (avail * 0.44).clamp(300.0, 480.0);
@@ -1525,6 +1531,177 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                                     }
                                 });
                             }
+                            if lesson.kind == LessonKind::FindPlan {
+                                if lesson.quiz.is_empty() {
+                                    lesson.quiz.push(QuizItem {
+                                        id: "p1".into(),
+                                        prompt: "Which plan fits this position?".into(),
+                                        choices: vec!["Plan one".into(), "Plan two".into()],
+                                        answers: vec![0],
+                                        explanation: String::new(),
+                                    });
+                                    lesson_changed = true;
+                                }
+                                ui.add_space(widgets::GAP);
+                                widgets::card(ui, &theme, 16.0, |ui| {
+                                    widgets::section_label(ui, &theme, "Find the plan");
+                                    ui.add_space(6.0);
+                                    ui.label(
+                                        RichText::new("Record the model continuation on the board. The board jumps to the end of this line after the learner picks a plan and the engine scores that position.")
+                                            .font(FontId::proportional(11.0))
+                                            .color(theme.text_dim.c()),
+                                    );
+                                    if let Some(item) = lesson.quiz.first_mut() {
+                                        ui.add_space(6.0);
+                                        ui.label(
+                                            RichText::new("Prompt")
+                                                .font(FontId::proportional(11.0))
+                                                .color(theme.text_dim.c()),
+                                        );
+                                        let mut prompt = item.prompt.clone();
+                                        if widgets::text_field_sized(
+                                            ui,
+                                            &theme,
+                                            &mut prompt,
+                                            "question",
+                                            false,
+                                            right_w - 40.0,
+                                        )
+                                        .changed()
+                                        {
+                                            item.prompt = prompt;
+                                            lesson_changed = true;
+                                        }
+                                        ui.add_space(6.0);
+                                        ui.label(
+                                            RichText::new("Plan options, one per line")
+                                                .font(FontId::proportional(11.0))
+                                                .color(theme.text_dim.c()),
+                                        );
+                                        let mut choices = item.choices.join("\n");
+                                        if widgets::text_area(
+                                            ui,
+                                            &theme,
+                                            &mut choices,
+                                            3,
+                                            FontId::proportional(12.0),
+                                            right_w - 40.0,
+                                        )
+                                        .changed()
+                                        {
+                                            item.choices =
+                                                choices.lines().map(|l| l.to_string()).collect();
+                                            lesson_changed = true;
+                                        }
+                                        let mut answers_buf = item
+                                            .answers
+                                            .iter()
+                                            .map(|a| (a + 1).to_string())
+                                            .collect::<Vec<_>>()
+                                            .join(", ");
+                                        ui.label(
+                                            RichText::new("Accepted plans (1-based, comma separated)")
+                                                .font(FontId::proportional(11.0))
+                                                .color(theme.text_dim.c()),
+                                        );
+                                        if widgets::text_field_sized(
+                                            ui,
+                                            &theme,
+                                            &mut answers_buf,
+                                            "1",
+                                            false,
+                                            120.0,
+                                        )
+                                        .changed()
+                                        {
+                                            item.answers = answers_buf
+                                                .split(',')
+                                                .filter_map(|p| p.trim().parse::<usize>().ok())
+                                                .filter(|n| *n >= 1)
+                                                .map(|n| n - 1)
+                                                .collect();
+                                            lesson_changed = true;
+                                        }
+                                        ui.add_space(6.0);
+                                        ui.label(
+                                            RichText::new("Explanation")
+                                                .font(FontId::proportional(11.0))
+                                                .color(theme.text_dim.c()),
+                                        );
+                                        let mut expl = item.explanation.clone();
+                                        if widgets::text_area(
+                                            ui,
+                                            &theme,
+                                            &mut expl,
+                                            3,
+                                            FontId::proportional(12.0),
+                                            right_w - 40.0,
+                                        )
+                                        .changed()
+                                        {
+                                            item.explanation = expl;
+                                            lesson_changed = true;
+                                        }
+                                    }
+                                    ui.add_space(6.0);
+                                    ui.label(
+                                        RichText::new("Hint")
+                                            .font(FontId::proportional(11.0))
+                                            .color(theme.text_dim.c()),
+                                    );
+                                    let mut hint = lesson.hint.clone().unwrap_or_default();
+                                    if widgets::text_field_sized(
+                                        ui,
+                                        &theme,
+                                        &mut hint,
+                                        "hint",
+                                        false,
+                                        right_w - 40.0,
+                                    )
+                                    .changed()
+                                    {
+                                        lesson.hint = Some(hint);
+                                        lesson_changed = true;
+                                    }
+                                    ui.add_space(6.0);
+                                    ui.label(
+                                        RichText::new("Related puzzle theme and opening (optional)")
+                                            .font(FontId::proportional(11.0))
+                                            .color(theme.text_dim.c()),
+                                    );
+                                    let mut theme_slug =
+                                        lesson.puzzle_theme.clone().unwrap_or_default();
+                                    if widgets::text_field_sized(
+                                        ui,
+                                        &theme,
+                                        &mut theme_slug,
+                                        "puzzle theme, e.g. pin",
+                                        false,
+                                        right_w - 40.0,
+                                    )
+                                    .changed()
+                                    {
+                                        lesson.puzzle_theme = (!theme_slug.trim().is_empty())
+                                            .then(|| theme_slug.trim().to_string());
+                                        lesson_changed = true;
+                                    }
+                                    let mut opening = lesson.opening.clone().unwrap_or_default();
+                                    if widgets::text_field_sized(
+                                        ui,
+                                        &theme,
+                                        &mut opening,
+                                        "opening name",
+                                        false,
+                                        right_w - 40.0,
+                                    )
+                                    .changed()
+                                    {
+                                        lesson.opening = (!opening.trim().is_empty())
+                                            .then(|| opening.trim().to_string());
+                                        lesson_changed = true;
+                                    }
+                                });
+                            }
                             if let Some(preview) = state.preview.as_ref() {
                                 let _ = preview;
                             }
@@ -1677,6 +1854,49 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                             );
                             ui.vertical(|ui| {
                                 match preview.kind() {
+                                    LessonKind::FindPlan => {
+                                        if let Some(item) = preview.lesson.quiz.first().cloned() {
+                                            ui.label(
+                                                RichText::new(item.prompt)
+                                                    .font(fonts::heading(14.0))
+                                                    .color(theme.text.c()),
+                                            );
+                                            for (i, choice) in item.choices.iter().enumerate() {
+                                                if widgets::selectable_row(
+                                                    ui,
+                                                    &theme,
+                                                    preview.plan_selected == Some(i),
+                                                    choice,
+                                                )
+                                                .clicked()
+                                                {
+                                                    preview_action =
+                                                        Some(PreviewAction::PlanSelect(i));
+                                                }
+                                            }
+                                            if let Some(correct) = preview.plan_correct {
+                                                ui.label(
+                                                    RichText::new(if correct {
+                                                        "Matches the model plan"
+                                                    } else {
+                                                        "Another plan fits better"
+                                                    })
+                                                    .color(if correct {
+                                                        theme.good.c()
+                                                    } else {
+                                                        theme.bad.c()
+                                                    }),
+                                                );
+                                            }
+                                        }
+                                        if let Some(san) = preview.current_move_san() {
+                                            ui.label(
+                                                RichText::new(san)
+                                                    .font(fonts::heading(14.0))
+                                                    .color(theme.accent.c()),
+                                            );
+                                        }
+                                    }
                                     LessonKind::Quiz => {
                                         if let Some(item) = preview.current_quiz().cloned() {
                                             ui.label(
@@ -1863,6 +2083,7 @@ enum PreviewAction {
     Back,
     Next,
     QuizSelect(usize),
+    PlanSelect(usize),
     Close,
 }
 
@@ -1881,6 +2102,11 @@ fn apply_preview_action(state: &mut CreatorUi, action: PreviewAction) {
         PreviewAction::QuizSelect(i) => {
             if let Some(p) = state.preview.as_mut() {
                 p.quiz_select(i);
+            }
+        }
+        PreviewAction::PlanSelect(i) => {
+            if let Some(p) = state.preview.as_mut() {
+                p.select_plan(i);
             }
         }
         PreviewAction::Close => state.preview = None,
