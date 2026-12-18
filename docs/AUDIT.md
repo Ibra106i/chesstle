@@ -850,6 +850,51 @@ fresh profile database took roughly 14 seconds in the release binary on this
 machine; it is a one-time worker job. F33 Rush and Daily are not built because
 their text belongs to Step 12.
 
+## Step 12 audit: Rush and Daily puzzles (F33)
+
+Date: 2026-12-18. Rush and Daily extend the Step 11 Standard-mode Puzzles
+screen with two timed modes built on the same offline bank and rating record.
+The pure rules are in `src/learn/puzzles.rs`, persistence is in
+`src/data/puzzles.rs` (schema V11 tables `puzzle_rush_scores` and
+`puzzle_daily_results`), and the mode switch and run UI are in
+`src/ui/screens/puzzles.rs`.
+
+| Feature | Status | Evidence |
+|---|---|---|
+| F33 Rush and Daily | DONE | `RushState` runs 3 or 5 minute sessions (`RUSH_SECONDS = [180, 300]`), starts at the user rating minus 300 (`RUSH_START_OFFSET`), climbs 25 rating points per solve (`RUSH_RAMP_PER_SOLVE`), counts a strike per wrong move and ends on the third strike (`RUSH_STRIKES = 3`) or at zero (`tick`, `answer`, `target_rating`). `Db::select_rush_puzzle` picks the nearest puzzle to the target rating excluding ids already used in the run; `Db::save_rush_score` and `Db::rush_high_scores` store and rank scores per profile and time control. Daily derives a deterministic FNV-1a seed from date and band (`daily_seed`, `daily_index`), `Db::select_daily_puzzle` orders candidates by id so the same date and band give every profile the same position, and `Db::save_daily_result` / `Db::daily_result` keep one result per profile and day. The Puzzles screen adds a Standard / Rush / Daily mode switch, the Rush timer, strikes, score, saved best scores for 3 and 5 minutes, and the Daily position with its saved result and completion duration. Tests: `rush_ramps_from_minus_three_hundred_and_ends_on_three_strikes_or_time`, `daily_seed_is_stable_for_date_and_band`, `rush_scores_are_ranked_per_profile_and_time_control`, `daily_selection_is_identical_for_same_date_and_band_across_profiles`; perf scenarios `puzzles_rush` and `puzzles_daily` (see `docs/PERF.md`). |
+
+Limits: no `design/` reference image exists for the Puzzles screen, so the
+mode switch and run panels were checked through code and headless tests only.
+
+## Step 12 audit: Vision trainer and blindfold (F35)
+
+Date: 2026-12-18. The Vision trainer lives in the Training route as its own
+tab and the Live Game gains a blindfold toggle that reuses the same board
+input paths.
+
+| Feature | Status | Evidence |
+|---|---|---|
+| F35 Vision and blindfold | DONE | `src/learn/vision.rs` provides Coordinate, Square colour and Knight path drills with deterministic prompts (`prompt_for`, `next_seed`), legal shortest knight paths (`knight_path`, `is_knight_step`) and square names and colours. `src/data/vision.rs` saves and ranks best scores per profile and drill (`save_vision_score`, `vision_scores`). `src/ui/screens/vision.rs` draws the Vision tab under Training with a timed round, click and typed square input, drill and colour controls, keyboard shortcuts registered in `shortcuts.rs`, and saved scores. Live Game toggles `LiveGameState::blindfold`; `BoardOverlay.blindfold` hides all pieces while keeping click and typed SAN/UCI moves working (`src/ui/board.rs`, `src/ui/screens/live_game.rs`). Tests: `squares_names_and_colours_follow_chessboard_rules`, `knight_paths_are_legal_and_shortest`, `prompts_are_deterministic_and_knight_targets_have_a_short_path`, `vision_scores_are_ranked_and_profile_scoped`, `vision_state_defaults_to_coordinate_and_starts_saved`; perf scenario `vision_trainer`. |
+
+Limits: the perf scenario measures the coordinate grid round; blindfold play
+with a live engine was exercised through tests, not a perf scenario, and no
+`design/` reference image exists for the Vision tab.
+
+## Step 12 audit: Theme Editor (F36)
+
+Date: 2026-12-18. The Theme Editor route edits the live theme tokens and board
+skin with shipped presets, editable custom slots, button state previews and
+JSON import/export.
+
+| Feature | Status | Evidence |
+|---|---|---|
+| F36 Theme Editor | DONE | `src/theme/mod.rs` ships Royal Black and Wood plus two editable slots (`custom_1`, `custom_2`), `reset_slot`, JSON round trip and validation that refuses near-white backgrounds and radii off the 0/2/4/6/8 scale; `ThemeStore::apply` disables egui animations. `src/ui/screens/theme_editor.rs` has the preset segmented list, New, Duplicate, Rename, Reset, token and board skin edits, live preview, Export JSON / Import JSON through worker file jobs, and a preview panel that shows Normal / Hover / Pressed button states through `widgets::ButtonVisualState`, `button_preview` and `button_frame_state`, a real board preview and the piece textures. Tests: `every_preset_passes_validation_and_design_limits`, `white_background_and_off_scale_radius_are_refused`, `theme_json_round_trips_and_slots_reset`, `theme_apply_disables_egui_animations`, `cards_and_buttons_paint_flat_fills_without_meshes`; perf scenario `theme_editor`. |
+
+Limits: the editor has no dedicated screen-level unit tests beyond the theme
+and widget tests above and the `theme_editor` perf scenario; no `design/`
+reference image exists for the Theme Editor, so layout was checked through
+code and headless drawing.
+
 ## Step 12 audit: shortcuts and usability (F37)
 
 Date: 2026-12-18. F37 completes the keyboard audit so every sidebar route is
@@ -934,3 +979,129 @@ row full export, and the opening tree covers one month of Lichess rated games.
 The fresh-install test uses an in-memory database and checks the bundled files
 from the source tree; the release installer packaging is verified separately in
 the release artefact check.
+
+## Step 12 audit: release pipeline and artefacts
+
+Date: 2026-12-18. The release pipeline adds a build-time version stamp, a
+generated third-party notices file and per-platform packaging scripts and CI.
+`build.rs` emits `CHESSTLE_VERSION_STAMP` as `<Cargo version>+<git short sha7>`
+unless `CHESSTLE_VERSION_STAMP` is set, and watches both `.git/HEAD` and the
+resolved branch ref so a new commit refreshes the stamp. `src/version.rs`
+exposes `STAMP` and `display()`; `--version` and `-V` print
+`Chesstle <stamp>` and Settings > About shows the same line.
+`scripts/make_notices.py` renders `THIRD-PARTY-NOTICES.txt` at package time from
+`THIRD-PARTY.md`, `content/README.md`, `LICENSE`, the OFL text, Stockfish
+`AUTHORS` and `Copying.txt`, and every package in `Cargo.lock`.
+`scripts/fetch_stockfish.py` resolves and checksum-verifies official Stockfish
+19 for Windows and macOS; the Linux engine is the bundled
+`assets/engine/linux-x86-64/stockfish`. `scripts/package.py` stages the binary,
+engine, starter packs, fonts, pieces, icons, `VERSION`, `content/README.md`,
+`THIRD-PARTY.md`, `LICENSE` and the generated notices, then builds portable
+tar.gz/zip, deb, AppImage, Windows installer (Inno Setup) and macOS app/dmg.
+`.github/workflows/release.yml` runs Linux, Windows and macOS jobs on `v*` tags
+or manual dispatch and a publish job that attaches all artefacts and their
+`SHA256SUMS-<platform>.txt` files to a GitHub release.
+
+| Artefact | Platform | Status | Evidence |
+|---|---|---|---|
+| `Chesstle-<stamp>-linux-amd64.tar.gz` | Linux x86_64 | VERIFIED | built locally with `scripts/package.py`, extracted; binary `--version`, `VERSION`, `THIRD-PARTY-NOTICES.txt`, bundled Stockfish `AUTHORS`/`Copying.txt`/`stockfish`, opening pack and 300,000-row puzzle pack present |
+| `chesstle_0.1.0_amd64.deb` | Linux x86_64 | VERIFIED | built locally; `dpkg-deb -I` shows `Version: 0.1.0`, `Architecture: amd64` and dependency list; extracted binary `--version`; `/usr/bin/chesstle` symlink, desktop entry and 256 px icon present |
+| `Chesstle-<stamp>-linux-x86_64.AppImage` | Linux x86_64 | VERIFIED | built locally with appimagetool; `--appimage-extract` succeeds; `AppRun --version`, `VERSION`, bundled engine and assets present |
+| Windows setup exe and portable zip | Windows x86_64 | NOT VERIFIED | built only by the `windows` job in `.github/workflows/release.yml` with Inno Setup and `fetch_stockfish.py`; no Windows host or wine/ISCC on this machine |
+| macOS dmg and app bundle | macOS universal | NOT VERIFIED | built only by the `macos` job in `.github/workflows/release.yml` with `hdiutil` and `fetch_stockfish.py`; no macOS host (`iconutil`, `sips`, `hdiutil` absent) on this machine |
+
+Local Linux verification used the binary built from commit `79a66c8` with
+stamp `0.1.0+79a66c8`, packaged with
+`python3 scripts/package.py --platform linux --binary target/release/chess-trainer --engine-dir assets/engine/linux-x86-64 --out dist --formats portable,deb,appimage --appimagetool /tmp/opencode/appimagetool-x86_64.AppImage --stamp 0.1.0+79a66c8`.
+The generated notices file is 130,676 bytes and lists 515 Cargo.lock entries
+(514 crates plus the workspace crate). `SHA256SUMS-linux-x86_64.txt` in
+`dist/linux/` records the three checksums:
+
+| Artefact | Bytes | SHA-256 |
+|---|---:|---|
+| `Chesstle-0.1.0+79a66c8-linux-amd64.tar.gz` | 126,338,612 | `c3d99b33804e4a07ff4731e496d41d466eb35c1eaa0a80a7ad03d9938e134cdd` |
+| `chesstle_0.1.0_amd64.deb` | 112,625,820 | `d87953d21ea7320c30927ca1f047b67dff3f0796d28ac2493b793ad9ba6906bc` |
+| `Chesstle-0.1.0+79a66c8-linux-x86_64.AppImage` | 122,464,760 | `cfb461cb9e01dbe119caf3967360dc06a0dca5354e2c7dc533cab061fb472fb1` |
+
+The release code commit is `79a66c8` (docs follow in a separate commit), and
+the binary, `VERSION` and artefacts all carry `0.1.0+79a66c8`. The artefacts live in `dist/` which is
+ignored by git; the workflow rebuilds them per platform. Honest limits: the CI
+workflow itself has not run on GitHub from this workspace, and the Windows and
+macOS artefacts are therefore NOT VERIFIED.
+
+## Final regression and F1 to F55 compliance
+
+Date: 2026-12-18. Final checks on the release code: `cargo test --bin
+chess-trainer` (including `tests/adversarial/mod.rs`) reports 635 passed, 0
+failed, 0 ignored; the tool test targets add 6 opening-pack, 5 puzzle-pack and
+7 endgame-verifier tests (653 total across all targets, 0 failed, 0 ignored);
+`cargo clippy --all-targets -- -D warnings` is clean; `cargo fmt --check` is
+clean; `python3 scripts/design_lint.py` exits 0 with 0 failures; the release
+build succeeds and `--version` prints the stamped version. Earlier Step 12
+rows in this file cite the test counts at the commit that delivered them (614
+for F44, 631 for F48, 635 for the full binary); this final run is the release
+gate. Perf evidence for every new Step 12 screen is in `docs/PERF.md`.
+
+| Feature | Final status | Proving file and test / evidence |
+|---|---|---|
+| F1 Foundation shell, glass system, SQLite, profiles | DONE | `src/ui/widgets.rs` shared themed controls; `themed_text_controls_allocate_their_full_box`, `limited_text_field_enforces_its_character_limit`, `stub_specs_only_describe_routes_still_waiting_on_a_step`; schema V11 migration tests |
+| F2 Stockfish 19 UCI integration | DONE | `src/engine/` event router, coalescer and think delay; `obvious_recaptures_and_forced_moves_are_recognised`, `a_due_zero_delay_go_is_scheduled_in_the_same_frame`; real Stockfish 19 verification above |
+| F3 Chess core and board | DONE | `src/ui/badges.rs`, `src/ui/board.rs`; `badge_diameter_scales_with_square_and_clamps`, `badge_colors_follow_class_and_override_last_move`; blindfold overlay tests |
+| F4 Performance foundation | PARTIAL | `src/perf/harness.rs`, F3 overlay and `docs/PERF.md`; all measured p99 at or below 16.7 ms; documented gap: GPU present/paced display FPS not measured and a few user-initiated file actions remain synchronous (P3 backlog) |
+| F5 Multi-profile support | DONE | `src/data/` profile scoping; `queue_and_catalog_reads_are_revalidated_when_data_changes`, `cached_settings_see_writes_immediately`, adversarial isolation tests |
+| F6 Bot ladder | DONE | `src/data/` read-model cache; cache revalidation tests; ladder screen tests |
+| F7 Dynamic engine strength | DONE | `src/engine/` UCI_Elo bands and weakening layer; `stronger_beats_weaker` |
+| F8 Calibration tool | DONE | `src/learn/calibration.rs`; calibration run/report tests; cached calibration reads |
+| F9 Custom bot builder | DONE | `src/ui/screens/bot_builder.rs`; `limited_text_field_enforces_its_character_limit`; export/import validation tests |
+| F10 Gameplay controls | DONE | `src/ui/screens/live_game.rs`; `a_takeback_restores_the_position_and_the_turn_mark`, `browsing_history_is_read_only_and_returns_to_live`, `keyboard_navigation_works_in_live_history_without_clicking_the_board` |
+| F11 Live evaluation | DONE | `src/ui/` eval bar; `eval_smoothing_interpolates_and_snaps_on_reset`, `browsing_precomputes_the_position_once_per_ply` |
+| F12 Per-move classification | DONE | `review_config.toml`, `src/review/`; 34 classification fixtures and real Stockfish 19 verification above |
+| F13 Coach explanations | DONE | `src/review/commentary.rs`; `every_theme_has_a_distinct_label`, `a_note_states_move_theme_engine_swing_and_consequence`, `a_lost_position_is_described_from_the_movers_side` |
+| F14 Coach strictness | DONE | `src/data/settings.rs` and coach UI; coach and settings suite |
+| F15 Game Review | DONE | `src/ui/screens/game_review.rs` precomputed series, virtualized moves, vector badges and keyboard table; review screen tests; `review_open` perf |
+| F16 Opening recognition and explorer | DONE | `src/learn/options.rs`, explorer index; opening explorer tests |
+| F17 Free analysis board | DONE | `src/ui/screens/free_board.rs`, PGN tree; PGN variation round-trip tests, `paste_event_loads_a_fen_and_a_pgn_into_the_analysis_board` |
+| F18 Chess.com importer | DONE | `src/data/import_chesscom.rs`; offline suites and live run in `CHECKLIST-STEPS-1-5.md` |
+| F19 Lichess importer | DONE | `src/data/import_lichess.rs`; streaming and filter tests, live run in `CHECKLIST-STEPS-1-5.md` |
+| F20 Linked accounts | DONE | `src/ui/screens/accounts.rs`, schema V5 migration; account tests and cache revalidation |
+| F21 Incremental sync | DONE | `src/data/sync.rs` unique URL index and cursor; repeat-sync duplicate test |
+| F22 Import and review filters | DONE | `ImportFilters::matches` shared by both importers and queue; filter tests |
+| F23 Offline storage | DONE | `src/data/mod.rs` SQLite WAL and migrations; migration and reopen tests |
+| F24 Background review queue | DONE | `src/data/queue.rs`, queue screen; queue persistence, failure, pause/resume/cancel tests |
+| F25 Low-CPU review mode | DONE | `src/review/queue.rs` thread/depth cap and pause; live queue CPU evidence in prior audit |
+| F26 Review caching | DONE | `the_identity_changes_with_the_budget_and_not_with_the_thresholds`, `a_pass_persists_and_reopens_without_recalculation` |
+| F27 Consistent grading | DONE | `every_move_is_graded_from_the_two_evaluations_around_it`; real-engine harness stored `Stockfish 19` |
+| F28 Insights dashboard and stat cards | DONE | `src/ui/screens/insights.rs`, `src/data/analytics.rs`; Step 8 tests |
+| F29 Phase accuracy and weakness report | DONE | `src/data/analytics.rs`; bucket source deep links clamped to last ply |
+| F30 White and Black repertoire | DONE | `src/data/analytics.rs`; opening summary and source tests |
+| F31 Practice My Mistakes entry | DONE | `MistakePracticeRequest` handoff; `practice_my_mistakes_hands_the_request_to_puzzles` |
+| F32 Puzzle engine and Standard mode | DONE | `src/learn/puzzles.rs`, `src/data/puzzles.rs`; 11 engine and 14 data tests; `puzzles_open` p99 2.331 ms |
+| F33 Rush and Daily puzzles | DONE | `src/learn/puzzles.rs`, `src/data/puzzles.rs`, `src/ui/screens/puzzles.rs`; `rush_ramps_from_minus_three_hundred_and_ends_on_three_strikes_or_time`, `daily_seed_is_stable_for_date_and_band`, `rush_scores_are_ranked_per_profile_and_time_control`, `daily_selection_is_identical_for_same_date_and_band_across_profiles` |
+| F34 Endgame drills and curriculum | DONE | `src/learn/endgames.rs`, `src/learn/curriculum.rs`; verified drills and `tools/verify_endgames.rs --self-test` |
+| F35 Vision and blindfold | DONE | `src/learn/vision.rs`, `src/data/vision.rs`, `src/ui/screens/vision.rs`, `src/ui/board.rs`; vision tests and `vision_trainer` perf |
+| F36 Theme Editor | DONE | `src/theme/mod.rs`, `src/ui/screens/theme_editor.rs`, `src/ui/widgets.rs`; theme validation, JSON round trip and animation tests; `theme_editor` perf |
+| F37 Shortcut and usability completion | DONE | `src/shortcuts.rs`; `shortcut_table_matches_the_handler_registry` and route tests; D110 |
+| F38 Stockfish version and opt-in updates | DONE | `src/engine/update.rs`; 7 updater tests; live `sf_19` digest check above; D111 |
+| F39 Opening library and explorer | DONE | `src/learn/library.rs`, `src/data/openings.rs`; library and explorer tests; D88 to D93 |
+| F40 Line trainer | DONE | `src/learn/trainer.rs`, `src/ui/screens/training.rs`; trainer tests; `training_explore`/`training_drill` perf |
+| F41 Repertoire builder | DONE | `src/learn/repertoire.rs`; repertoire rule tests |
+| F42 Course format, storage and Lesson Player | DONE | `src/learn/course.rs`, `src/data/courses.rs`, `src/learn/player.rs`, `src/ui/screens/lesson.rs`; course and player tests |
+| F43 Tactics curriculum | DONE | `content/tactics/`, `src/learn/tactics.rs`; 5 tactics tests; mastery unlock tests |
+| F44 Middle-game curriculum | DONE | `content/middlegame/`, `src/learn/middlegame.rs`; 6 middlegame tests; `find_plan_scores_the_choice_and_completes_after_engine_score` |
+| F45 Syzygy manager and prober | DONE | `src/learn/syzygy.rs`, Settings > Endgames, `tools/verify_endgames.rs`; plan, verification, cache and prompt tests |
+| F46 Auto-commentary | DONE | `src/review/commentary.rs`; 20 themes and `generated_comment` tests in creator and review |
+| F47 Course Creator | DONE | `src/ui/screens/creator.rs`; `three_lesson_course_export_delete_reimport_and_play` |
+| F48 Today daily plan | DONE | `src/learn/today.rs`, `src/data/today.rs`, `src/ui/screens/home.rs`; 12 builder/data tests and 5 Home tests; `today_idle` perf |
+| F49 Starter content pack | DONE | `src/learn/starter.rs`, `content/README.md`, `THIRD-PARTY.md`; 3 starter tests and per-component tests |
+| F50 Offline opening tree pack tool | DONE | `src/learn/opening_pack.rs`, `tools/build_opening_pack.rs`; builder tests and pack metadata |
+| F51 Player profile | DONE | `src/learn/pathway.rs`, `src/data/pathway.rs`; profile snapshot and recompute tests |
+| F52 Pathway generator | DONE | `plan_pathway`, `save_pathway_plan`; ranking, edge, pin/skip and deterministic recompute tests |
+| F53 Pathway Map | DONE | `src/ui/screens/pathway.rs`; 4 screen tests; `pathway_open_300` p99 0.572 ms |
+| F54 Mistake puzzles | DONE | `src/learn/mistakes.rs`, `src/data/mistakes.rs`, Puzzles mistake session; builder/data tests and adversarial upsert test |
+| F55 Re-profile and adapt | DONE | Recompute triggers, mastered/failed/new/faded behaviour, pin/skip survival; data and adversarial pin tests |
+
+No feature is MISSING. F4 is PARTIAL only for the documented, non-functional
+gaps (GPU present/FPS not measured on a display; a few user-initiated file
+operations stay synchronous); every Step 12 screen meets the p99 target in the
+headless release harness. Visual review was limited to code and headless tests
+because `design/` reference images are absent from the workspace.

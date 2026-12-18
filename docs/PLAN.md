@@ -1,21 +1,20 @@
 # Chesstle implementation plan: remaining phases
 
-Status: Steps 1 to 10 complete; Step 11 (F32 puzzle engine in Standard mode,
-F43 tactics curriculum, F51 player profile, F52 pathway generator, F53 Pathway
-Map, F54 mistake puzzles, F55 re-profile and adapt) complete. Only the Step 12
-text (F33 Rush and Daily puzzles and whatever else the remaining route shells
-name) remains absent. As of Step 11 `cargo test` reports 585 passed in the main binary
-(603 across all four test targets), 0 failed, 0 ignored, `cargo clippy --all-targets -- -D warnings`
-and `cargo fmt --check` are clean, `python3 scripts/design_lint.py` exits 0
-with 0 failures, and the release build succeeds. Earlier phases (Steps 1 to 7
-and the Game Catalog addendum) are complete and recorded in `docs/AUDIT.md`
-and `docs/DECISIONS.md` (D1 to D80). Step 8 landed in WP0 to WP3 (`57e5508`,
-`5c3faee`, `b2406bd`, `e093d85`); Steps 9 and 10 are recorded in D87 to D99,
-Step 11 in D100 to D109.
+Status: Steps 1 to 12 complete and released. Step 12 delivered F33 Rush and
+Daily puzzles, F35 Vision trainer and blindfold, F36 Theme Editor, F37 shortcut
+completion, F44 middle-game curriculum, F48 Today daily plan, F49 starter
+content pack, the release pipeline and the final F1 to F55 regression table.
+As of the final regression `cargo test` reports 635 passed in the main binary
+including adversarial tests, plus 18 tool tests (653 total across all targets),
+0 failed, 0 ignored, `cargo clippy --all-targets -- -D warnings` and
+`cargo fmt --check` are clean, `python3 scripts/design_lint.py` exits 0 with 0
+failures, and the release build succeeds. Earlier phases (Steps 1 to 11) are
+recorded in `docs/AUDIT.md` and `docs/DECISIONS.md` (D1 to D114); release
+workflow and Linux artefacts are in D115.
 
-This document is the single plan for the remaining work. It covers Step 8/12
-(F28 to F31) in executable detail and the Phase 3 record (Steps 9 to 11
-delivered, Step 12 reserved).
+This document remains the single plan and record for Steps 8 to 12. Step 8/12
+(F28 to F31) is covered in executable detail; the Phase 3 record covers Steps
+9 to 12 (delivered).
 
 ## 1. Scope and hard constraints
 
@@ -27,15 +26,16 @@ delivered, Step 12 reserved).
 | Game Catalog addendum | catalog, one account per platform | Complete |
 | Design pass | patterns 1 to 20, lint gate, Terms, Privacy | Complete |
 | Step 8/12 | F28 to F31, Screen 6 | Complete (D81 to D85), 441 tests passing |
-| Step 9 | F32, F33, F39, F40, F41, F50 | Openings complete (D87 to D93); F32/F33 delivered in Step 11 |
+| Step 9 | F32, F33, F39, F40, F41, F50 | Complete: openings F39/F40/F41/F50 (D87 to D93), F33 in Step 12 |
 | Step 10 | F34, F42, F45, F46, F47, Learn hub | Complete (D94 to D99), 538 tests passing |
-| Step 11 | F32, F43, F51, F52, F53, F54, F55 | Complete (D100 to D109); F33 waits for Step 12 |
-| Steps 11 to 12 | F32, F33, F51 to F55 (puzzle trainer, pathway, mistake puzzles) | Feature text missing |
+| Step 11 | F32, F43, F51, F52, F53, F54, F55 | Complete (D100 to D109) |
+| Step 12 | F33, F35, F36, F37, F38, F44, F48, F49, release | Complete (D110 to D115), final regression and F1 to F55 table in `docs/AUDIT.md` |
 
-`PROMPT-BUNDLE.txt` ends at the Step 8 acceptance criteria and explicitly notes
-that Steps 9 to 12 were not supplied. The route shells for Puzzles, Training,
-Learning Home, Pathway Map, Course Creator and Lesson Player stay honest shells
-until that text arrives. No feature details for F32 to F55 are inferred.
+`PROMPT-BUNDLE.txt` ends at the Step 8 acceptance criteria; Steps 9 to 12
+were supplied separately and are delivered. The route shells for Puzzles,
+Training, Learning Home, Pathway Map, Course Creator, Lesson Player and Theme
+Editor have all been replaced by working screens. No feature details for F32
+to F55 were inferred beyond the supplied texts.
 
 ### 1.2 Rules that every work package must keep
 
@@ -293,22 +293,22 @@ and its honest limits.
 
 ## 6. Phase 3: Steps 9 to 12 (F32 to F55)
 
-Status: Steps 9, 10 and 11 delivered. The Step 9 openings brief (F39, F40,
+Status: Steps 9, 10, 11 and 12 delivered. The Step 9 openings brief (F39, F40,
 F41, F50 and shared SM-2 SRS), the Step 10 brief (F42, F47, F46, F45, F34 and
-the Learn hub) and the Step 11 brief (puzzle pack and F32 Standard mode, F43,
-F51, F52, F53, F54, F55) were supplied separately and are done.
-`PROMPT-BUNDLE.txt` still ends at the Step 8 acceptance criteria, so only the
-Step 12 text (F33 Rush and Daily and anything else the remaining shells name)
-remains unavailable; `docs/STEPS.md` records the exact missing-input marker.
-No scoring rule, screen layout or acceptance criterion for Step 12 is
-invented.
+the Learn hub), the Step 11 brief (puzzle pack and F32 Standard mode, F43,
+F51, F52, F53, F54, F55) and the Step 12 brief (F33 Rush and Daily, F35
+Vision and blindfold, F36 Theme Editor, F37 shortcuts, F38 engine updates,
+F44 middle-game curriculum, F48 Today plan, F49 starter content pack and the
+release pipeline) were supplied separately and are done. No scoring rule,
+screen layout or acceptance criterion was invented beyond the supplied
+texts.
 
 Work packages:
 
 | WP | Scope | Status |
 | --- | --- | --- |
 | WP5 Puzzle bank and attempt storage | `src/data/puzzles.rs`: parse the published puzzle CSV, write the existing `puzzles` table in bounded batches, read back by id and by rating/theme index without loading the bank, record per-profile `puzzle_attempts` and fold them into `puzzle_stats` per theme, with profile isolation tests. No rating algorithm and no UI. | Done (D87) |
-| WP6 Puzzle trainer interface (F32, F33) | Solving flow, board interaction, theme practice, per-profile ratings and streaks. | F32 Standard mode done (D102); F33 Rush and Daily wait for Step 12 |
+| WP6 Puzzle trainer interface (F32, F33) | Solving flow, board interaction, theme practice, per-profile ratings and streaks. | Done: F32 Standard mode (D102), F33 Rush and Daily in Step 12 |
 | WP7 Training (F39, F40, F41, F50) | Offline opening tree pack builder, CC0 opening library and explorer, repertoire builder, line trainer, shared SM-2 SRS and the Openings workspace on `Route::Training`; Endgames labelled for Step 10. | Done (D88 to D93) |
 | WP8 Courses and endgames (F34, F42, F45, F46, F47) | `.course` archive format, course creator, lesson player, auto-commentary, Syzygy manager and endgame drills, bundled curriculum and Learn hub. | Done (D94 to D99) |
 | WP9 Pathway and mistake puzzles (F51 to F55) | Dependency graph over `pathway_nodes`, `pathway_edges`; F54 consumes the Step 8 `MistakePracticeRequest`. | Done (D100 to D109) |
@@ -363,6 +363,17 @@ worker jobs across polls and adds scenarios `training_explore`,
 | F53 Pathway Map | `src/ui/screens/pathway.rs` layered layout, custom painter with culling, drag/wheel and keyboard pan/zoom, five node states, pinned/skipped markers, next step, details card, click opens trainer, shortcuts registered | 4 screen layout tests; `pathway_open_300` p99 0.572 ms, `pathway_pan_zoom` p99 1.201 ms, `latency_pathway_command` p99 2.671 ms with input to presented p99 2.977 ms |
 | F55 re-profile and adapt | Recompute after sync, every 10 reviewed games and on demand; mastered lock-in, needs-work regression at 0.35 weakness, new nodes, fading strengths; pins and skips preserved by `source_key` | Data tests for gate, pin/skip survival and stale node removal; adversarial pin test; app triggers in `poll_sync`, review pipeline and Insights/Pathway buttons |
 | Gates and ledger | fmt, clippy, tests, design lint, perf scenarios and docs | 585 main-binary tests plus 6 + 5 + 7 tool tests (603 total), clippy and fmt clean, design lint exit 0; `docs/PERF.md` Step 11 numbers; D100 to D109 |
+
+### 6.4 Step 12 remaining features, release and final regression (F33 F35 F36 F37 F38 F44 F48 F49)
+
+| Deliverable | Implementation | Evidence |
+| --- | --- | --- |
+| F33 Rush and Daily | `RushState` 3 or 5 minute runs, minus 300 start, 25 point ramp, three strikes; deterministic Daily seed from date and band; `puzzle_rush_scores` and `puzzle_daily_results` storage; Standard/Rush/Daily mode switch in `src/ui/screens/puzzles.rs` | Rush and Daily unit/data tests; `puzzles_rush` p99 3.025 ms and `puzzles_daily` p99 2.111 ms |
+| F35 Vision and blindfold | Coordinate, Square colour and Knight path drills with deterministic prompts and saved scores; Live Game blindfold overlay hides pieces while keeping click and typed moves | Vision tests and `vision_trainer` p99 0.465 ms |
+| F36 Theme Editor | Shipped presets plus two editable slots, validation, JSON export/import on workers, preview with Normal/Hover/Pressed states, board and piece preview | Theme validation and round-trip tests; `theme_editor` p99 0.920 ms |
+| F37, F38, F44, F48, F49 | Keyboard completion (D110), opt-in engine update and rollback (D111), middle-game course (D112), Today plan (D113), starter content pack (D114) | Step 12 audit sections in `docs/AUDIT.md`; `today_idle` p99 0.405 ms |
+| Release pipeline | Build-time version stamp, generated third-party notices, Stockfish fetch, `scripts/package.py`, `packaging/windows/chesstle.iss`, `.github/workflows/release.yml` | Linux tar.gz, deb and AppImage built from `79a66c8` and verified; Windows and macOS NOT VERIFIED on this host (D115) |
+| Final regression | Full test suite, clippy `-D warnings`, fmt, design lint, release build, perf for every new screen | 635 main-binary tests plus 18 tool tests passing; clippy, fmt, design lint clean; final F1 to F55 table in `docs/AUDIT.md` with no MISSING rows |
 
 ## 7. Risks and honest limits
 

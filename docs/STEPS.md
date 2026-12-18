@@ -187,12 +187,12 @@ consumed by the Puzzles screen.
 Verification evidence is in the Step 11 section of `docs/AUDIT.md` and
 `docs/PERF.md`.
 
-## Step 12 work in progress
+## Step 12 complete
 
 - F33 Rush/Daily puzzle modes, F35 Vision trainer and blindfold Live Game, and
   F36 Theme Editor presets, live button states, asset pickers and JSON files
-  are delivered (commits `e857cd1` and `fcac2c6`); their audit rows are
-  recorded with the final Step 12 table.
+  are delivered (commits `e857cd1` and `fcac2c6`); their audit rows are in
+  `docs/AUDIT.md`.
 - F37 shortcut and usability completion: keyboard handlers for every sidebar
   screen, typed SAN/UCI entry on Live Game, the free review board and
   Endgames, and a table-vs-handler drift test; evidence in the Step 12 F37
@@ -221,8 +221,19 @@ Verification evidence is in the Step 11 section of `docs/AUDIT.md` and
   `learn::starter` verifies the bundle and a fresh profile. Evidence in the
   Step 12 F49 section of `docs/AUDIT.md` and D114.
 
-Remaining Step 12 items: release CI artefacts and the final F1 to F55
-regression table.
+- Release pipeline and artefacts: `build.rs` version stamp (`<cargo
+  version>+<git short sha7>`), `src/version.rs` (`--version`, Settings About),
+  `scripts/make_notices.py` build-time THIRD-PARTY notices,
+  `scripts/fetch_stockfish.py`, `scripts/package.py` and
+  `.github/workflows/release.yml`. The Linux portable tar.gz, deb and AppImage
+  were built locally from commit `79a66c8` (stamp `0.1.0+79a66c8`) and
+  extracted and checked; Windows and macOS artefacts are NOT VERIFIED on this
+  host. Evidence and the final F1 to F55 table are in `docs/AUDIT.md` and D115.
+
+Step 12 is complete and the final regression is recorded: full test suite
+(635 main-binary tests including adversarial tests plus 18 tool tests),
+clippy `-D warnings`, fmt, design lint and release build, with p99 under
+16.7 ms for every measured scenario in `docs/PERF.md`.
 
 ## Phase 3 rules
 

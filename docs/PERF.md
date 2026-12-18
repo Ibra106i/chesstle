@@ -355,3 +355,43 @@ it point at shipped pawn-structure lessons. Puzzle
 selection is measured here from a 300,003-row bank; a full-pack database has
 about 12.7 times as many rows and its candidate query was not timed in this
 harness.
+
+## Step 12 screens
+
+Fixture: the same scratch `XDG_DATA_HOME=/tmp/ct-perf/data` release database
+(schema V11, 300,003 puzzle rows after the first import, a seeded Today plan
+and bundled courses). The `vision_trainer` scenario selects the Training Vision
+tab and waits for the score query and Training seeding to settle, then starts a
+coordinate round; `puzzles_rush` and `puzzles_daily` wait for the pack and then
+switch mode and wait again for the mode to load; `theme_editor` opens the
+Theme Editor with a default editor state. Command:
+
+```sh
+XDG_DATA_HOME=/tmp/ct-perf/data CT_PERF_OUT=/tmp/ct-perf/step12.txt \
+  CT_PERF_SCENARIOS=puzzles_rush,puzzles_daily,vision_trainer,theme_editor,today_idle \
+  target/release/chess-trainer
+```
+
+Release binary (`0.1.0+79a66c8`), 1920x1080, 600 frames per scenario:
+
+| Scenario | Frames | p50 | p95 | p99 | UI ms | DB/f | Textures/f | Repaints/f | Target p99 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| puzzles_rush | 600 | 0.490 | 0.836 | 3.025 | 0.318 | 1.15 | 0.000 | 2.2 | <=16.7 |
+| puzzles_daily | 600 | 0.441 | 0.556 | 2.111 | 0.203 | 0.95 | 0.000 | 1.2 | <=16.7 |
+| vision_trainer | 600 | 0.389 | 0.413 | 0.465 | 0.171 | 0.00 | 0.000 | 2.0 | <=16.7 |
+| theme_editor | 600 | 0.697 | 0.740 | 0.920 | 0.339 | 0.00 | 0.000 | 1.0 | <=16.7 |
+| today_idle | 600 | 0.377 | 0.397 | 0.405 | 0.214 | 0.00 | 0.000 | 1.0 | <=16.7 |
+
+Every new Step 12 screen is far below the 16.7 ms p99 target. The non-zero
+`db_per_frame` readings in Rush and Daily are worker-connection statements
+(selection, score reads and result writes) counted by the process-global
+SQLite trace hook; no interface-thread statement runs in these frames. The
+run also re-measured the earlier Step 12 Today scenario `today_idle` on the
+release binary.
+
+Honest limits: these are headless release harness measurements on this Linux
+machine, not a paced native display or GPU-present run; the Theme Editor
+scenario measures a default editor state rather than file import/export jobs;
+Rush and Daily are measured while a run is active with no clicks during the
+sample; and no `design/` reference images exist, so visual review was limited
+to code and headless tests.

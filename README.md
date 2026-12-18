@@ -49,6 +49,20 @@ Run the test suite with:
 cargo test --bin chess-trainer
 ```
 
+## Releases and packaging
+
+The binary carries a version stamp `<cargo version>+<git short sha7>` (override
+with `CHESSTLE_VERSION_STAMP`); `chess-trainer --version` and Settings > About
+show it. `scripts/package.py` stages the binary, bundled Stockfish 19, starter
+content packs and a build-time generated `THIRD-PARTY-NOTICES.txt`, and builds
+the per-platform artefacts: Linux portable tar.gz, deb and AppImage; Windows
+portable zip and Inno Setup installer; macOS app bundle and dmg.
+`.github/workflows/release.yml` runs the three platform jobs on `v*` tags or
+manual dispatch, writes `SHA256SUMS-<platform>.txt` and publishes a GitHub
+release. `scripts/fetch_stockfish.py` fetches and checksum-verifies Stockfish
+19 for Windows and macOS; Linux uses the bundled binary in
+`assets/engine/linux-x86-64`.
+
 ## Documentation
 
 - [`docs/AUDIT.md`](docs/AUDIT.md): QA and performance audit, fixes, and
