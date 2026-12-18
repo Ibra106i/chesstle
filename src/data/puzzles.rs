@@ -18,7 +18,9 @@ use rusqlite::{OptionalExtension, Row, params};
 use super::{Db, now};
 #[cfg(test)]
 use crate::chess_core::Game;
-use crate::learn::puzzles::{self, EloResult, MASTERY_ACCURACY, MASTERY_WINDOW};
+use crate::learn::puzzles::{
+    self, DailyResult, EloResult, MASTERY_ACCURACY, MASTERY_WINDOW, RushScore,
+};
 
 /// Header aliases accepted for the play count column.
 #[cfg(test)]
@@ -968,6 +970,173 @@ impl Db {
         )?)
     }
 
+    /// Select the next Rush puzzle near `target_rating`, skipping ids already
+    /// used in this run. Deterministic order keeps tests reproducible.
+    pub fn select_rush_puzzle(
+        &self,
+        target_rating: f64,
+        exclude: &[String],
+    ) -> Result<Option<PuzzleRecord>> {
+        let center = target_rating.round().clamp(400.0, 4000.0) as i64;
+        let radius = i64::from(puzzles::SELECT_RADIUS);
+        let excluded = if exclude.is_empty() {
+            "''".to_string()
+        } else {
+            exclude
+                .iter()
+                .map(|id| format!("'{}'", id.replace('\'', "''")))
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        let sql = format!(
+            "SELECT {PUZZLE_COLUMNS} FROM puzzles
+             WHERE rating BETWEEN ?1 AND ?2 AND id NOT IN ({excluded})
+             ORDER BY ABS(rating - ?3), id
+             LIMIT 1"
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let mut rows = stmt.query(params![(center - radius).max(0), center + radius, center])?;
+        let Some(row) = rows.next()? else {
+            return Ok(None);
+        };
+        Ok(Some(record_from_row(row)?))
+    }
+
+    /// Insert one Rush high score and return the profile's best score for the
+    /// same time control.
+    pub fn save_rush_score(
+        &self,
+        profile_id: i64,
+        seconds: u32,
+        score: u32,
+        puzzles: u32,
+        strikes: u8,
+    ) -> Result<u32> {
+        self.conn.execute(
+            "INSERT INTO puzzle_rush_scores
+                (profile_id, seconds, score, puzzles, strikes, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                profile_id,
+                seconds as i64,
+                score as i64,
+                puzzles as i64,
+                strikes as i64,
+                now(),
+            ],
+        )?;
+        let best = self.conn.query_row(
+            "SELECT COALESCE(MAX(score), 0) FROM puzzle_rush_scores
+                 WHERE profile_id = ?1 AND seconds = ?2",
+            params![profile_id, seconds as i64],
+            |r| r.get::<_, i64>(0),
+        )?;
+        Ok(best.max(0) as u32)
+    }
+
+    /// Per-profile Rush high-score table for one time control, best first.
+    pub fn rush_high_scores(
+        &self,
+        profile_id: i64,
+        seconds: u32,
+        limit: u32,
+    ) -> Result<Vec<RushScore>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT seconds, score, puzzles, strikes, created_at
+             FROM puzzle_rush_scores
+             WHERE profile_id = ?1 AND seconds = ?2
+             ORDER BY score DESC, created_at ASC, id ASC LIMIT ?3",
+        )?;
+        let rows = stmt.query_map(params![profile_id, seconds as i64, limit as i64], |r| {
+            Ok(RushScore {
+                seconds: r.get::<_, i64>(0)?.max(0) as u32,
+                score: r.get::<_, i64>(1)?.max(0) as u32,
+                puzzles: r.get::<_, i64>(2)?.max(0) as u32,
+                strikes: r.get::<_, i64>(3)?.clamp(0, 255) as u8,
+                created_at: r.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Pick the deterministic Daily puzzle for a date and rating band.
+    /// Candidates are ordered by id so every profile with the same band sees
+    /// the same puzzle on the same date.
+    pub fn select_daily_puzzle(&self, day: &str, band: usize) -> Result<Option<PuzzleRecord>> {
+        let (lo, hi) = puzzles::band_bounds(band);
+        let ids: Vec<String> = {
+            let mut stmt = self
+                .conn
+                .prepare("SELECT id FROM puzzles WHERE rating BETWEEN ?1 AND ?2 ORDER BY id")?;
+            let rows = stmt.query_map(params![lo as i64, hi as i64], |r| r.get::<_, String>(0))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        let Some(index) = puzzles::daily_index(day, band, ids.len()) else {
+            return Ok(None);
+        };
+        self.puzzle(&ids[index])
+    }
+
+    /// Record or refresh the profile's Daily result for a date and band.
+    pub fn save_daily_result(
+        &self,
+        profile_id: i64,
+        day: &str,
+        band: usize,
+        puzzle_id: &str,
+        solved: bool,
+        duration_ms: u32,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO puzzle_daily_results
+                (profile_id, day, band, puzzle_id, solved, duration_ms, completed_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(profile_id, day, band) DO UPDATE SET
+                puzzle_id = excluded.puzzle_id,
+                solved = excluded.solved,
+                duration_ms = excluded.duration_ms,
+                completed_at = excluded.completed_at",
+            params![
+                profile_id,
+                day,
+                band as i64,
+                puzzle_id,
+                solved as i64,
+                duration_ms as i64,
+                now(),
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Read a profile's stored Daily result.
+    pub fn daily_result(
+        &self,
+        profile_id: i64,
+        day: &str,
+        band: usize,
+    ) -> Result<Option<DailyResult>> {
+        self.conn
+            .query_row(
+                "SELECT day, band, puzzle_id, solved, duration_ms, completed_at
+                 FROM puzzle_daily_results
+                 WHERE profile_id = ?1 AND day = ?2 AND band = ?3",
+                params![profile_id, day, band as i64],
+                |r| {
+                    Ok(DailyResult {
+                        day: r.get(0)?,
+                        band: r.get::<_, i64>(1)?.max(0) as usize,
+                        puzzle_id: r.get(2)?,
+                        solved: r.get::<_, i64>(3)? != 0,
+                        duration_ms: r.get::<_, i64>(4)?.max(0) as u32,
+                        completed_at: r.get(5)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(Into::into)
+    }
+
     /// The Lichess theme keys actually present in the bank, for filter chips.
     #[cfg(test)]
     pub fn puzzle_bank_count_by_theme(&self, theme: &str) -> Result<i64> {
@@ -1585,5 +1754,53 @@ mod tests {
             )
             .unwrap();
         assert_eq!(db.mastery_config(profile).accuracy, 0.8);
+    }
+
+    #[test]
+    fn rush_scores_are_ranked_per_profile_and_time_control() {
+        let (db, profile) = db();
+        let other = db.create_profile("Other", "").unwrap();
+        assert_eq!(db.save_rush_score(profile, 180, 7, 9, 3).unwrap(), 7);
+        assert_eq!(db.save_rush_score(profile, 180, 11, 12, 3).unwrap(), 11);
+        assert_eq!(db.save_rush_score(profile, 300, 4, 5, 3).unwrap(), 4);
+        db.save_rush_score(other, 180, 99, 100, 3).unwrap();
+        let scores = db.rush_high_scores(profile, 180, 10).unwrap();
+        assert_eq!(scores.len(), 2);
+        assert_eq!(scores[0].score, 11);
+        assert_eq!(scores[1].score, 7);
+        assert_eq!(db.rush_high_scores(profile, 300, 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn daily_selection_is_identical_for_same_date_and_band_across_profiles() {
+        let (db, profile) = db();
+        let other = db.create_profile("Other", "").unwrap();
+        let mut rows = Vec::new();
+        for i in 0..6 {
+            rows.push(PuzzleRecord {
+                id: format!("daily-{i}"),
+                fen: "7k/6pp/8/8/8/3Q4/8/R5K1 w - - 0 1".into(),
+                moves: vec!["d3d8".into()],
+                rating: 1250 + i * 10,
+                themes: vec!["mate".into()],
+                game_url: None,
+                rating_deviation: 50,
+                popularity: 90,
+                opening_tags: Vec::new(),
+            });
+        }
+        db.import_puzzles(&rows).unwrap();
+        let first = db.select_daily_puzzle("2026-12-18", 1).unwrap().unwrap();
+        let second = db.select_daily_puzzle("2026-12-18", 1).unwrap().unwrap();
+        assert_eq!(first.id, second.id);
+        assert!(first.rating >= 1200 && first.rating <= 1599);
+        db.save_daily_result(profile, "2026-12-18", 1, &first.id, true, 4200)
+            .unwrap();
+        db.save_daily_result(profile, "2026-12-18", 1, &first.id, false, 5000)
+            .unwrap();
+        let result = db.daily_result(profile, "2026-12-18", 1).unwrap().unwrap();
+        assert!(!result.solved);
+        assert_eq!(result.duration_ms, 5000);
+        assert!(db.daily_result(other, "2026-12-18", 1).unwrap().is_none());
     }
 }

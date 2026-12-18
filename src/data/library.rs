@@ -1401,7 +1401,12 @@ mod tests {
         // schema back to V4's shape, insert both, and give the second a game.
         db.conn()
             .execute_batch(
-                "DROP TABLE opening_library;
+                "DROP TABLE puzzle_rush_scores;
+                 DROP TABLE puzzle_daily_results;
+                 DROP TABLE today_days;
+                 DROP TABLE today_progress;
+                 DROP TABLE vision_scores;
+                 DROP TABLE opening_library;
                  DROP TABLE opening_pack_meta;
                  DROP TABLE opening_pack_positions;
                  DROP TABLE opening_pack_moves;

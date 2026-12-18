@@ -347,6 +347,20 @@ impl Game {
         Some(Fen::from_position(&next, EnPassantMode::Legal).to_string())
     }
 
+    /// Parse a player's typed move as UCI (`e2e4`, `e7e8q`) or SAN (`Nf3`).
+    pub fn parse_move_input(&self, text: &str) -> Option<Move> {
+        let text = text.trim();
+        if text.is_empty() {
+            return None;
+        }
+        if let Some(mv) = parse_uci(&self.pos, text) {
+            return Some(mv);
+        }
+        shakmaty::san::San::from_ascii(text.as_bytes())
+            .ok()
+            .and_then(|san| san.to_move(&self.pos).ok())
+    }
+
     /// Zobrist hash of the current position.
     pub fn hash(&self) -> u64 {
         self.hashes.last().copied().unwrap_or_default()
@@ -1108,5 +1122,15 @@ mod tests {
         // 2024-02-29 00:00:00 UTC
         assert_eq!(pgn_date_from_unix(1_709_164_800), "2024.02.29");
         assert_eq!(pgn_date_from_unix(0), "1970.01.01");
+    }
+
+    #[test]
+    fn typed_moves_accept_uci_and_san() {
+        let game = Game::new();
+        let uci = game.parse_move_input("e2e4").unwrap();
+        assert_eq!(move_to_uci(uci), "e2e4");
+        let san = game.parse_move_input("Nf3").unwrap();
+        assert_eq!(move_to_uci(san), "g1f3");
+        assert!(game.parse_move_input("not-a-move").is_none());
     }
 }

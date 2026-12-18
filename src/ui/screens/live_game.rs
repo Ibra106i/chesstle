@@ -74,6 +74,10 @@ pub struct LiveGameState {
     pieces_rev: Option<u64>,
     pub player_colour: Color,
     pub flip: bool,
+    /// F35 blindfold mode: pieces hidden; moves by click or typed entry.
+    pub blindfold: bool,
+    /// Typed move buffer (UCI or SAN), cleared after each submit.
+    pub typed_move: String,
     /// Search id of the pending opponent move, so stale results are ignored.
     opponent_request: Option<u64>,
     pub thinking: bool,
@@ -216,6 +220,8 @@ impl LiveGameState {
             pieces_rev: None,
             player_colour: start.colour,
             flip: start.colour == Color::Black,
+            blindfold: false,
+            typed_move: String::new(),
             opponent_request: None,
             thinking: false,
             saved_id: None,
@@ -276,6 +282,7 @@ impl LiveGameState {
             }
         };
         self.board.clear();
+        self.typed_move.clear();
         self.opponent_request = None;
         self.pending_go = None;
         self.thinking = false;
@@ -945,9 +952,11 @@ fn board_card(
     let opponent_pending =
         !state.finished() && !state.is_player_turn() && state.browse_ply.is_none();
     let mut reset_pending = false;
+    let mut typed_submit = false;
 
     widgets::card(ui, theme, 14.0, |ui| {
         let mut flip_now = false;
+        let mut toggle_blindfold = false;
         ui.horizontal(|ui| {
             widgets::chip(
                 ui,
@@ -979,6 +988,24 @@ fn board_card(
                 if widgets::button(ui, theme, "Reset", ButtonKind::Ghost).clicked() {
                     reset_pending = true;
                 }
+                if widgets::button(
+                    ui,
+                    theme,
+                    if state.blindfold {
+                        "Show pieces"
+                    } else {
+                        "Blindfold"
+                    },
+                    if state.blindfold {
+                        ButtonKind::Secondary
+                    } else {
+                        ButtonKind::Ghost
+                    },
+                )
+                .clicked()
+                {
+                    toggle_blindfold = true;
+                }
                 if widgets::button_with_icon(ui, theme, "flip", "Flip", ButtonKind::Ghost).clicked()
                 {
                     flip_now = true;
@@ -987,6 +1014,20 @@ fn board_card(
         });
         if flip_now {
             state.flip = !state.flip;
+        }
+        if toggle_blindfold {
+            state.blindfold = !state.blindfold;
+            state.board.cancel_interaction();
+        }
+        if state.blindfold {
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(
+                    "Blindfold: pieces hidden. Click squares blind or type a move below.",
+                )
+                .font(egui::FontId::proportional(11.0))
+                .color(theme.accent.c()),
+            );
         }
         if let Some(ply) = state.browse_ply {
             ui.add_space(4.0);
@@ -1076,6 +1117,24 @@ fn board_card(
             );
         }
 
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            let field_w = (ui.available_width() - 78.0).max(120.0);
+            let response = widgets::text_field_sized(
+                ui,
+                theme,
+                &mut state.typed_move,
+                "Type a move: e2e4 or Nf3",
+                false,
+                field_w,
+            );
+            if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                typed_submit = true;
+            }
+            if widgets::button(ui, theme, "Move", ButtonKind::Secondary).clicked() {
+                typed_submit = true;
+            }
+        });
         ui.add_space(4.0);
         ui.label(
             RichText::new(state.game.fen())
@@ -1083,6 +1142,9 @@ fn board_card(
                 .color(theme.text_dim.c()),
         );
     });
+    if typed_submit {
+        submit_typed_move(app);
+    }
     if reset_pending {
         reset_game(app);
         *action = None;
@@ -1896,6 +1958,7 @@ fn eval_bar(
 /// The hint arrow and the two most recent classification badges.
 fn coach_overlay(state: &LiveGameState) -> BoardOverlay {
     let mut overlay = BoardOverlay::default();
+    overlay.blindfold = state.blindfold;
     if state.coach.show_arrow
         && !state.finished()
         && state.is_player_turn()
@@ -2046,6 +2109,35 @@ fn reset_game(app: &mut App) {
     }
     if let Some(state) = app.live.as_mut() {
         state.reset();
+    }
+}
+
+/// Submit the typed move input as UCI or SAN.
+fn submit_typed_move(app: &mut App) {
+    let text = match app.live.as_ref() {
+        Some(state) if !state.typed_move.trim().is_empty() => state.typed_move.trim().to_string(),
+        _ => return,
+    };
+    let parsed = app
+        .live
+        .as_ref()
+        .and_then(|state| state.game.parse_move_input(&text));
+    let Some(mv) = parsed else {
+        if let Some(state) = app.live.as_mut() {
+            state.error = Some(format!(
+                "Could not read the move '{text}'. Use UCI (e2e4) or SAN (Nf3)."
+            ));
+        }
+        return;
+    };
+    let from = chess_core::move_from(mv);
+    let to = chess_core::move_to(mv);
+    let promotion = chess_core::promotion_role(mv);
+    if let Some(state) = app.live.as_mut() {
+        state.typed_move.clear();
+    }
+    if let (Some(from), Some(to)) = (from, to) {
+        play_player_move(app, from, to, promotion);
     }
 }
 

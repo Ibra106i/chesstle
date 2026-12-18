@@ -1776,12 +1776,17 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         ui,
         &theme,
         egui::Id::unique("training-tabs"),
-        &["Openings", "Endgames"],
+        &["Openings", "Endgames", "Vision"],
         &mut tab_selected,
     );
     state.tab = tab_selected;
     ui.add_space(widgets::GAP);
 
+    if state.tab == 2 {
+        crate::ui::screens::vision::draw(app, ui);
+        app.training = Some(state);
+        return;
+    }
     if state.tab == 1 {
         draw_endgames(app, ui, &theme);
         app.training = Some(state);

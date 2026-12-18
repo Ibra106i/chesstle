@@ -475,6 +475,8 @@ pub struct App {
     pub pathway_revision: u64,
     /// Puzzles screen state (F32/F54).
     pub puzzles_ui: crate::ui::screens::puzzles::PuzzlesUi,
+    /// F35 Vision Trainer state (Training > Vision).
+    pub vision_ui: crate::ui::screens::vision::VisionUi,
     /// Pathway Map screen state (F53).
     pub pathway_ui: crate::ui::screens::pathway::PathwayUi,
     /// One-time import of the bundled offline puzzle pack.
@@ -634,6 +636,7 @@ impl App {
             recompute_force_pending: false,
             pathway_revision: 0,
             puzzles_ui: crate::ui::screens::puzzles::PuzzlesUi::default(),
+            vision_ui: crate::ui::screens::vision::VisionUi::default(),
             pathway_ui: crate::ui::screens::pathway::PathwayUi::default(),
             puzzle_import_job: None,
             puzzle_pack_started: false,
@@ -1407,6 +1410,7 @@ impl App {
         self.pathway_revision = self.pathway_revision.wrapping_add(1);
         // Puzzle attempts and any open puzzle session belong to the old profile.
         self.puzzles_ui = crate::ui::screens::puzzles::PuzzlesUi::default();
+        self.vision_ui = crate::ui::screens::vision::VisionUi::default();
         self.pathway_ui = crate::ui::screens::pathway::PathwayUi::default();
         self.puzzle_import_job = None;
         self.puzzle_pack_started = false;
@@ -2240,6 +2244,7 @@ pub(crate) mod test_support {
             recompute_force_pending: false,
             pathway_revision: 0,
             puzzles_ui: crate::ui::screens::puzzles::PuzzlesUi::default(),
+            vision_ui: crate::ui::screens::vision::VisionUi::default(),
             pathway_ui: crate::ui::screens::pathway::PathwayUi::default(),
             puzzle_import_job: None,
             puzzle_pack_started: false,

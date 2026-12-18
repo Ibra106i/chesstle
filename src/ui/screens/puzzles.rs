@@ -25,7 +25,10 @@ use crate::data::puzzles::{
     BandMastery, MasteryConfig, PuzzleProfile, PuzzleQuery, PuzzleSummary, ThemeStats,
 };
 use crate::jobs::Job;
-use crate::learn::puzzles::{BAND_LABELS, PlayStatus, PuzzlePlay, band_bounds, band_label};
+use crate::learn::puzzles::{
+    BAND_LABELS, DailyResult, PlayStatus, PuzzlePlay, RUSH_SECONDS, RushScore, RushState,
+    band_bounds, band_for_rating, band_label,
+};
 use crate::learn::tactics;
 use crate::theme::Theme;
 use crate::ui::board::{self, BoardAction, BoardOverlay, BoardState, Mode};
@@ -43,6 +46,14 @@ pub enum PuzzleKey {
     Next,
 }
 
+/// Which F33 puzzle mode the screen is showing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PuzzleMode {
+    Standard,
+    Rush,
+    Daily,
+}
+
 /// Data loaded from the database for one visit or after one write.
 struct BankData {
     profile: PuzzleProfile,
@@ -53,6 +64,9 @@ struct BankData {
     pack_label: String,
     pack_sample: bool,
     band: Vec<BandMastery>,
+    rush_180: Vec<RushScore>,
+    rush_300: Vec<RushScore>,
+    daily_result: Option<DailyResult>,
 }
 
 /// Result of building one mistake session step on the worker.
@@ -80,6 +94,18 @@ pub struct PuzzlesUi {
     pack_label: String,
     pack_sample: bool,
     band: Vec<BandMastery>,
+    rush_180: Vec<RushScore>,
+    rush_300: Vec<RushScore>,
+    daily_result: Option<DailyResult>,
+
+    // F33 mode state.
+    mode: PuzzleMode,
+    rush_seconds: u32,
+    rush: Option<RushState>,
+    rush_excluded: Vec<String>,
+    rush_saved: bool,
+    rush_last_tick: Option<std::time::Instant>,
+    daily_day: String,
 
     // Filters. `band_filter` is a band index 0..3 or None for every rating.
     theme: Option<String>,
@@ -129,6 +155,16 @@ impl Default for PuzzlesUi {
             pack_label: String::new(),
             pack_sample: false,
             band: Vec::new(),
+            rush_180: Vec::new(),
+            rush_300: Vec::new(),
+            daily_result: None,
+            mode: PuzzleMode::Standard,
+            rush_seconds: RUSH_SECONDS[0],
+            rush: None,
+            rush_excluded: Vec::new(),
+            rush_saved: true,
+            rush_last_tick: None,
+            daily_day: String::new(),
             theme: None,
             band_filter: None,
             opening: String::new(),
@@ -246,6 +282,9 @@ impl PuzzlesUi {
                     self.pack_label = data.pack_label;
                     self.pack_sample = data.pack_sample;
                     self.band = data.band;
+                    self.rush_180 = data.rush_180;
+                    self.rush_300 = data.rush_300;
+                    self.daily_result = data.daily_result;
                     self.loaded = true;
                     self.error = None;
                 }
@@ -303,6 +342,9 @@ impl PuzzlesUi {
     }
 
     fn setup_play(&mut self, play: PuzzlePlay) {
+        if self.mode == PuzzleMode::Rush && !self.rush_excluded.contains(&play.record.id) {
+            self.rush_excluded.push(play.record.id.clone());
+        }
         self.flip = play.game.turn() == PieceColour::Black;
         self.play = Some(Box::new(play));
         self.recorded = false;
@@ -372,6 +414,18 @@ impl PuzzlesUi {
                     if pack_sample { "1" } else { "0" },
                 );
             }
+            let today = crate::data::format_date(crate::data::now());
+            let daily_band =
+                band_for_rating(profile_row.rating.clamp(0, i64::from(u32::MAX)) as u32);
+            let daily_result = db
+                .daily_result(profile, &today, daily_band)
+                .map_err(|e| format!("Could not read the Daily result: {e}"))?;
+            let rush_180 = db
+                .rush_high_scores(profile, 180, 5)
+                .map_err(|e| format!("Could not read Rush scores: {e}"))?;
+            let rush_300 = db
+                .rush_high_scores(profile, 300, 5)
+                .map_err(|e| format!("Could not read Rush scores: {e}"))?;
             Ok(BankData {
                 profile: profile_row,
                 summary,
@@ -381,6 +435,9 @@ impl PuzzlesUi {
                 pack_label,
                 pack_sample,
                 band,
+                rush_180,
+                rush_300,
+                daily_result,
             })
         });
         self.data_job = Some(job);
@@ -406,6 +463,120 @@ impl PuzzlesUi {
             }
         });
         self.next_job = Some(job);
+    }
+
+    fn begin_rush(&mut self, app: &mut App) {
+        self.mistake_active = false;
+        self.mistake_note = None;
+        self.play = None;
+        self.recorded = false;
+        self.hint = None;
+        self.solution.clear();
+        self.feedback = None;
+        self.board.clear();
+        self.rush = Some(RushState::new(
+            self.rush_seconds,
+            self.profile.rating as f64,
+        ));
+        self.rush_excluded.clear();
+        self.rush_saved = false;
+        self.rush_last_tick = Some(std::time::Instant::now());
+        self.want_next = false;
+        self.spawn_rush_next(app);
+    }
+
+    fn spawn_rush_next(&mut self, app: &mut App) {
+        if self.next_job.is_some() {
+            return;
+        }
+        let Some(rush) = self.rush.as_ref() else {
+            return;
+        };
+        if rush.finished {
+            return;
+        }
+        let target = rush.target_rating();
+        let exclude = self.rush_excluded.clone();
+        let job = app.db_job(move |db| {
+            let record = db
+                .select_rush_puzzle(target, &exclude)
+                .map_err(|e| format!("Could not select a Rush puzzle: {e}"))?;
+            match record {
+                Some(record) => Ok(Some(Box::new(PuzzlePlay::start(record)?))),
+                None => Ok(None),
+            }
+        });
+        self.next_job = Some(job);
+    }
+
+    fn begin_daily(&mut self, app: &mut App) {
+        self.mistake_active = false;
+        self.mistake_note = None;
+        self.play = None;
+        self.recorded = false;
+        self.hint = None;
+        self.solution.clear();
+        self.feedback = None;
+        self.board.clear();
+        self.want_next = false;
+        let day = crate::data::format_date(crate::data::now());
+        self.daily_day = day.clone();
+        let rating = self.profile.rating.max(0) as u32;
+        let band = band_for_rating(rating);
+        let job = app.db_job(move |db| {
+            let record = db
+                .select_daily_puzzle(&day, band)
+                .map_err(|e| format!("Could not load the Daily puzzle: {e}"))?;
+            match record {
+                Some(record) => Ok(Some(Box::new(PuzzlePlay::start(record)?))),
+                None => Ok(None),
+            }
+        });
+        self.next_job = Some(job);
+    }
+
+    fn finish_rush(&mut self, app: &mut App) {
+        if self.rush_saved {
+            return;
+        }
+        self.rush_saved = true;
+        let Some(rush) = self.rush.clone() else {
+            return;
+        };
+        let profile = app.active_profile;
+        app.spawn_db_bg(move |db| {
+            let _ = db.save_rush_score(
+                profile,
+                rush.total_ms.max(0) as u32 / 1000,
+                rush.score,
+                rush.puzzles,
+                rush.strikes,
+            );
+        });
+        self.loaded = false;
+        self.data_key = None;
+        self.next_job = None;
+    }
+
+    fn tick_rush(&mut self, app: &mut App) {
+        if self.mode != PuzzleMode::Rush || self.rush_saved {
+            return;
+        }
+        let now = std::time::Instant::now();
+        let elapsed = self
+            .rush_last_tick
+            .map(|last| now.duration_since(last).as_millis() as i64)
+            .unwrap_or(0);
+        self.rush_last_tick = Some(now);
+        let finished = if let Some(rush) = self.rush.as_mut() {
+            rush.tick(elapsed);
+            rush.finished
+        } else {
+            false
+        };
+        if finished {
+            self.finish_rush(app);
+        }
     }
 
     fn begin_mistake(&mut self, app: &mut App, theme: Option<String>) {
@@ -503,6 +674,33 @@ impl PuzzlesUi {
                     let _ = db.review_mistake_puzzle(profile, id, solved, crate::data::now());
                 });
             }
+        } else if self.mode == PuzzleMode::Rush {
+            let finished = if let Some(rush) = self.rush.as_mut() {
+                rush.answer(solved);
+                rush.finished
+            } else {
+                false
+            };
+            if finished {
+                self.finish_rush(app);
+            }
+        } else if self.mode == PuzzleMode::Daily {
+            let day = self.daily_day.clone();
+            let puzzle_id = play.record.id.clone();
+            let rating = self.profile.rating.max(0) as u32;
+            let band = band_for_rating(rating);
+            app.spawn_db_bg(move |db| {
+                let _ = db.save_daily_result(
+                    profile,
+                    &day,
+                    band,
+                    &puzzle_id,
+                    solved,
+                    duration.unwrap_or(0),
+                );
+            });
+            self.loaded = false;
+            self.data_key = None;
         } else {
             let puzzle_id = play.record.id.clone();
             app.spawn_db_bg(move |db| {
@@ -751,6 +949,9 @@ struct Pending {
     exit_mistake: bool,
     filters_changed: bool,
     apply_opening: bool,
+    rush_seconds_change: Option<u32>,
+    restart_rush: bool,
+    reload_daily: bool,
 }
 
 /// Draw the Puzzles screen.
@@ -763,6 +964,11 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     let mut state = std::mem::take(&mut app.puzzles_ui);
     state.sync_pieces(app);
     state.pump();
+    state.tick_rush(app);
+    if state.mode == PuzzleMode::Rush && state.rush.as_ref().is_some_and(|rush| !rush.finished) {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(250));
+    }
 
     // A prepared mistake request from Insights (F31 handoff to F54).
     if let Some(request) = app.mistake_request.take() {
@@ -783,7 +989,8 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
 
     // Auto-start the first puzzle once the bank has rows and the screen is
     // idle. Selection is a worker job, so this never blocks the frame.
-    if state.want_next
+    if state.mode == PuzzleMode::Standard
+        && state.want_next
         && state.loaded
         && state.bank_count > 0
         && state.play.is_none()
@@ -799,25 +1006,69 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
 
     let mut pending = Pending::default();
 
-    page_header(
+    let subtitle = match state.mode {
+        PuzzleMode::Standard => "Standard mode. Unlimited offline puzzles, rated to your level.",
+        PuzzleMode::Rush => "Rush mode. Three or five minutes, three strikes, rising difficulty.",
+        PuzzleMode::Daily => {
+            "Daily puzzle. The same position for everyone in your rating band today."
+        }
+    };
+    page_header(ui, &theme, "Puzzles", subtitle, |ui| {
+        let label = if !state.pack_label.is_empty() {
+            state.pack_label.clone()
+        } else if state.bank_count > 0 {
+            "Offline bank".to_string()
+        } else {
+            "Bank empty".to_string()
+        };
+        widgets::chip(ui, &theme, &label, theme.text_dim.c());
+        if state.mistake_active {
+            widgets::chip(ui, &theme, "Mistake session", theme.warn.c());
+        }
+    });
+
+    let mut mode_idx = match state.mode {
+        PuzzleMode::Standard => 0usize,
+        PuzzleMode::Rush => 1,
+        PuzzleMode::Daily => 2,
+    };
+    if widgets::segmented(
         ui,
         &theme,
-        "Puzzles",
-        "Standard mode. Unlimited offline puzzles, rated to your level.",
-        |ui| {
-            let label = if !state.pack_label.is_empty() {
-                state.pack_label.clone()
-            } else if state.bank_count > 0 {
-                "Offline bank".to_string()
-            } else {
-                "Bank empty".to_string()
-            };
-            widgets::chip(ui, &theme, &label, theme.text_dim.c());
-            if state.mistake_active {
-                widgets::chip(ui, &theme, "Mistake session", theme.warn.c());
+        egui::Id::unique("puzzle-mode"),
+        &["Standard", "Rush", "Daily"],
+        &mut mode_idx,
+    ) {
+        let new_mode = match mode_idx {
+            1 => PuzzleMode::Rush,
+            2 => PuzzleMode::Daily,
+            _ => PuzzleMode::Standard,
+        };
+        if new_mode != state.mode {
+            state.mode = new_mode;
+            state.mistake_active = false;
+            state.mistake_note = None;
+            state.play = None;
+            state.recorded = false;
+            state.hint = None;
+            state.solution.clear();
+            state.feedback = None;
+            state.board.clear();
+            state.next_job = None;
+            match new_mode {
+                PuzzleMode::Standard => {
+                    state.want_next = true;
+                }
+                PuzzleMode::Rush => {
+                    state.begin_rush(app);
+                }
+                PuzzleMode::Daily => {
+                    state.begin_daily(app);
+                }
             }
-        },
-    );
+        }
+    }
+    ui.add_space(widgets::GAP);
 
     if let Some(error) = state.error.clone() {
         widgets::card(ui, &theme, 14.0, |ui| {
@@ -923,7 +1174,9 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     if pending.next {
         if state.mistake_active {
             state.spawn_next_mistake(app);
-        } else {
+        } else if state.mode == PuzzleMode::Rush {
+            state.spawn_rush_next(app);
+        } else if state.mode == PuzzleMode::Standard {
             state.want_next = true;
             state.spawn_next(app);
         }
@@ -936,7 +1189,20 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         state.board.clear();
         state.want_next = true;
     }
+    if let Some(seconds) = pending.rush_seconds_change {
+        state.rush_seconds = seconds;
+        if state.mode == PuzzleMode::Rush {
+            state.begin_rush(app);
+        }
+    }
+    if pending.restart_rush && state.mode == PuzzleMode::Rush {
+        state.begin_rush(app);
+    }
+    if pending.reload_daily && state.mode == PuzzleMode::Daily {
+        state.begin_daily(app);
+    }
     if state.want_next
+        && state.mode == PuzzleMode::Standard
         && state.loaded
         && state.bank_count > 0
         && state.play.is_none()
@@ -946,6 +1212,17 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     {
         state.want_next = false;
         state.spawn_next(app);
+    }
+    if state.mode == PuzzleMode::Rush
+        && state.recorded
+        && state.rush.as_ref().is_some_and(|rush| !rush.finished)
+        && state
+            .play
+            .as_ref()
+            .is_some_and(|play| play.status != PlayStatus::Playing)
+        && state.next_job.is_none()
+    {
+        state.spawn_rush_next(app);
     }
     state.pump();
 
@@ -1058,6 +1335,34 @@ fn draw_board_card(
         };
 
         ui.horizontal_wrapped(|ui| {
+            if state.mode == PuzzleMode::Rush
+                && let Some(rush) = state.rush.as_ref()
+            {
+                let secs = rush.remaining_ms / 1000;
+                widgets::chip(
+                    ui,
+                    theme,
+                    &format!("{:02}:{:02}", secs / 60, secs % 60),
+                    if rush.remaining_ms <= 30_000 {
+                        theme.bad.c()
+                    } else {
+                        theme.accent.c()
+                    },
+                );
+                widgets::chip(ui, theme, &format!("Score {}", rush.score), theme.text.c());
+                widgets::chip(
+                    ui,
+                    theme,
+                    &format!(
+                        "Strikes {}/{}",
+                        rush.strikes,
+                        crate::learn::puzzles::RUSH_STRIKES
+                    ),
+                    theme.warn.c(),
+                );
+            } else if state.mode == PuzzleMode::Daily {
+                widgets::chip(ui, theme, "Daily", theme.accent.c());
+            }
             widgets::chip(
                 ui,
                 theme,
@@ -1132,17 +1437,28 @@ fn draw_board_card(
         } else {
             "Next puzzle"
         };
+        let rush_over = state.rush.as_ref().is_some_and(|rush| rush.finished);
         ui.horizontal_wrapped(|ui| {
-            if widgets::button(ui, theme, "Hint", ButtonKind::Secondary).clicked() {
-                pending.hint = true;
+            if state.mode != PuzzleMode::Daily {
+                if widgets::button(ui, theme, "Hint", ButtonKind::Secondary).clicked() {
+                    pending.hint = true;
+                }
+                if widgets::button(ui, theme, "Solution", ButtonKind::Ghost).clicked() {
+                    pending.solution = true;
+                }
+                if widgets::button(ui, theme, "Retry", ButtonKind::Ghost).clicked() {
+                    pending.retry = true;
+                }
             }
-            if widgets::button(ui, theme, "Solution", ButtonKind::Ghost).clicked() {
-                pending.solution = true;
-            }
-            if widgets::button(ui, theme, "Retry", ButtonKind::Ghost).clicked() {
-                pending.retry = true;
-            }
-            if widgets::button(ui, theme, next_label, ButtonKind::Primary).clicked() {
+            if state.mode == PuzzleMode::Daily {
+                if widgets::button(ui, theme, "Reload", ButtonKind::Secondary).clicked() {
+                    pending.reload_daily = true;
+                }
+            } else if state.mode == PuzzleMode::Rush && rush_over {
+                if widgets::button(ui, theme, "New Rush", ButtonKind::Primary).clicked() {
+                    pending.restart_rush = true;
+                }
+            } else if widgets::button(ui, theme, next_label, ButtonKind::Primary).clicked() {
                 pending.next = true;
             }
             if widgets::button(ui, theme, "Flip", ButtonKind::Ghost).clicked() {
@@ -1175,7 +1491,165 @@ fn draw_board_card(
     });
 }
 
+fn draw_mode_card(state: &mut PuzzlesUi, theme: &Theme, ui: &mut Ui, pending: &mut Pending) {
+    widgets::card(ui, theme, 18.0, |ui| {
+        if state.mode == PuzzleMode::Rush {
+            widgets::section_label(ui, theme, "Rush");
+            ui.add_space(8.0);
+            let mut idx = if state.rush_seconds == 300 { 1 } else { 0 };
+            if widgets::segmented(
+                ui,
+                theme,
+                egui::Id::unique("rush-seconds"),
+                &["3 minutes", "5 minutes"],
+                &mut idx,
+            ) {
+                pending.rush_seconds_change = Some(if idx == 1 { 300 } else { 180 });
+            }
+            ui.add_space(8.0);
+            if let Some(rush) = state.rush.as_ref() {
+                let secs = rush.remaining_ms / 1000;
+                ui.horizontal_wrapped(|ui| {
+                    widgets::chip(
+                        ui,
+                        theme,
+                        &format!("{:02}:{:02}", secs / 60, secs % 60),
+                        if rush.remaining_ms <= 30_000 {
+                            theme.bad.c()
+                        } else {
+                            theme.accent.c()
+                        },
+                    );
+                    widgets::chip(ui, theme, &format!("Score {}", rush.score), theme.text.c());
+                    widgets::chip(
+                        ui,
+                        theme,
+                        &format!("Target {}", rush.target_rating().round() as u32),
+                        theme.text_dim.c(),
+                    );
+                });
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(format!(
+                        "Strikes {}/{} · starts at rating minus {} and climbs {} per solve.",
+                        rush.strikes,
+                        crate::learn::puzzles::RUSH_STRIKES,
+                        crate::learn::puzzles::RUSH_START_OFFSET as u32,
+                        crate::learn::puzzles::RUSH_RAMP_PER_SOLVE as u32
+                    ))
+                    .font(fonts::prose(11.0))
+                    .color(theme.text_dim.c()),
+                );
+                if rush_saved_label(rush) {
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new("Run finished. Score saved to your profile.")
+                            .font(fonts::prose(11.5))
+                            .color(theme.good.c()),
+                    );
+                }
+            }
+            ui.add_space(8.0);
+            if widgets::button(ui, theme, "Restart Rush", ButtonKind::Secondary).clicked() {
+                pending.restart_rush = true;
+            }
+            ui.add_space(10.0);
+            widgets::divider(ui, theme);
+            ui.add_space(8.0);
+            widgets::section_label(ui, theme, "High scores");
+            ui.add_space(4.0);
+            let scores = if state.rush_seconds == 300 {
+                &state.rush_300
+            } else {
+                &state.rush_180
+            };
+            if scores.is_empty() {
+                ui.label(
+                    RichText::new("No Rush scores yet for this time control.")
+                        .font(fonts::prose(11.5))
+                        .color(theme.text_dim.c()),
+                );
+            } else {
+                for (i, score) in scores.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(format!("{}. {}", i + 1, score.score))
+                                .font(fonts::mono(11.5))
+                                .color(theme.text.c()),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} puzzles · {} strikes",
+                                    score.puzzles, score.strikes
+                                ))
+                                .font(fonts::mono(10.0))
+                                .color(theme.text_dim.c()),
+                            );
+                        });
+                    });
+                }
+            }
+        } else {
+            widgets::section_label(ui, theme, "Daily puzzle");
+            ui.add_space(8.0);
+            let day = if state.daily_day.is_empty() {
+                crate::data::format_date(crate::data::now())
+            } else {
+                state.daily_day.clone()
+            };
+            let band = band_for_rating(state.profile.rating.max(0) as u32);
+            ui.label(
+                RichText::new(format!("{} · {}", day, band_label(band)))
+                    .font(fonts::heading(14.0))
+                    .color(theme.text.c()),
+            );
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(
+                    "Deterministic by date and rating band: every player in the same band sees this position today.",
+                )
+                .font(fonts::prose(11.0))
+                .color(theme.text_dim.c()),
+            );
+            ui.add_space(8.0);
+            if let Some(result) = state.daily_result.as_ref()
+                && result.day == day
+            {
+                widgets::chip(
+                    ui,
+                    theme,
+                    if result.solved {
+                        "Solved today"
+                    } else {
+                        "Attempted today"
+                    },
+                    if result.solved {
+                        theme.good.c()
+                    } else {
+                        theme.warn.c()
+                    },
+                );
+            } else {
+                widgets::chip(ui, theme, "Not completed yet", theme.text_dim.c());
+            }
+            ui.add_space(8.0);
+            if widgets::button(ui, theme, "Reload Daily", ButtonKind::Secondary).clicked() {
+                pending.reload_daily = true;
+            }
+        }
+    });
+}
+
+fn rush_saved_label(rush: &RushState) -> bool {
+    rush.finished
+}
+
 fn draw_side_cards(state: &mut PuzzlesUi, theme: &Theme, ui: &mut Ui, pending: &mut Pending) {
+    if state.mode != PuzzleMode::Standard {
+        draw_mode_card(state, theme, ui, pending);
+        ui.add_space(widgets::GAP);
+    }
     widgets::card(ui, theme, 18.0, |ui| {
         widgets::section_label(ui, theme, "Your training");
         ui.add_space(8.0);

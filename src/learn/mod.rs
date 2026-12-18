@@ -16,3 +16,4 @@ pub mod srs;
 pub mod syzygy;
 pub mod tactics;
 pub mod trainer;
+pub mod vision;

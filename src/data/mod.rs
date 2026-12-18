@@ -26,11 +26,12 @@ pub mod ladder;
 pub mod library;
 pub mod mistakes;
 pub mod ratings;
+pub mod vision;
 
 pub use ratings::RatingCurve;
 
 /// Schema version applied by [`Db::migrate`]. Bump alongside a new step.
-pub const SCHEMA_VERSION: i64 = 11;
+pub const SCHEMA_VERSION: i64 = 12;
 
 /// Step 11 schema: puzzle pack metadata, personal puzzle rating and band
 /// mastery, personalised mistake puzzles with SRS state, MultiPV alternatives
@@ -107,6 +108,68 @@ CREATE INDEX IF NOT EXISTS idx_pathway_edges_child ON pathway_edges (child);
 
 ALTER TABLE player_profile ADD COLUMN reviewed_games INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE player_profile ADD COLUMN recompute_count INTEGER NOT NULL DEFAULT 0;
+"#;
+
+/// Step 12 schema: F33 Rush high scores and Daily puzzle completions, plus
+/// F48 Today session completions and streak counters.
+///
+/// Every table keys on `profile_id` and cascades with the profile.
+const V12: &str = r#"
+CREATE TABLE IF NOT EXISTS puzzle_rush_scores (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    seconds INTEGER NOT NULL,
+    score INTEGER NOT NULL,
+    puzzles INTEGER NOT NULL,
+    strikes INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_rush_scores_profile
+    ON puzzle_rush_scores (profile_id, seconds, score DESC);
+
+CREATE TABLE IF NOT EXISTS puzzle_daily_results (
+    profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    day TEXT NOT NULL,
+    band INTEGER NOT NULL,
+    puzzle_id TEXT NOT NULL,
+    solved INTEGER NOT NULL,
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    completed_at INTEGER NOT NULL,
+    PRIMARY KEY (profile_id, day, band)
+);
+
+CREATE TABLE IF NOT EXISTS today_days (
+    profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    day TEXT NOT NULL,
+    items_done INTEGER NOT NULL DEFAULT 0,
+    items_total INTEGER NOT NULL DEFAULT 0,
+    completed INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (profile_id, day)
+);
+
+CREATE TABLE IF NOT EXISTS today_progress (
+    profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    day TEXT NOT NULL,
+    module TEXT NOT NULL,
+    done INTEGER NOT NULL DEFAULT 0,
+    total INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (profile_id, day, module)
+);
+
+CREATE TABLE IF NOT EXISTS vision_scores (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    drill TEXT NOT NULL,
+    score INTEGER NOT NULL,
+    correct INTEGER NOT NULL,
+    answered INTEGER NOT NULL,
+    duration_ms INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_vision_scores_profile
+    ON vision_scores (profile_id, drill, score DESC);
 "#;
 
 /// Step 9 schema: opening library, offline tree pack, repertoire SRS state
@@ -401,6 +464,9 @@ impl Db {
         }
         if version < 11 {
             tx.execute_batch(V11)?;
+        }
+        if version < 12 {
+            tx.execute_batch(V12)?;
         }
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;

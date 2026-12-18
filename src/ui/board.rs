@@ -187,6 +187,8 @@ pub struct BoardOverlay {
     pub marks: Vec<BoardMark>,
     /// Pop-in animation for badges; callers turn this off under reduced motion.
     pub animate: bool,
+    /// F35 blindfold mode: hide all pieces while keeping the board interactive.
+    pub blindfold: bool,
 }
 
 /// One lesson arrow, stored as plain squares so the board does not depend on
@@ -265,6 +267,7 @@ pub fn show(
         state.slide_key = Some(move_key);
         state.slide = None;
         if overlay.animate
+            && !overlay.blindfold
             && let Some((from, to)) = state.last_move
             && let Some((colour, role)) = chess_core::piece_at(game.board(), to)
             && cell_of(rect, square, grid, from).is_some()
@@ -439,25 +442,40 @@ pub fn show(
         }
     }
 
-    // Pieces. The dragged piece is drawn last, under the pointer.
-    for (row, grid_row) in grid.iter().enumerate() {
-        for (col, &sq) in grid_row.iter().enumerate() {
-            let Some((colour, role)) = chess_core::piece_at(game.board(), sq) else {
-                continue;
-            };
-            if state.drag_piece.is_some() && state.drag_from == Some(sq) && response.dragged() {
-                continue;
+    // Pieces. The dragged piece is drawn last, under the pointer. Blindfold
+    // mode skips every piece and the slide animation.
+    if !overlay.blindfold {
+        for (row, grid_row) in grid.iter().enumerate() {
+            for (col, &sq) in grid_row.iter().enumerate() {
+                let Some((colour, role)) = chess_core::piece_at(game.board(), sq) else {
+                    continue;
+                };
+                if state.drag_piece.is_some() && state.drag_from == Some(sq) && response.dragged() {
+                    continue;
+                }
+                if sliding_from_to == Some(sq) {
+                    continue;
+                }
+                let cell = Rect::from_min_size(
+                    pos2(
+                        rect.left() + col as f32 * square,
+                        rect.top() + row as f32 * square,
+                    ),
+                    vec2(square, square),
+                );
+                draw_piece(
+                    &painter,
+                    pieces,
+                    ui.ctx(),
+                    (colour, role),
+                    cell,
+                    square,
+                    ppp,
+                );
             }
-            if sliding_from_to == Some(sq) {
-                continue;
-            }
-            let cell = Rect::from_min_size(
-                pos2(
-                    rect.left() + col as f32 * square,
-                    rect.top() + row as f32 * square,
-                ),
-                vec2(square, square),
-            );
+        }
+        if let Some((colour, role, centre)) = slide_draw {
+            let cell = Rect::from_center_size(centre, vec2(square, square));
             draw_piece(
                 &painter,
                 pieces,
@@ -468,18 +486,6 @@ pub fn show(
                 ppp,
             );
         }
-    }
-    if let Some((colour, role, centre)) = slide_draw {
-        let cell = Rect::from_center_size(centre, vec2(square, square));
-        draw_piece(
-            &painter,
-            pieces,
-            ui.ctx(),
-            (colour, role),
-            cell,
-            square,
-            ppp,
-        );
     }
 
     // Coach and lesson arrows. They are drawn after the pieces and before

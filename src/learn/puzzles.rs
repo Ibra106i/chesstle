@@ -434,6 +434,128 @@ impl PuzzlePlay {
     }
 }
 
+// ---- F33 Rush and Daily ------------------------------------------------
+
+/// Rush time controls in seconds.
+pub const RUSH_SECONDS: [u32; 2] = [180, 300];
+/// Rush starts this far below the user's puzzle rating.
+pub const RUSH_START_OFFSET: f64 = 300.0;
+/// Difficulty climbs this many rating points per solved puzzle.
+pub const RUSH_RAMP_PER_SOLVE: f64 = 25.0;
+/// Three wrong moves end a Rush run.
+pub const RUSH_STRIKES: u8 = 3;
+
+/// Target puzzle rating for a Rush run after `solved` puzzles.
+///
+/// Starts at `user_rating - 300` and climbs by [`RUSH_RAMP_PER_SOLVE`] per
+/// solved puzzle, clamped to the accepted rating range.
+pub fn rush_target_rating(user_rating: f64, solved: u32) -> f64 {
+    (user_rating - RUSH_START_OFFSET + f64::from(solved) * RUSH_RAMP_PER_SOLVE)
+        .clamp(MIN_RATING, MAX_RATING)
+}
+
+/// Pure state machine for one Rush run. The UI feeds elapsed milliseconds and
+/// puzzle outcomes; the same rules are testable without a clock.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RushState {
+    pub total_ms: i64,
+    pub remaining_ms: i64,
+    pub score: u32,
+    pub puzzles: u32,
+    pub strikes: u8,
+    pub user_rating: f64,
+    pub finished: bool,
+}
+
+impl RushState {
+    pub fn new(seconds: u32, user_rating: f64) -> Self {
+        let total = i64::from(seconds) * 1000;
+        Self {
+            total_ms: total,
+            remaining_ms: total,
+            score: 0,
+            puzzles: 0,
+            strikes: 0,
+            user_rating,
+            finished: false,
+        }
+    }
+
+    pub fn target_rating(&self) -> f64 {
+        rush_target_rating(self.user_rating, self.score)
+    }
+
+    /// Advance the clock by `elapsed_ms`. Finishes the run at zero.
+    pub fn tick(&mut self, elapsed_ms: i64) {
+        if self.finished {
+            return;
+        }
+        self.remaining_ms = (self.remaining_ms - elapsed_ms.max(0)).max(0);
+        if self.remaining_ms == 0 {
+            self.finished = true;
+        }
+    }
+
+    /// Apply one puzzle outcome. A solve adds a point; a wrong move adds a
+    /// strike and the third strike ends the run.
+    pub fn answer(&mut self, solved: bool) {
+        if self.finished {
+            return;
+        }
+        self.puzzles = self.puzzles.saturating_add(1);
+        if solved {
+            self.score = self.score.saturating_add(1);
+        } else {
+            self.strikes = self.strikes.saturating_add(1);
+            if self.strikes >= RUSH_STRIKES {
+                self.finished = true;
+            }
+        }
+    }
+}
+
+/// One stored Rush high score.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RushScore {
+    pub seconds: u32,
+    pub score: u32,
+    pub puzzles: u32,
+    pub strikes: u8,
+    pub created_at: i64,
+}
+
+/// One stored Daily completion.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DailyResult {
+    pub day: String,
+    pub band: usize,
+    pub puzzle_id: String,
+    pub solved: bool,
+    pub duration_ms: u32,
+    pub completed_at: i64,
+}
+
+/// FNV-1a seed for a Daily puzzle. The same date and rating band always
+/// produce the same seed, independent of profile, device or database order.
+pub fn daily_seed(day: &str, band: usize) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in day
+        .as_bytes()
+        .iter()
+        .chain(b":".iter())
+        .chain(band.to_string().as_bytes())
+    {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+/// Deterministic index into a sorted candidate list for a Daily puzzle.
+pub fn daily_index(day: &str, band: usize, count: usize) -> Option<usize> {
+    (count > 0).then(|| (daily_seed(day, band) % count as u64) as usize)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -621,5 +743,44 @@ mod tests {
         )
         .unwrap();
         assert_eq!(play.submit("a1a7"), MoveOutcome::Wrong);
+    }
+
+    #[test]
+    fn rush_ramps_from_minus_three_hundred_and_ends_on_three_strikes_or_time() {
+        let mut rush = RushState::new(180, 1500.0);
+        assert_eq!(rush.target_rating(), 1200.0);
+        rush.answer(true);
+        assert_eq!(rush.score, 1);
+        assert_eq!(rush.target_rating(), 1225.0);
+        rush.answer(false);
+        rush.answer(false);
+        assert!(!rush.finished);
+        assert_eq!(rush.strikes, 2);
+        rush.answer(false);
+        assert!(rush.finished);
+        assert_eq!(rush.strikes, 3);
+
+        let mut timed = RushState::new(300, 1500.0);
+        timed.tick(299_000);
+        assert!(!timed.finished);
+        timed.tick(1_000);
+        assert!(timed.finished);
+        assert_eq!(timed.remaining_ms, 0);
+    }
+
+    #[test]
+    fn daily_seed_is_stable_for_date_and_band() {
+        let a = daily_seed("2026-12-18", 1);
+        let b = daily_seed("2026-12-18", 1);
+        let c = daily_seed("2026-12-18", 2);
+        let d = daily_seed("2026-12-19", 1);
+        assert_eq!(a, b);
+        assert_ne!(a, c);
+        assert_ne!(a, d);
+        assert_eq!(
+            daily_index("2026-12-18", 1, 50),
+            daily_index("2026-12-18", 1, 50)
+        );
+        assert_eq!(daily_index("2026-12-18", 1, 0), None);
     }
 }
