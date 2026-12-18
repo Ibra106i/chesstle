@@ -473,6 +473,43 @@ impl PuzzlesUi {
         self.next_job = Some(job);
     }
 
+    fn switch_mode(&mut self, app: &mut App, new_mode: PuzzleMode) {
+        if new_mode == self.mode {
+            return;
+        }
+        self.mode = new_mode;
+        self.mistake_active = false;
+        self.mistake_note = None;
+        self.play = None;
+        self.recorded = false;
+        self.hint = None;
+        self.solution.clear();
+        self.feedback = None;
+        self.board.clear();
+        self.next_job = None;
+        match new_mode {
+            PuzzleMode::Standard => {
+                self.want_next = true;
+            }
+            PuzzleMode::Rush => {
+                self.begin_rush(app);
+            }
+            PuzzleMode::Daily => {
+                self.begin_daily(app);
+            }
+        }
+    }
+
+    /// Harness-only: switch to Rush mode without a pointer click.
+    pub(crate) fn perf_begin_rush(&mut self, app: &mut App) {
+        self.switch_mode(app, PuzzleMode::Rush);
+    }
+
+    /// Harness-only: switch to Daily mode without a pointer click.
+    pub(crate) fn perf_begin_daily(&mut self, app: &mut App) {
+        self.switch_mode(app, PuzzleMode::Daily);
+    }
+
     fn begin_rush(&mut self, app: &mut App) {
         self.mistake_active = false;
         self.mistake_note = None;
@@ -1048,29 +1085,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
             2 => PuzzleMode::Daily,
             _ => PuzzleMode::Standard,
         };
-        if new_mode != state.mode {
-            state.mode = new_mode;
-            state.mistake_active = false;
-            state.mistake_note = None;
-            state.play = None;
-            state.recorded = false;
-            state.hint = None;
-            state.solution.clear();
-            state.feedback = None;
-            state.board.clear();
-            state.next_job = None;
-            match new_mode {
-                PuzzleMode::Standard => {
-                    state.want_next = true;
-                }
-                PuzzleMode::Rush => {
-                    state.begin_rush(app);
-                }
-                PuzzleMode::Daily => {
-                    state.begin_daily(app);
-                }
-            }
-        }
+        state.switch_mode(app, new_mode);
     }
     ui.add_space(widgets::GAP);
 

@@ -39,6 +39,10 @@ const DEFAULT_SCENARIOS: &[&str] = &[
     "scroll_moves",
     "training_explore",
     "puzzles_open",
+    "puzzles_rush",
+    "puzzles_daily",
+    "vision_trainer",
+    "theme_editor",
     "pathway_open_300",
     "pathway_pan_zoom",
 ];
@@ -97,6 +101,10 @@ fn run(out_path: std::ffi::OsString) -> anyhow::Result<()> {
             "lesson_player" => scenario_lesson_player(&ctx, &mut app, frames),
             "endgames_tab" => scenario_endgames_tab(&ctx, &mut app, frames),
             "puzzles_open" => scenario_puzzles_open(&ctx, &mut app, frames),
+            "puzzles_rush" => scenario_puzzles_rush(&ctx, &mut app, frames),
+            "puzzles_daily" => scenario_puzzles_daily(&ctx, &mut app, frames),
+            "vision_trainer" => scenario_vision_trainer(&ctx, &mut app, frames),
+            "theme_editor" => scenario_theme_editor(&ctx, &mut app, frames),
             "pathway_open_300" => scenario_pathway_open(&ctx, &mut app, frames),
             "pathway_pan_zoom" => scenario_pathway_pan_zoom(&ctx, &mut app, frames),
             "latency_puzzles_action" => scenario_latency_puzzles_action(&ctx, &mut app),
@@ -1067,6 +1075,107 @@ fn scenario_puzzles_open(
     if app.puzzles_ui.perf_bank_count() <= 0 {
         anyhow::bail!("puzzles_open needs a puzzle bank; the bundled pack did not import");
     }
+    for _ in 0..20 {
+        frame(ctx, app, advance_clock(start), Vec::new());
+    }
+    reset_tracker(app);
+    for _ in 0..=frames {
+        frame(ctx, app, advance_clock(start), Vec::new());
+    }
+    Ok(measure(app))
+}
+
+fn scenario_puzzles_rush(
+    ctx: &egui::Context,
+    app: &mut App,
+    frames: usize,
+) -> anyhow::Result<crate::perf::FrameSummary> {
+    app.route = Route::Puzzles;
+    app.puzzles_ui = crate::ui::screens::puzzles::PuzzlesUi::default();
+    let start = clock_origin();
+    wait_puzzles_ready(ctx, app, start)?;
+    let mut state = std::mem::take(&mut app.puzzles_ui);
+    state.perf_begin_rush(app);
+    app.puzzles_ui = state;
+    wait_puzzles_ready(ctx, app, start)?;
+    for _ in 0..20 {
+        frame(ctx, app, advance_clock(start), Vec::new());
+    }
+    reset_tracker(app);
+    for _ in 0..=frames {
+        frame(ctx, app, advance_clock(start), Vec::new());
+    }
+    Ok(measure(app))
+}
+
+fn scenario_puzzles_daily(
+    ctx: &egui::Context,
+    app: &mut App,
+    frames: usize,
+) -> anyhow::Result<crate::perf::FrameSummary> {
+    app.route = Route::Puzzles;
+    app.puzzles_ui = crate::ui::screens::puzzles::PuzzlesUi::default();
+    let start = clock_origin();
+    wait_puzzles_ready(ctx, app, start)?;
+    let mut state = std::mem::take(&mut app.puzzles_ui);
+    state.perf_begin_daily(app);
+    app.puzzles_ui = state;
+    wait_puzzles_ready(ctx, app, start)?;
+    for _ in 0..20 {
+        frame(ctx, app, advance_clock(start), Vec::new());
+    }
+    reset_tracker(app);
+    for _ in 0..=frames {
+        frame(ctx, app, advance_clock(start), Vec::new());
+    }
+    Ok(measure(app))
+}
+
+fn scenario_vision_trainer(
+    ctx: &egui::Context,
+    app: &mut App,
+    frames: usize,
+) -> anyhow::Result<crate::perf::FrameSummary> {
+    prime_opening_eval(app)?;
+    app.route = Route::Training;
+    app.vision_ui = crate::ui::screens::vision::VisionUi::default();
+    training::select_tab(app, 2);
+    let start = clock_origin();
+    let from = Instant::now();
+    loop {
+        frame(ctx, app, advance_clock(start), Vec::new());
+        let ready = app.vision_ui.perf_ready()
+            && app
+                .training
+                .as_ref()
+                .is_some_and(|state| state.perf_ready());
+        if ready {
+            break;
+        }
+        if from.elapsed() > Duration::from_secs(30) {
+            anyhow::bail!("vision trainer did not settle within 30 s");
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    app.vision_ui.perf_start();
+    for _ in 0..20 {
+        frame(ctx, app, advance_clock(start), Vec::new());
+    }
+    reset_tracker(app);
+    for _ in 0..=frames {
+        frame(ctx, app, advance_clock(start), Vec::new());
+    }
+    Ok(measure(app))
+}
+
+fn scenario_theme_editor(
+    ctx: &egui::Context,
+    app: &mut App,
+    frames: usize,
+) -> anyhow::Result<crate::perf::FrameSummary> {
+    app.route = Route::ThemeEditor;
+    app.store_editor_state(Default::default());
+    let start = clock_origin();
     for _ in 0..20 {
         frame(ctx, app, advance_clock(start), Vec::new());
     }

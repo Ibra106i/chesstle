@@ -82,6 +82,16 @@ impl VisionUi {
         self.active
     }
 
+    /// Harness-only: true once the score query has settled.
+    pub(crate) fn perf_ready(&self) -> bool {
+        self.job.is_none() && self.save_job.is_none() && !self.loading
+    }
+
+    /// Harness-only: start a timed round without a pointer click.
+    pub(crate) fn perf_start(&mut self) {
+        self.start_round();
+    }
+
     fn select_drill(&mut self, drill: VisionDrill) {
         if drill == self.drill {
             return;
