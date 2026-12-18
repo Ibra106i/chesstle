@@ -81,6 +81,15 @@ fn button_text_colour(theme: &Theme, kind: ButtonKind) -> Color32 {
     }
 }
 
+/// Visual state of a button, used by the Theme Editor preview so normal,
+/// hover and pressed styling can be shown side by side without interaction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ButtonVisualState {
+    Normal,
+    Hover,
+    Pressed,
+}
+
 /// Paint a button's fill, border and instant hover/pressed state.
 fn button_frame(
     ui: &Ui,
@@ -89,10 +98,38 @@ fn button_frame(
     response: &Response,
     kind: ButtonKind,
 ) -> CornerRadius {
+    button_frame_state(
+        ui,
+        theme,
+        rect,
+        kind,
+        ButtonVisualState::from_response(response),
+    )
+}
+
+impl ButtonVisualState {
+    fn from_response(response: &Response) -> Self {
+        if response.is_pointer_button_down_on() {
+            Self::Pressed
+        } else if response.hovered() {
+            Self::Hover
+        } else {
+            Self::Normal
+        }
+    }
+}
+
+fn button_frame_state(
+    ui: &Ui,
+    theme: &Theme,
+    rect: egui::Rect,
+    kind: ButtonKind,
+    state: ButtonVisualState,
+) -> CornerRadius {
     let p = ui.painter();
     let cr = CornerRadius::same(6);
-    let hovered = response.hovered();
-    let pressed = response.is_pointer_button_down_on();
+    let hovered = state != ButtonVisualState::Normal;
+    let pressed = state == ButtonVisualState::Pressed;
     match kind {
         ButtonKind::Primary => {
             let fill = if pressed {
@@ -178,6 +215,29 @@ pub fn button(ui: &mut Ui, theme: &Theme, label: &str, kind: ButtonKind) -> Resp
     if response.has_focus() {
         focus_outline(ui, theme, rect, cr.nw);
     }
+    response
+}
+
+/// Static button rendering at a fixed visual state for the Theme Editor
+/// preview. It uses the same frame painter as live buttons, so the preview
+/// cannot drift from the real normal, hover and pressed styles.
+pub fn button_preview(
+    ui: &mut Ui,
+    theme: &Theme,
+    label: &str,
+    kind: ButtonKind,
+    state: ButtonVisualState,
+) -> Response {
+    let font = fonts::heading(12.0);
+    let text_colour = button_text_colour(theme, kind);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font, text_colour);
+    let size = galley.size() + vec2(22.0, 14.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    button_frame_state(ui, theme, rect, kind, state);
+    ui.painter()
+        .galley(rect.center() - galley.size() / 2.0, galley, text_colour);
     response
 }
 

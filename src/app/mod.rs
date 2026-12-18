@@ -344,6 +344,7 @@ pub struct ProfileSwitchData {
     pub board_skin: BoardSkin,
     pub sound: crate::sound::SoundConfig,
     pub pieces_custom: Option<crate::assets::pieces::PieceSources>,
+    pub pieces_use_imported: bool,
     pub binary: Option<crate::engine::EngineBinary>,
 }
 
@@ -435,6 +436,8 @@ pub struct App {
     pub sound: SoundPlayer,
     /// An imported piece set, or `None` for the embedded Cburnett artwork.
     pub pieces_custom: Option<crate::assets::pieces::PieceSources>,
+    /// Whether the imported set is active instead of the bundled Cburnett set.
+    pub pieces_use_imported: bool,
     /// Bumped whenever `pieces_custom` changes, so a cached board re-renders.
     pub pieces_revision: u64,
 
@@ -589,6 +592,12 @@ impl App {
             .unwrap_or(BoardSkin::Theme);
         let sound = SoundPlayer::new(SoundConfig::load(&db, active_profile));
         let pieces_custom = load_piece_set(&db, active_profile);
+        let pieces_use_imported = db
+            .get_setting(active_profile, "pieces.use_imported")
+            .ok()
+            .flatten()
+            .map(|v| v != "0")
+            .unwrap_or(pieces_custom.is_some());
         let (engine, engine_status) = start_engine(&perf, egui_ctx);
         let queue = crate::review::queue::QueueRunner::new(perf.low_end_mode, perf.depth_cap);
 
@@ -622,6 +631,7 @@ impl App {
             board_skin,
             sound,
             pieces_custom,
+            pieces_use_imported,
             pieces_revision: 0,
             accounts_ui: AccountsUi::default(),
             catalog_ui: CatalogUi::default(),
@@ -686,6 +696,16 @@ impl App {
 
     pub fn theme(&self) -> &crate::theme::Theme {
         self.themes.current()
+    }
+
+    /// Artwork sources for board widgets: imported when selected and present,
+    /// otherwise `None` so the bundled Cburnett set is used.
+    pub fn piece_sources(&self) -> Option<crate::assets::pieces::PieceSources> {
+        if self.pieces_use_imported {
+            self.pieces_custom.clone()
+        } else {
+            None
+        }
     }
 
     pub fn active_profile(&self) -> Option<&Profile> {
@@ -878,11 +898,17 @@ impl App {
         match result {
             Ok(crate::ui::screens::settings::SettingsOutcome::Imported { dir, sources }) => {
                 self.pieces_custom = Some(sources);
+                self.pieces_use_imported = true;
+                let profile = self.active_profile;
+                self.persist_setting(profile, "pieces.use_imported", "1");
                 self.pieces_revision = self.pieces_revision.wrapping_add(1);
                 self.toast(format!("Piece set imported from {}", dir.display()), false);
             }
             Ok(crate::ui::screens::settings::SettingsOutcome::Reset) => {
                 self.pieces_custom = None;
+                self.pieces_use_imported = false;
+                let profile = self.active_profile;
+                self.persist_setting(profile, "pieces.use_imported", "0");
                 self.pieces_revision = self.pieces_revision.wrapping_add(1);
                 self.toast("Piece set reset to the bundled Cburnett artwork", false);
             }
@@ -1368,6 +1394,7 @@ impl App {
         self.board_skin = data.board_skin;
         self.sound = SoundPlayer::new(data.sound);
         self.pieces_custom = data.pieces_custom;
+        self.pieces_use_imported = data.pieces_use_imported;
         self.pieces_revision = self.pieces_revision.wrapping_add(1);
         self.themes.apply(ctx);
         let binary = data.binary;
@@ -1988,6 +2015,12 @@ fn prepare_profile_switch(db: &mut Db, id: i64) -> Result<(String, ProfileSwitch
         .unwrap_or(BoardSkin::Theme);
     let sound = SoundConfig::load(db, id);
     let pieces_custom = load_piece_set(db, id);
+    let pieces_use_imported = db
+        .get_setting(id, "pieces.use_imported")
+        .ok()
+        .flatten()
+        .map(|v| v != "0")
+        .unwrap_or(pieces_custom.is_some());
     let binary = crate::engine::discover();
     Ok((
         name,
@@ -1999,6 +2032,7 @@ fn prepare_profile_switch(db: &mut Db, id: i64) -> Result<(String, ProfileSwitch
             board_skin,
             sound,
             pieces_custom,
+            pieces_use_imported,
             binary,
         },
     ))
@@ -2022,15 +2056,22 @@ fn load_piece_set(db: &Db, profile: i64) -> Option<crate::assets::pieces::PieceS
 fn load_themes(db: &Db, profile: i64) -> ThemeStore {
     crate::ui_thread_guard!("load_themes (DB and JSON)");
     let mut store = ThemeStore::new();
-    // User themes live in blob settings so they travel with the profile.
+    // User themes (including the Custom 1 and Custom 2 slots) live in blob
+    // settings so they travel with the profile.
     if let Ok(Some(bytes)) = db.get_bytes(profile, "theme.custom")
         && let Ok(themes) = serde_json::from_slice::<Vec<crate::theme::Theme>>(&bytes)
     {
-        for t in themes {
-            if t.validate().is_ok() && !t.builtin {
-                store.themes.push(t);
+        let mut saved = themes
+            .into_iter()
+            .filter(|t| t.validate().is_ok() && !t.builtin);
+        // Restore the two editable preset slots by position, then append any
+        // duplicated or imported themes after them.
+        for slot in 2..4 {
+            if let Some(t) = saved.next() {
+                store.themes[slot] = t;
             }
         }
+        store.themes.extend(saved);
     }
     if let Ok(Some(idx)) = db.get_setting(profile, "theme.active_index")
         && let Ok(i) = idx.parse::<usize>()
@@ -2230,6 +2271,7 @@ pub(crate) mod test_support {
             board_skin: BoardSkin::Theme,
             sound: SoundPlayer::new(SoundConfig::default()),
             pieces_custom: None,
+            pieces_use_imported: false,
             pieces_revision: 0,
             accounts_ui: AccountsUi::default(),
             catalog_ui: CatalogUi::default(),

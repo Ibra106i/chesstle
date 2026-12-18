@@ -784,12 +784,14 @@ enum GameCommand {
 
 /// Re-render the board's piece textures when the profile changed its set.
 fn sync_pieces(app: &mut App) {
+    let revision = app.pieces_revision;
+    let sources = app.piece_sources();
     let Some(state) = app.live.as_mut() else {
         return;
     };
-    if state.pieces_rev != Some(app.pieces_revision) {
-        state.pieces.set_sources(app.pieces_custom.clone());
-        state.pieces_rev = Some(app.pieces_revision);
+    if state.pieces_rev != Some(revision) {
+        state.pieces.set_sources(sources);
+        state.pieces_rev = Some(revision);
     }
 }
 

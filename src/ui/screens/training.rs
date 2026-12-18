@@ -359,7 +359,7 @@ impl TrainingUi {
 
     fn sync_pieces(&mut self, app: &App) {
         if self.pieces_rev != Some(app.pieces_revision) {
-            self.pieces.set_sources(app.pieces_custom.clone());
+            self.pieces.set_sources(app.piece_sources());
             self.pieces_rev = Some(app.pieces_revision);
         }
     }
@@ -1545,7 +1545,7 @@ impl EndgamesUi {
 
     fn sync_pieces(&mut self, app: &App) {
         if self.pieces_rev != Some(app.pieces_revision) {
-            self.pieces.set_sources(app.pieces_custom.clone());
+            self.pieces.set_sources(app.piece_sources());
             self.pieces_rev = Some(app.pieces_revision);
         }
     }

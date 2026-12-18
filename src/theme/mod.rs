@@ -56,16 +56,6 @@ impl Rgba {
     pub fn is_near_white(self) -> bool {
         self.0[0] >= 240 && self.0[1] >= 240 && self.0[2] >= 240
     }
-
-    /// Clamp a near-white background token to a dark neutral, preserving alpha.
-    /// Used by the Custom theme editor so a background can never turn white.
-    pub fn clamped_background(self) -> Self {
-        if self.is_near_white() {
-            Self([232, 232, 232, self.0[3]])
-        } else {
-            self
-        }
-    }
 }
 
 /// Board colour scheme, layered over whichever theme is active.
@@ -276,6 +266,68 @@ impl Theme {
         t
     }
 
+    /// Editable preset slot Custom 1: cool slate with a steel-blue accent.
+    pub fn custom_1() -> Self {
+        let mut t = Self::royal_black();
+        t.name = "Custom 1".into();
+        t.builtin = false;
+        t.bg = Rgba::rgb(10, 14, 20);
+        t.surface = Rgba::rgb(18, 24, 34);
+        t.glass_tint = Rgba::rgb(24, 32, 44);
+        t.glass_border = Rgba::from_rgba(220, 230, 242, 28);
+        t.accent = Rgba::rgb(104, 140, 188);
+        t.accent_highlight = Rgba::rgb(168, 198, 232);
+        t.accent_deep = Rgba::rgb(58, 82, 116);
+        t.text = Rgba::rgb(232, 238, 246);
+        t.text_dim = Rgba::rgb(150, 164, 184);
+        t.board_light = Rgba::rgb(224, 230, 236);
+        t.board_dark = Rgba::rgb(104, 132, 162);
+        t.radius = 6.0;
+        t
+    }
+
+    /// Editable preset slot Custom 2: muted moss with a sage accent.
+    pub fn custom_2() -> Self {
+        let mut t = Self::royal_black();
+        t.name = "Custom 2".into();
+        t.builtin = false;
+        t.bg = Rgba::rgb(10, 16, 12);
+        t.surface = Rgba::rgb(20, 30, 24);
+        t.glass_tint = Rgba::rgb(26, 40, 32);
+        t.glass_border = Rgba::from_rgba(224, 238, 226, 28);
+        t.accent = Rgba::rgb(124, 160, 118);
+        t.accent_highlight = Rgba::rgb(184, 212, 174);
+        t.accent_deep = Rgba::rgb(68, 96, 66);
+        t.text = Rgba::rgb(232, 240, 228);
+        t.text_dim = Rgba::rgb(154, 174, 152);
+        t.board_light = Rgba::rgb(228, 236, 220);
+        t.board_dark = Rgba::rgb(110, 144, 104);
+        t.radius = 8.0;
+        t
+    }
+
+    /// Reset a theme index to its shipped slot defaults, keeping a custom
+    /// name when the theme is an extra user slot.
+    pub fn reset_slot(index: usize, current_name: &str) -> Self {
+        let mut t = match index {
+            0 => Self::royal_black(),
+            1 => Self::wood(),
+            2 => Self::custom_1(),
+            3 => Self::custom_2(),
+            _ => {
+                let mut t = Self::royal_black();
+                t.name = current_name.to_string();
+                t.builtin = false;
+                t
+            }
+        };
+        if index >= 4 {
+            t.name = current_name.to_string();
+            t.builtin = false;
+        }
+        t
+    }
+
     /// This theme with a board palette applied over its square tokens.
     pub fn with_board_skin(mut self, skin: BoardSkin) -> Self {
         if let Some((light, dark)) = skin.squares() {
@@ -292,8 +344,12 @@ impl Theme {
         if !(0.0..=1.0).contains(&self.glass_strength) {
             return Err("Glass intensity must be between 0 and 1".into());
         }
-        if !(0.0..=8.0).contains(&self.radius) {
-            return Err("Corner roundness must be between 0 and 8".into());
+        const RADIUS_SCALE: [f32; 5] = [0.0, 2.0, 4.0, 6.0, 8.0];
+        if !RADIUS_SCALE
+            .iter()
+            .any(|step| (self.radius - step).abs() < 0.01)
+        {
+            return Err("Corner roundness must be one of 0, 2, 4, 6 or 8".into());
         }
         if self.bg.is_near_white() {
             return Err("Background colour must not be pure white".into());
@@ -312,7 +368,12 @@ pub struct ThemeStore {
 impl ThemeStore {
     pub fn new() -> Self {
         Self {
-            themes: vec![Theme::royal_black(), Theme::wood()],
+            themes: vec![
+                Theme::royal_black(),
+                Theme::wood(),
+                Theme::custom_1(),
+                Theme::custom_2(),
+            ],
             active: 0,
         }
     }
@@ -390,7 +451,9 @@ mod tests {
     #[test]
     fn every_preset_passes_validation_and_design_limits() {
         let store = super::ThemeStore::new();
-        assert_eq!(store.themes.len(), 2);
+        assert_eq!(store.themes.len(), 4);
+        let names: Vec<&str> = store.themes.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, vec!["Royal Black", "Wood", "Custom 1", "Custom 2"]);
         for t in &store.themes {
             t.validate()
                 .unwrap_or_else(|e| panic!("{} failed validation: {e}", t.name));
@@ -405,8 +468,10 @@ mod tests {
                 t.name
             );
             assert!(
-                (0.0..=8.0).contains(&t.radius),
-                "{} radius outside scale",
+                [0.0, 2.0, 4.0, 6.0, 8.0]
+                    .iter()
+                    .any(|step| (t.radius - step).abs() < 0.01),
+                "{} radius outside token scale",
                 t.name
             );
             let mut tokens: Vec<(&str, super::Rgba)> = vec![
@@ -445,6 +510,34 @@ mod tests {
             assert!(contrast(mistake, t.surface.0[..3].try_into().unwrap()) >= 4.5);
             assert!(contrast(mistake, [12, 12, 12]) >= 4.5);
         }
+    }
+
+    #[test]
+    fn white_background_and_off_scale_radius_are_refused() {
+        let mut t = super::Theme::custom_1();
+        t.bg = super::Rgba::rgb(255, 255, 255);
+        assert!(t.validate().unwrap_err().contains("white"));
+        let mut t = super::Theme::custom_1();
+        t.radius = 3.0;
+        assert!(t.validate().is_err());
+        let mut t = super::Theme::royal_black();
+        t.bg = super::Rgba::rgb(250, 250, 250);
+        assert!(t.validate().is_err());
+    }
+
+    #[test]
+    fn theme_json_round_trips_and_slots_reset() {
+        let t = super::Theme::custom_2();
+        let json = serde_json::to_string(&t).unwrap();
+        let back: super::Theme = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, t);
+        assert_eq!(super::Theme::reset_slot(0, "x").name, "Royal Black");
+        assert_eq!(super::Theme::reset_slot(1, "x").name, "Wood");
+        assert_eq!(super::Theme::reset_slot(2, "x").name, "Custom 1");
+        assert_eq!(super::Theme::reset_slot(3, "x").name, "Custom 2");
+        let extra = super::Theme::reset_slot(7, "My theme");
+        assert_eq!(extra.name, "My theme");
+        assert!(!extra.builtin);
     }
 
     #[test]

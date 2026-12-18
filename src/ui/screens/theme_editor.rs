@@ -10,7 +10,7 @@ use crate::app::shell::page_header;
 use crate::app::{App, Route};
 use crate::assets::fonts;
 use crate::assets::pieces::PieceArt;
-use crate::theme::{Class, Rgba, Theme, ThemeStore};
+use crate::theme::{BoardSkin, Class, Rgba, Theme, ThemeStore};
 use crate::ui::widgets::{self, ButtonKind};
 
 #[derive(Default)]
@@ -26,6 +26,10 @@ pub struct EditorState {
     /// Off-thread JSON export/import work plus its visible loading label.
     export_job: Option<crate::jobs::Job<Result<String, String>>>,
     import_job: Option<crate::jobs::Job<Result<Theme, String>>>,
+    save_file_job: Option<crate::jobs::Job<Result<String, String>>>,
+    load_file_job: Option<crate::jobs::Job<Result<String, String>>>,
+    /// Artwork revision currently loaded into the preview texture cache.
+    pieces_rev: Option<u64>,
     pub busy: Option<&'static str>,
 }
 
@@ -77,7 +81,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         },
     );
 
-    // Theme selector row.
+    // Theme preset list and file actions.
     widgets::card(ui, &theme, 16.0, |ui| {
         ui.horizontal_wrapped(|ui| {
             let names: Vec<String> = app.themes.themes.iter().map(|t| t.name.clone()).collect();
@@ -91,18 +95,64 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                 &mut active,
             ) {
                 app.themes.set_active(active);
+                state.last_error = None;
+                apply_and_save(app, ui.ctx());
+            }
+            if widgets::button(ui, &theme, "New", ButtonKind::Ghost).clicked() {
+                let mut fresh = Theme::custom_1();
+                let mut n = app.themes.themes.len().saturating_sub(2);
+                loop {
+                    let name = format!("New theme {n}");
+                    if app.themes.themes.iter().all(|t| t.name != name) {
+                        fresh.name = name;
+                        break;
+                    }
+                    n += 1;
+                }
+                fresh.builtin = false;
+                app.themes.themes.push(fresh);
+                app.themes.active = app.themes.themes.len() - 1;
+                state.last_error = None;
                 apply_and_save(app, ui.ctx());
             }
         });
         ui.add_space(8.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
+            if widgets::button(ui, &theme, "Save", ButtonKind::Primary).clicked() {
+                let current = app.themes.current().clone();
+                match current.validate() {
+                    Ok(()) => {
+                        apply_and_save(app, ui.ctx());
+                        app.toast("Theme saved", false);
+                        state.last_error = None;
+                    }
+                    Err(e) => state.last_error = Some(e),
+                }
+            }
             if widgets::button(ui, &theme, "Duplicate", ButtonKind::Secondary).clicked() {
                 let mut copy = app.themes.current().clone();
-                copy.name = format!("{} copy", copy.name);
+                let base = format!("{} copy", copy.name);
+                let mut name = base.clone();
+                let mut n = 2;
+                while app.themes.themes.iter().any(|t| t.name == name) {
+                    name = format!("{base} {n}");
+                    n += 1;
+                }
+                copy.name = name;
                 copy.builtin = false;
                 app.themes.themes.push(copy);
                 app.themes.active = app.themes.themes.len() - 1;
+                state.last_error = None;
                 apply_and_save(app, ui.ctx());
+            }
+            if widgets::button(ui, &theme, "Reset", ButtonKind::Secondary).clicked() {
+                let idx = app.themes.active;
+                let name = app.themes.current().name.clone();
+                app.themes.themes[idx] = Theme::reset_slot(idx, &name);
+                state.rename_buffer = None;
+                state.last_error = None;
+                apply_and_save(app, ui.ctx());
+                app.toast("Theme reset to defaults", false);
             }
             if widgets::button(ui, &theme, "Rename", ButtonKind::Ghost).clicked() {
                 state.rename_buffer = Some(app.themes.current().name.clone());
@@ -129,9 +179,17 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                     if app.themes.active < 2 {
                         app.toast("Shipped presets cannot be renamed. Duplicate first", true);
                     } else {
-                        let t = &mut app.themes.themes[app.themes.active];
-                        t.name = buf.trim().to_string();
-                        apply_and_save(app, ui.ctx());
+                        let mut candidate = app.themes.current().clone();
+                        candidate.name = buf.trim().to_string();
+                        match candidate.validate() {
+                            Ok(()) => {
+                                let idx = app.themes.active;
+                                app.themes.themes[idx] = candidate;
+                                apply_and_save(app, ui.ctx());
+                                state.last_error = None;
+                            }
+                            Err(e) => state.last_error = Some(e),
+                        }
                     }
                     state.rename_buffer = None;
                 }
@@ -189,27 +247,39 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                             );
                             ui.horizontal(|ui| {
                                 if ui.color_edit_button_srgba(&mut c).changed() {
-                                    let mut next = from_color32(c);
-                                    if label == "Background" {
-                                        next = next.clamped_background();
-                                    }
-                                    *token = next;
-                                    dirty = true;
-                                }
-                                let mut hex = token.to_hex();
-                                if let Some(v) = hex_field(ui, &theme, &hex) {
-                                    if let Some(parsed) = Rgba::from_hex(&v) {
-                                        let next = if label == "Background" {
-                                            parsed.clamped_background()
-                                        } else {
-                                            parsed
-                                        };
+                                    let next = from_color32(c);
+                                    if label == "Background" && next.is_near_white() {
+                                        state.last_error = Some(
+                                            "Background colour must not be pure white".into(),
+                                        );
+                                    } else {
                                         *token = next;
                                         dirty = true;
+                                        state.last_error = None;
                                     }
-                                    hex = v;
                                 }
-                                let _ = hex;
+                                let hex = token.to_hex();
+                                if let Some(v) = hex_field(ui, &theme, &hex) {
+                                    match Rgba::from_hex(&v) {
+                                        Some(parsed)
+                                            if label == "Background"
+                                                && parsed.is_near_white() =>
+                                        {
+                                            state.last_error = Some(
+                                                "Background colour must not be pure white".into(),
+                                            );
+                                        }
+                                        Some(parsed) => {
+                                            *token = parsed;
+                                            dirty = true;
+                                            state.last_error = None;
+                                        }
+                                        None => {
+                                            state.last_error =
+                                                Some("Enter a 6 or 8 digit hex colour".into());
+                                        }
+                                    }
+                                }
                             });
                             ui.end_row();
                         }
@@ -270,12 +340,78 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                     .add(egui::Slider::new(&mut edited.radius, 0.0..=8.0).step_by(2.0).text("pt"))
                     .changed()
                 {
+                    edited.radius = (edited.radius / 2.0).round() * 2.0;
                     dirty = true;
+                }
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new("Token scale: 0, 2, 4, 6 or 8 pt.")
+                        .font(FontId::proportional(10.5))
+                        .color(theme.text_dim.c()),
+                );
+                ui.add_space(10.0);
+                widgets::divider(ui, &theme);
+                ui.add_space(10.0);
+                ui.label(
+                    RichText::new("Piece set")
+                        .font(FontId::proportional(12.0))
+                        .color(theme.text_dim.c()),
+                );
+                let mut use_imported = app.pieces_use_imported;
+                egui::ComboBox::from_id_salt("editor-piece-set")
+                    .selected_text(if app.pieces_use_imported {
+                        "Imported"
+                    } else {
+                        "Cburnett (bundled)"
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut use_imported, false, "Cburnett (bundled)");
+                        ui.selectable_value(&mut use_imported, true, "Imported");
+                    });
+                if use_imported != app.pieces_use_imported {
+                    if use_imported && app.pieces_custom.is_none() {
+                        state.last_error = Some(
+                            "No imported piece set is stored. Import one in Settings > Board."
+                                .into(),
+                        );
+                    } else {
+                        app.pieces_use_imported = use_imported;
+                        app.pieces_revision = app.pieces_revision.wrapping_add(1);
+                        let profile = app.active_profile;
+                        app.persist_setting(
+                            profile,
+                            "pieces.use_imported",
+                            if use_imported { "1" } else { "0" },
+                        );
+                        state.last_error = None;
+                    }
+                }
+                ui.add_space(8.0);
+                ui.label(
+                    RichText::new("Board texture")
+                        .font(FontId::proportional(12.0))
+                        .color(theme.text_dim.c()),
+                );
+                let mut skin_idx = BoardSkin::ALL
+                    .iter()
+                    .position(|s| *s == app.board_skin)
+                    .unwrap_or(0);
+                egui::ComboBox::from_id_salt("editor-board-texture")
+                    .selected_text(app.board_skin.label())
+                    .show_ui(ui, |ui| {
+                        for (i, skin) in BoardSkin::ALL.iter().enumerate() {
+                            ui.selectable_value(&mut skin_idx, i, skin.label());
+                        }
+                    });
+                if BoardSkin::ALL[skin_idx] != app.board_skin {
+                    app.board_skin = BoardSkin::ALL[skin_idx];
+                    let profile = app.active_profile;
+                    app.persist_setting(profile, "board.skin", app.board_skin.key());
                 }
                 ui.add_space(10.0);
                 ui.label(
                     RichText::new(
-                        "The board below is the live board widget, drawing the bundled Cburnett pieces with this theme's tokens.",
+                        "The board below is the live board widget, using this theme, the chosen piece set and the selected board texture.",
                     )
                     .font(FontId::proportional(11.0))
                     .color(theme.text_dim.c()),
@@ -287,13 +423,20 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
 
         ui.vertical(|ui| {
             ui.set_width(preview_w);
-            preview(&edited, &mut state.pieces, ui);
+            let preview_theme = edited.clone().with_board_skin(app.board_skin);
+            if state.pieces_rev != Some(app.pieces_revision) {
+                state.pieces.set_sources(app.piece_sources());
+                state.pieces_rev = Some(app.pieces_revision);
+            }
+            preview(&preview_theme, &mut state.pieces, ui);
         });
     });
 
     if dirty {
         let idx = app.themes.active;
-        if idx < 2 {
+        if let Err(e) = edited.validate() {
+            state.last_error = Some(e);
+        } else if idx < 2 {
             // Editing a shipped preset forks it, so presets stay pristine.
             let mut fork = edited.clone();
             fork.name = format!("{} custom", fork.name);
@@ -331,10 +474,37 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                     fonts::mono(11.0),
                     width,
                 );
-                ui.horizontal(|ui| {
-                    if widgets::button(ui, &theme, "Copy", ButtonKind::Primary).clicked() {
+                ui.horizontal_wrapped(|ui| {
+                    if widgets::button(ui, &theme, "Copy", ButtonKind::Secondary).clicked() {
                         ui.ctx().copy_text(state.export_text.clone());
                         app.toast("Theme JSON copied", false);
+                    }
+                    if widgets::button(ui, &theme, "Save .json file…", ButtonKind::Primary)
+                        .clicked()
+                    {
+                        let suggested = format!(
+                            "{}.json",
+                            app.themes
+                                .current()
+                                .name
+                                .to_lowercase()
+                                .replace(|c: char| !c.is_ascii_alphanumeric(), "-")
+                        );
+                        if let Some(path) = rfd::FileDialog::new()
+                            .set_title("Save theme JSON")
+                            .add_filter("Theme JSON", &["json"])
+                            .set_file_name(&suggested)
+                            .save_file()
+                        {
+                            let text = state.export_text.clone();
+                            state.busy = Some("Saving theme JSON…");
+                            state.save_file_job = Some(app.io_job(move || {
+                                std::fs::write(&path, text).map_err(|e| {
+                                    format!("Could not write {}: {e}", path.display())
+                                })?;
+                                Ok(format!("Saved {}", path.display()))
+                            }));
+                        }
                     }
                 });
             });
@@ -360,7 +530,22 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                 ui.add_space(6.0);
                 let width = ui.available_width();
                 widgets::text_area(ui, &theme, &mut import, 14, fonts::mono(11.0), width);
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
+                    if widgets::button(ui, &theme, "Load .json file…", ButtonKind::Secondary)
+                        .clicked()
+                    {
+                        if let Some(path) = rfd::FileDialog::new()
+                            .set_title("Open theme JSON")
+                            .add_filter("Theme JSON", &["json"])
+                            .pick_file()
+                        {
+                            state.busy = Some("Reading theme JSON…");
+                            state.load_file_job = Some(app.io_job(move || {
+                                std::fs::read_to_string(&path)
+                                    .map_err(|e| format!("Could not read {}: {e}", path.display()))
+                            }));
+                        }
+                    }
                     if widgets::button(ui, &theme, "Validate and import", ButtonKind::Primary)
                         .clicked()
                     {
@@ -403,10 +588,50 @@ fn preview(theme: &Theme, pieces: &mut PieceArt, ui: &mut egui::Ui) {
                 .color(theme.text_dim.c()),
         );
         ui.add_space(12.0);
-        ui.horizontal(|ui| {
-            let _ = widgets::button(ui, theme, "Primary", ButtonKind::Primary);
-            let _ = widgets::button(ui, theme, "Secondary", ButtonKind::Secondary);
-        });
+        ui.label(
+            RichText::new("Button states · normal / hover / pressed")
+                .font(FontId::proportional(10.5))
+                .color(theme.text_dim.c()),
+        );
+        ui.add_space(6.0);
+        egui::Grid::new("button-state-preview")
+            .num_columns(4)
+            .spacing(vec2(8.0, 6.0))
+            .show(ui, |ui| {
+                ui.label(RichText::new("").font(FontId::proportional(10.0)));
+                for state in [
+                    widgets::ButtonVisualState::Normal,
+                    widgets::ButtonVisualState::Hover,
+                    widgets::ButtonVisualState::Pressed,
+                ] {
+                    ui.label(
+                        RichText::new(format!("{state:?}"))
+                            .font(FontId::proportional(10.0))
+                            .color(theme.text_dim.c()),
+                    );
+                }
+                ui.end_row();
+                for (label, kind) in [
+                    ("Primary", ButtonKind::Primary),
+                    ("Secondary", ButtonKind::Secondary),
+                    ("Ghost", ButtonKind::Ghost),
+                    ("Danger", ButtonKind::Danger),
+                ] {
+                    ui.label(
+                        RichText::new(label)
+                            .font(FontId::proportional(10.5))
+                            .color(theme.text_dim.c()),
+                    );
+                    for state in [
+                        widgets::ButtonVisualState::Normal,
+                        widgets::ButtonVisualState::Hover,
+                        widgets::ButtonVisualState::Pressed,
+                    ] {
+                        let _ = widgets::button_preview(ui, theme, label, kind, state);
+                    }
+                    ui.end_row();
+                }
+            });
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             widgets::chip(ui, theme, "Best", theme.class_color(Class::Best));
@@ -467,6 +692,30 @@ fn pump_editor_jobs(app: &mut App, state: &mut EditorState, ctx: &egui::Context)
             Ok(text) => {
                 state.export_text = text;
                 state.export_open = true;
+            }
+            Err(e) => state.last_error = Some(e),
+        }
+    }
+    if let Some(job) = state.save_file_job.as_mut()
+        && let Some(result) = job.poll()
+    {
+        state.save_file_job = None;
+        state.busy = None;
+        match result {
+            Ok(path) => app.toast(path, false),
+            Err(e) => state.last_error = Some(e),
+        }
+    }
+    if let Some(job) = state.load_file_job.as_mut()
+        && let Some(result) = job.poll()
+    {
+        state.load_file_job = None;
+        state.busy = None;
+        match result {
+            Ok(text) => {
+                state.import_text = text;
+                state.import_open = true;
+                state.last_error = None;
             }
             Err(e) => state.last_error = Some(e),
         }

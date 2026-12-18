@@ -819,7 +819,7 @@ fn appearance(app: &mut App, ui: &mut egui::Ui) {
         }
         ui.add_space(12.0);
         ui.label(
-            RichText::new("Royal Black is the default. Wood shares the same gameplay implementation with different tokens.")
+            RichText::new("Royal Black is the default. Wood and the Custom 1 and Custom 2 slots share the same gameplay implementation with different tokens.")
                 .font(FontId::proportional(11.5))
                 .color(theme.text_dim.c()),
         );

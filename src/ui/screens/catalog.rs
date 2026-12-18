@@ -213,7 +213,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         }
     }
     if state.pieces_rev != Some(app.pieces_revision) {
-        state.pieces.set_sources(app.pieces_custom.clone());
+        state.pieces.set_sources(app.piece_sources());
         state.pieces_rev = Some(app.pieces_revision);
     }
 
