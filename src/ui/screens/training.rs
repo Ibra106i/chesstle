@@ -222,6 +222,10 @@ pub struct TrainingUi {
     mode_idx: usize,
     timer_on: bool,
     timer_secs: f32,
+    /// One line chosen from the Today plan, or every line when `None`.
+    focus_line: Option<i64>,
+    /// Start the session as soon as the repertoire lines have loaded.
+    pending_start: bool,
     session: Option<TrainerSession>,
     stored_cards: HashMap<i64, SrsCard>,
     hint_shown: bool,
@@ -291,6 +295,8 @@ impl Default for TrainingUi {
             mode_idx: 0,
             timer_on: false,
             timer_secs: 60.0,
+            focus_line: None,
+            pending_start: false,
             session: None,
             stored_cards: HashMap::new(),
             hint_shown: false,
@@ -1198,11 +1204,22 @@ fn submit_trainer_move(app: &mut App, state: &mut TrainingUi, uci: &str, now: i6
 }
 
 fn start_session(app: &mut App, state: &mut TrainingUi, now: i64) {
-    if state.lines.is_empty() {
+    let source: Vec<RepertoireLine> = match state.focus_line {
+        Some(id) => state
+            .lines
+            .iter()
+            .filter(|line| line.id == id)
+            .cloned()
+            .collect(),
+        None => state.lines.clone(),
+    };
+    if source.is_empty() {
         state.notice = Some(("Build a repertoire before starting a drill.".into(), false));
+        state.pending_start = false;
+        state.focus_line = None;
         return;
     }
-    let lines = trainer_lines(&state.lines);
+    let lines = trainer_lines(&source);
     let mode = TrainerMode::ALL[state.mode_idx.min(TrainerMode::ALL.len() - 1)];
     let timer = if state.timer_on {
         Some(state.timer_secs.round() as u64)
@@ -1217,6 +1234,8 @@ fn start_session(app: &mut App, state: &mut TrainingUi, now: i64) {
     state.tick_accum = 0.0;
     state.last_frame_secs = None;
     state.preview_line = None;
+    state.pending_start = false;
+    state.focus_line = None;
     // Starting a new game clears the engine's pending work; requeue any
     // background evaluation it would otherwise drop.
     state.cancel_background_searches(app);
@@ -1458,6 +1477,17 @@ pub fn open_opening_search(app: &mut App, name: &str) {
     state.tab = 0;
     state.workspace = Workspace::Explore;
     state.family_search = name.to_string();
+    app.training = Some(state);
+}
+
+/// Start a Training drill on one repertoire line from the Today plan.
+pub fn open_repertoire_line(app: &mut App, line_id: i64) {
+    let mut state = app.training.take().unwrap_or_default();
+    state.tab = 0;
+    state.workspace = Workspace::Train;
+    state.focus_line = Some(line_id);
+    state.pending_start = true;
+    state.reload_lines = true;
     app.training = Some(state);
 }
 
@@ -1814,6 +1844,9 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     state.poll_jobs(app, now);
     state.ensure_explorer(app);
     state.poll_jobs(app, now);
+    if state.pending_start && state.lines_job.is_none() && !state.reload_lines {
+        start_session(app, &mut state, now);
+    }
     state.tick_timer(app, ui.ctx(), now);
     state.pump_engine(app, now);
 

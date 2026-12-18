@@ -897,3 +897,22 @@ plan panel was checked through code and headless tests rather than a visual
 review. The model lines are short teaching continuations, not full annotated
 master games, and the engine score is a short fixed-depth review rather than a
 deep analysis.
+
+## Step 12 audit: Today daily plan (F48)
+
+Date: 2026-12-18. The Home dashboard now opens with a Today panel that builds
+a daily session from capped due SRS items, the next pathway nodes, a puzzle
+set on the weakest theme and one unreviewed game. The pure builder lives in
+`src/learn/today.rs`; persistence, sync and the SRS updates live in
+`src/data/today.rs`; the panel and action routing live in
+`src/ui/screens/home.rs`.
+
+| Feature | Status | Evidence |
+|---|---|---|
+| F48 Today daily plan | DONE | `TimeBox` offers 10, 20 and 40 minutes with caps reviews/pathway/puzzles/game of 2/1/3/1, 4/2/6/1 and 8/3/10/1; `build_plan` fills due lessons, repertoire lines and mistake puzzles under one shared review cap (in that order), non-locked non-skipped pathway nodes, a puzzle set keyed `puzzles:{weakest\|mixed}` (up to 10 steps) and one unreviewed game. Changing the time box carries completed items by key. The plan snapshot is stored per profile in setting `today.plan` tagged with its day (stale days are ignored), `today_days` and `today_progress` hold the streak and per-module aggregates, and `today_streak` counts consecutive days with at least one completed item (ending yesterday when today is untouched). Finishing an item is idempotent and advances the affected lesson, repertoire line or mistake SRS schedule through the shared SM-2 module; `sync_today_plan` completes items already finished elsewhere (lesson completed, repertoire/mistake not due, puzzle attempts today, reviewed game). Home renders the Today card first with the streak chip, time-box buttons, progress bar, module rows and item rows (Start, Start set, Mark done), and each action routes to its real screen (Lesson Player, Training line drill, mistake session, theme puzzle set, Endgames, opening search, Puzzles or Game Review). The old hero band and quick-action row were removed. 12 unit tests cover time-box caps, carry-over, weakest theme, puzzle steps, empty plan, persistence, profile isolation, streak chains and the SRS sync; 5 Home tests cover loading, empty-plan drawing, stale marking on return, action routing and time-box persistence. `cargo test --bin chess-trainer` reports 631 passed, 0 failed, 0 ignored; clippy `-D warnings`, `cargo fmt --check` and `python3 scripts/design_lint.py` are clean. |
+
+Limits: no `design/` reference image exists for the Home screen, so the layout
+was checked through code and headless tests rather than a visual review. The
+Today panel uses an in-memory database in the screen tests; the file-backed
+worker path is covered by the shared worker-job tests and the `today_idle`
+perf scenario. Streaks are stored in UTC day strings from `format_date`.

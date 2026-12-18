@@ -30,6 +30,7 @@ const HEIGHT: f32 = 1080.0;
 
 const DEFAULT_SCENARIOS: &[&str] = &[
     "home_idle",
+    "today_idle",
     "live_idle",
     "drag_piece",
     "review_hold_right",
@@ -82,6 +83,7 @@ fn run(out_path: std::ffi::OsString) -> anyhow::Result<()> {
         }
         let result = match name.as_str() {
             "home_idle" => scenario_home(&ctx, &mut app, frames),
+            "today_idle" => scenario_today(&ctx, &mut app, frames),
             "live_idle" => scenario_live(&ctx, &mut app, frames),
             "drag_piece" => scenario_drag(&ctx, &mut app, frames),
             "review_hold_right" => scenario_review_hold(&ctx, &mut app),
@@ -335,6 +337,35 @@ fn scenario_home(
     app.route = Route::Home;
     let start = clock_origin();
     for _ in 0..30 {
+        frame(ctx, app, advance_clock(start), Vec::new());
+    }
+    reset_tracker(app);
+    for _ in 0..=frames {
+        frame(ctx, app, advance_clock(start), Vec::new());
+    }
+    Ok(measure(app))
+}
+
+fn scenario_today(
+    ctx: &egui::Context,
+    app: &mut App,
+    frames: usize,
+) -> anyhow::Result<crate::perf::FrameSummary> {
+    app.route = Route::Home;
+    app.today_ui = crate::ui::screens::home::TodayUi::default();
+    let start = clock_origin();
+    let from = Instant::now();
+    loop {
+        frame(ctx, app, advance_clock(start), Vec::new());
+        if app.today_ui.perf_ready() && app.today_ui.plan.is_some() {
+            break;
+        }
+        if from.elapsed() > Duration::from_secs(30) {
+            anyhow::bail!("today plan did not finish loading within 30 s");
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    for _ in 0..20 {
         frame(ctx, app, advance_clock(start), Vec::new());
     }
     reset_tracker(app);

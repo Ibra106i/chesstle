@@ -26,6 +26,7 @@ pub mod ladder;
 pub mod library;
 pub mod mistakes;
 pub mod ratings;
+pub mod today;
 pub mod vision;
 
 pub use ratings::RatingCurve;

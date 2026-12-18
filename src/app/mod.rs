@@ -506,6 +506,8 @@ pub struct App {
     pub engine_update: crate::engine::update::EngineUpdateUi,
     /// Endgame drill state (Training > Endgames).
     pub endgames: crate::ui::screens::training::EndgamesUi,
+    /// Today plan state on the Home dashboard.
+    pub today_ui: crate::ui::screens::home::TodayUi,
     /// The database file, so the sync worker can open its own connection.
     pub db_path: PathBuf,
     /// Interface context, used by worker completions to request a repaint.
@@ -662,6 +664,7 @@ impl App {
             syzygy: crate::learn::syzygy::SyzygyUi::default(),
             engine_update: crate::engine::update::EngineUpdateUi::default(),
             endgames: crate::ui::screens::training::EndgamesUi::default(),
+            today_ui: crate::ui::screens::home::TodayUi::default(),
             sync_job: None,
             db_path: db_path.clone(),
             ctx: egui_ctx.clone(),
@@ -1336,6 +1339,11 @@ impl App {
     }
 
     pub fn navigate(&mut self, route: Route, ctx: &egui::Context) {
+        // Coming back to Home re-reads the Today plan, because a lesson,
+        // puzzle set or game review may have advanced an SRS schedule.
+        if route != self.route && route == Route::Home {
+            self.today_ui.invalidate();
+        }
         // A review pass owns the coach engine. Leaving the screen releases it
         // rather than leaving a search running with nobody reading the result.
         if route != self.route
@@ -1474,6 +1482,7 @@ impl App {
         self.creator_events.clear();
         self.syzygy = crate::learn::syzygy::SyzygyUi::default();
         self.endgames = crate::ui::screens::training::EndgamesUi::default();
+        self.today_ui = crate::ui::screens::home::TodayUi::default();
         // A batch belongs to the profile that built it.
         self.engine.stop(EngineRole::Coach);
         self.queue_reset_epoch();
@@ -2327,6 +2336,7 @@ pub(crate) mod test_support {
             syzygy: crate::learn::syzygy::SyzygyUi::default(),
             engine_update: crate::engine::update::EngineUpdateUi::default(),
             endgames: crate::ui::screens::training::EndgamesUi::default(),
+            today_ui: crate::ui::screens::home::TodayUi::default(),
             sync_job: None,
             db_path: PathBuf::from(":memory:"),
             ctx: egui::Context::default(),

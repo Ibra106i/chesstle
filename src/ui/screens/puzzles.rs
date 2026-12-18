@@ -134,6 +134,7 @@ pub struct PuzzlesUi {
     mistake_source: Option<MistakeSource>,
     mistake_note: Option<String>,
     request_mistakes: Option<Option<String>>,
+    request_mistake_single: Option<i64>,
 
     data_job: Option<Job<Result<BankData, String>>>,
     next_job: Option<Job<Result<Option<Box<PuzzlePlay>>, String>>>,
@@ -187,6 +188,7 @@ impl Default for PuzzlesUi {
             mistake_source: None,
             mistake_note: None,
             request_mistakes: None,
+            request_mistake_single: None,
             data_job: None,
             next_job: None,
             mistake_job: None,
@@ -218,6 +220,12 @@ impl PuzzlesUi {
     /// Queue a mistake session filtered by one theme (Pathway Map node).
     pub fn request_mistake_theme(&mut self, theme: Option<String>) {
         self.request_mistakes = Some(theme);
+    }
+
+    /// Queue a mistake session for one specific puzzle (Today plan item).
+    pub fn request_mistake_puzzle(&mut self, puzzle_id: i64) {
+        self.request_mistake_single = Some(puzzle_id);
+        self.request_mistakes = Some(None);
     }
 
     /// Drop cached totals so the next visit reloads them (after a pack import
@@ -579,7 +587,7 @@ impl PuzzlesUi {
         }
     }
 
-    fn begin_mistake(&mut self, app: &mut App, theme: Option<String>) {
+    fn begin_mistake(&mut self, app: &mut App, theme: Option<String>, only: Option<i64>) {
         if self.mistake_job.is_some() {
             return;
         }
@@ -614,6 +622,9 @@ impl PuzzlesUi {
                 })
                 .collect();
             queue.sort_by_key(|p| !due_ids.contains(&p.id));
+            if let Some(id) = only {
+                queue.retain(|p| p.id == id);
+            }
             if queue.is_empty() {
                 return Ok(MistakeStep {
                     queue,
@@ -969,11 +980,12 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
             state.feedback =
                 Some("No reviewed problem moves to practise yet. Review a game first.".into());
         } else {
-            state.begin_mistake(app, None);
+            state.begin_mistake(app, None, None);
         }
     }
     if let Some(theme_filter) = state.request_mistakes.take() {
-        state.begin_mistake(app, theme_filter);
+        let only = state.request_mistake_single.take();
+        state.begin_mistake(app, theme_filter, only);
     }
 
     state.ensure_data(app);

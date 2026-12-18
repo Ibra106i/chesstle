@@ -207,8 +207,15 @@ Verification evidence is in the Step 11 section of `docs/AUDIT.md` and
   matching puzzles and openings, and Pathway middlegame nodes open the real
   lessons; evidence in the Step 12 F44 section of `docs/AUDIT.md` and D112.
 
-Remaining Step 12 items: F48 Today screen, F49 starter content pack,
-release CI artefacts and the final F1 to F55 regression table.
+- F48 Today daily plan: the Home dashboard opens with Today, building a daily
+  session from capped due SRS items, next pathway nodes, a puzzle set on the
+  weakest theme and one unreviewed game in 10, 20 or 40 minute boxes, with
+  streak, per-module progress and idempotent SRS updates on completion; every
+  action routes to its real screen. Evidence in the Step 12 F48 section of
+  `docs/AUDIT.md` and D113.
+
+Remaining Step 12 items: F49 starter content pack, release CI artefacts and
+the final F1 to F55 regression table.
 
 ## Phase 3 rules
 
