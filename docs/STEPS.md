@@ -197,8 +197,11 @@ Verification evidence is in the Step 11 section of `docs/AUDIT.md` and
   screen, typed SAN/UCI entry on Live Game, the free review board and
   Endgames, and a table-vs-handler drift test; evidence in the Step 12 F37
   section of `docs/AUDIT.md` and D110.
+- F38 engine version display and opt-in update: release check, checksum-verified
+  download, staged install and rollback, with NOT VERIFIED on network/digest
+  failures; evidence in the Step 12 F38 section of `docs/AUDIT.md` and D111.
 
-Remaining Step 12 items: F38 engine version check, F44 middlegame curriculum,
+Remaining Step 12 items: F44 middlegame curriculum,
 F48 Today screen, F49 starter content pack, release CI artefacts and the final
 F1 to F55 regression table.
 

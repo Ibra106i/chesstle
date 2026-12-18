@@ -527,6 +527,16 @@ fn general(app: &mut App, ui: &mut egui::Ui) {
 
 fn engine(app: &mut App, ui: &mut egui::Ui) {
     let theme = app.theme().clone();
+    let mut upd = std::mem::take(&mut app.engine_update);
+    upd.poll(app);
+    let current_info = app.engine.engine_info().cloned();
+    let current_version = current_info
+        .as_ref()
+        .map(|info| info.name_and_version().1)
+        .unwrap_or_default();
+    let mut check_clicked = false;
+    let mut download_clicked = false;
+    let mut rollback_clicked = false;
 
     widgets::card(ui, &theme, 20.0, |ui| {
         widgets::section_label(ui, &theme, "Stockfish");
@@ -551,6 +561,19 @@ fn engine(app: &mut App, ui: &mut egui::Ui) {
                                 app.engine.options().len()
                             ),
                             theme.text_dim.c(),
+                        );
+                        ui.add_space(6.0);
+                        ui.label(
+                            RichText::new("Engine id")
+                                .font(FontId::proportional(11.0))
+                                .color(theme.text_dim.c()),
+                        );
+                        widgets::mono(
+                            ui,
+                            &theme,
+                            &format!("id name {}", info.name),
+                            11.0,
+                            Some(theme.text.c()),
                         );
                         ui.add_space(4.0);
                         ui.label(
@@ -582,6 +605,230 @@ fn engine(app: &mut App, ui: &mut egui::Ui) {
             }
         }
     });
+
+    ui.add_space(widgets::GAP);
+
+    widgets::card(ui, &theme, 20.0, |ui| {
+        widgets::section_label(ui, &theme, "Engine version and updates");
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new(
+                "Engine updates are checked and downloaded only when you press a button. The archive must match the SHA-256 published by the official Stockfish release, and the previous version is kept for rollback.",
+            )
+            .font(FontId::proportional(11.5))
+            .color(theme.text_dim.c()),
+        );
+        ui.add_space(8.0);
+        if let Some(info) = current_info.as_ref() {
+            let (product, version) = info.name_and_version();
+            widgets::chip(
+                ui,
+                &theme,
+                &format!(
+                    "Running: {}",
+                    if version.is_empty() {
+                        product.clone()
+                    } else {
+                        format!("{product} {version}")
+                    }
+                ),
+                theme.text_dim.c(),
+            );
+            ui.add_space(4.0);
+        }
+        if let Some(installed) = upd.installed.as_ref() {
+            widgets::chip(
+                ui,
+                &theme,
+                &format!(
+                    "Installed update: Stockfish {} ({})",
+                    installed.version, installed.tag
+                ),
+                theme.good.c(),
+            );
+            ui.add_space(4.0);
+        }
+        ui.horizontal_wrapped(|ui| {
+            if upd.checking() {
+                widgets::disabled_button(ui, &theme, "Checking…");
+            } else if widgets::button(ui, &theme, "Check for updates", ButtonKind::Secondary)
+                .clicked()
+            {
+                check_clicked = true;
+            }
+            if upd.unavailable {
+                widgets::chip(ui, &theme, "NOT VERIFIED", theme.warn.c());
+            }
+        });
+        ui.add_space(8.0);
+        if let Some(release) = upd.latest.as_ref() {
+            let version = release.version();
+            widgets::section_label(ui, &theme, "Latest official release");
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(format!(
+                    "{} · {} · {}",
+                    release.tag,
+                    if release.name.is_empty() {
+                        "Stockfish"
+                    } else {
+                        release.name.as_str()
+                    },
+                    release.html_url
+                ))
+                .font(FontId::proportional(11.0))
+                .color(theme.text_dim.c()),
+            );
+            ui.add_space(4.0);
+            if current_version.is_empty() {
+                widgets::chip(
+                    ui,
+                    &theme,
+                    &format!("Latest: Stockfish {version}"),
+                    theme.text_dim.c(),
+                );
+            } else if crate::engine::update::is_newer(&version, &current_version) {
+                widgets::chip(
+                    ui,
+                    &theme,
+                    &format!("Update available: Stockfish {version} (running {current_version})"),
+                    theme.accent.c(),
+                );
+            } else if version == current_version {
+                widgets::chip(
+                    ui,
+                    &theme,
+                    &format!("Up to date: Stockfish {version}"),
+                    theme.good.c(),
+                );
+            } else {
+                widgets::chip(
+                    ui,
+                    &theme,
+                    &format!("Running Stockfish {current_version}; release feed has {version}"),
+                    theme.text_dim.c(),
+                );
+            }
+            ui.add_space(8.0);
+            match release.asset_for_platform() {
+                Some(asset) => {
+                    ui.label(
+                        RichText::new(format!("{} · {}", asset.name, format_bytes(asset.size)))
+                            .font(FontId::monospace(10.5))
+                            .color(theme.text_dim.c()),
+                    );
+                    match asset.sha256() {
+                        Ok(hash) => {
+                            widgets::mono(
+                                ui,
+                                &theme,
+                                &format!("sha256:{hash}"),
+                                10.0,
+                                Some(theme.text_dim.c()),
+                            );
+                        }
+                        Err(e) => {
+                            widgets::chip(ui, &theme, "NOT VERIFIED", theme.warn.c());
+                            ui.label(
+                                RichText::new(e)
+                                    .font(FontId::proportional(11.0))
+                                    .color(theme.warn.c()),
+                            );
+                        }
+                    }
+                }
+                None => {
+                    widgets::chip(ui, &theme, "NOT VERIFIED", theme.warn.c());
+                    ui.label(
+                        RichText::new(format!(
+                            "This release has no archive for {}.",
+                            crate::engine::update::platform_asset_name().unwrap_or("this platform")
+                        ))
+                        .font(FontId::proportional(11.0))
+                        .color(theme.warn.c()),
+                    );
+                }
+            }
+            ui.add_space(10.0);
+            if upd.install_job.is_some() {
+                let progress = upd.progress_snapshot();
+                widgets::progress(ui, &theme, progress.fraction(), 8.0);
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(format!(
+                        "{} · {} of {}",
+                        if progress.phase.is_empty() {
+                            "Downloading"
+                        } else {
+                            progress.phase.as_str()
+                        },
+                        format_bytes(progress.bytes_done),
+                        format_bytes(progress.bytes_total),
+                    ))
+                    .font(FontId::proportional(11.0))
+                    .color(theme.text_dim.c()),
+                );
+            } else if upd.rollback_job.is_some() {
+                widgets::disabled_button(ui, &theme, "Restoring previous engine…");
+            } else {
+                let asset_ok = release
+                    .asset_for_platform()
+                    .and_then(|a| a.sha256().ok())
+                    .is_some();
+                let label = format!("Download and install Stockfish {version}");
+                let response = if asset_ok && !upd.checking() {
+                    widgets::button(ui, &theme, &label, ButtonKind::Primary)
+                } else {
+                    widgets::disabled_button(ui, &theme, &label)
+                };
+                if response.clicked() {
+                    download_clicked = true;
+                }
+            }
+        }
+        if upd.previous_available && upd.install_job.is_none() && upd.rollback_job.is_none() {
+            ui.add_space(8.0);
+            if widgets::button(
+                ui,
+                &theme,
+                "Roll back to previous engine",
+                ButtonKind::Secondary,
+            )
+            .clicked()
+            {
+                rollback_clicked = true;
+            }
+        }
+        if let Some(error) = upd.error.as_ref() {
+            ui.add_space(8.0);
+            ui.label(RichText::new(error).font(FontId::proportional(11.5)).color(
+                if error.contains("NOT VERIFIED") {
+                    theme.warn.c()
+                } else {
+                    theme.bad.c()
+                },
+            ));
+        }
+        if let Some(notice) = upd.notice.as_ref() {
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(notice)
+                    .font(FontId::proportional(11.0))
+                    .color(theme.text_dim.c()),
+            );
+        }
+    });
+
+    if check_clicked {
+        upd.start_check(app);
+    }
+    if download_clicked {
+        upd.start_download(app);
+    }
+    if rollback_clicked {
+        upd.start_rollback(app);
+    }
+    app.engine_update = upd;
 
     ui.add_space(widgets::GAP);
 

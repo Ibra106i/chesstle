@@ -864,3 +864,17 @@ drift.
 
 Limits: the visual check is limited to code and headless tests because the
 `design/` reference images are not present in the workspace.
+
+## Step 12 audit: Stockfish version and updates (F38)
+
+Date: 2026-12-18. The engine identity is read from the UCI handshake and shown
+in Settings > Engine as `id name <engine id>`. Updates are opt-in only: no
+network request happens on launch or while the screen is idle.
+
+| Feature | Status | Evidence |
+|---|---|---|
+| F38 engine version display and opt-in update | DONE | `src/engine/update.rs` parses the official GitHub release JSON, selects the archive for the current platform, requires the release `sha256` digest, streams the download, checks SHA-256, extracts the binary (`.tar.gz` with flate2 or `.zip`), stages it and atomically installs under `data_dir()/engine`. The current binary and metadata move to `engine/previous`, so Roll back swaps them back and can be reversed. `engine::discover()` prefers the installed update. Settings > Engine shows `id name`, running version, latest release status, asset size/digest, progress, Check for updates, Download and install, and Roll back. Any network failure or digest mismatch is labelled NOT VERIFIED and leaves the installed engine untouched. Stored reviews keep `reviews.engine_name`/`engine_version` and `StoredReview::engine_label()` is still displayed in Game Review. 7 updater tests cover release parsing, digest rejection, version comparison, checksum mismatch/unavailable status, rollback, and tar/zip extraction. |
+
+Live check: the official endpoint returned tag `sf_19` with asset digest
+`sha256:9defc0d4e55d49c65a6d042f3e571a39fcea499ade6dbe741b53b8c65e03611f`;
+the downloaded archive matched that hash and its layout matched the extractor.

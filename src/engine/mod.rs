@@ -16,6 +16,7 @@ mod manager;
 mod personality;
 mod process;
 mod strength;
+pub mod update;
 mod worker;
 
 pub use book::{BookChoice, OpeningBook, lines_for as book_lines_for};
@@ -268,6 +269,10 @@ pub struct EngineBinary {
 fn bundled_platform_dir() -> Option<&'static str> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("linux", "x86_64") => Some("linux-x86-64"),
+        ("linux", "aarch64") => Some("linux-arm64"),
+        ("macos", "x86_64" | "aarch64") => Some("macos-universal"),
+        ("windows", "x86_64") => Some("windows-x86-64"),
+        ("windows", "aarch64") => Some("windows-arm64"),
         _ => None,
     }
 }
@@ -286,6 +291,12 @@ fn executable_name() -> &'static str {
 /// version, which keeps review results comparable across machines.
 pub fn discover() -> Option<EngineBinary> {
     crate::ui_thread_guard!("engine discovery (fs)");
+    if let Some(path) = update::installed_binary_path() {
+        return Some(EngineBinary {
+            path,
+            bundled: true,
+        });
+    }
     if let Some(platform) = bundled_platform_dir() {
         for base in bundled_roots() {
             let candidate = base.join(platform).join(executable_name());

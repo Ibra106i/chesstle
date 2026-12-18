@@ -502,6 +502,8 @@ pub struct App {
     pub creator_events: Vec<EngineEvent>,
     /// Syzygy tablebase manager state (Settings > Endgames).
     pub syzygy: crate::learn::syzygy::SyzygyUi,
+    /// Stockfish update state (Settings > Engine).
+    pub engine_update: crate::engine::update::EngineUpdateUi,
     /// Endgame drill state (Training > Endgames).
     pub endgames: crate::ui::screens::training::EndgamesUi,
     /// The database file, so the sync worker can open its own connection.
@@ -658,6 +660,7 @@ impl App {
             lesson_events: Vec::new(),
             creator_events: Vec::new(),
             syzygy: crate::learn::syzygy::SyzygyUi::default(),
+            engine_update: crate::engine::update::EngineUpdateUi::default(),
             endgames: crate::ui::screens::training::EndgamesUi::default(),
             sync_job: None,
             db_path: db_path.clone(),
@@ -710,6 +713,25 @@ impl App {
 
     pub fn active_profile(&self) -> Option<&Profile> {
         self.profiles.iter().find(|p| p.id == self.active_profile)
+    }
+
+    /// Stop the engine before a background install or rollback replaces the
+    /// binary on disk. `reload_engine_from_disk` starts it again afterwards.
+    pub(crate) fn stop_engine_for_update(&mut self) {
+        self.engine.shutdown();
+        self.engine_status =
+            EngineStatus::NotFound("Engine paused while updating the Stockfish binary.".into());
+    }
+
+    /// Rediscover and start the engine, used after an update or rollback.
+    pub(crate) fn reload_engine_from_disk(&mut self) {
+        let binary = crate::engine::discover();
+        self.engine.restart(
+            binary.clone(),
+            engine_mode(&self.perf),
+            engine_options(&self.perf),
+        );
+        self.engine_status = describe_engine(binary);
     }
 
     /// Run blocking database work off the interface thread and return a typed
@@ -1872,6 +1894,11 @@ impl App {
             ctx.set_zoom_factor(ppp / native);
         }
         self.poll_engine();
+        {
+            let mut update = std::mem::take(&mut self.engine_update);
+            update.poll(self);
+            self.engine_update = update;
+        }
         self.poll_sync();
         self.pump_queue();
         crate::ui::screens::queue::pump(self);
@@ -2298,6 +2325,7 @@ pub(crate) mod test_support {
             lesson_events: Vec::new(),
             creator_events: Vec::new(),
             syzygy: crate::learn::syzygy::SyzygyUi::default(),
+            engine_update: crate::engine::update::EngineUpdateUi::default(),
             endgames: crate::ui::screens::training::EndgamesUi::default(),
             sync_job: None,
             db_path: PathBuf::from(":memory:"),
