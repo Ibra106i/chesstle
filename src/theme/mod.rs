@@ -93,8 +93,10 @@ pub struct Theme {
     pub secondary_border_hover: Rgba,
     /// 1 px top-edge highlight allowed on raised surfaces and the rail.
     pub top_highlight: Rgba,
-    /// Very faint static diagonal light streak (alpha under 6%).
+    /// Static silvery liquid sheen: soft silver sweep and brighter specular
+    /// ribbon painted over the black canvas.
     pub streak: Rgba,
+    pub sheen_bright: Rgba,
     /// Soft-white active/selected/primary token.
     pub accent: Rgba,
     pub accent_hover: Rgba,
@@ -134,8 +136,8 @@ impl Theme {
         let grey = |v: u8| Rgba::rgb(v, v, v);
         Self {
             name: "Monochrome".into(),
-            bg: Rgba::rgb(0x0A, 0x0A, 0x0B),
-            bg_to: Rgba::rgb(0x1C, 0x1D, 0x20),
+            bg: Rgba::rgb(0x04, 0x04, 0x05),
+            bg_to: Rgba::rgb(0x0D, 0x0E, 0x11),
             surface: Rgba::rgb(0x13, 0x14, 0x16),
             surface_2: Rgba::rgb(0x1A, 0x1B, 0x1E),
             surface_3: Rgba::rgb(0x22, 0x23, 0x27),
@@ -144,7 +146,8 @@ impl Theme {
             secondary_border: Rgba::rgb(0x3A, 0x3B, 0x40),
             secondary_border_hover: Rgba::rgb(0x6A, 0x6B, 0x70),
             top_highlight: Rgba::from_rgba(255, 255, 255, 20),
-            streak: Rgba::from_rgba(230, 230, 235, 11),
+            streak: Rgba::from_rgba(214, 218, 226, 30),
+            sheen_bright: Rgba::from_rgba(240, 243, 248, 48),
             accent: grey(0xE6),
             accent_hover: grey(0xCF),
             accent_highlight: grey(0xF2),
@@ -183,14 +186,14 @@ impl Theme {
         Color32::from_rgb(0x11, 0x11, 0x11)
     }
 
-    /// Paint the single static background: a diagonal gradient from near-black
-    /// top-left to dark grey bottom-right plus one very faint diagonal light
-    /// streak (under 5% white). Built as tiny constant meshes — no animation,
-    /// blur or shadows.
+    /// Paint the single static background: a deep black diagonal with a
+    /// silvery liquid sheen — layered static silver sweeps and one brighter
+    /// specular ribbon. Built as small constant meshes (no texture, no blur,
+    /// no animation), so it costs the same every frame.
     pub fn paint_background(&self, painter: &egui::Painter, rect: egui::Rect) {
         let mid = self.bg.mix(self.bg_to, 0.5);
         let mut mesh = egui::Mesh::default();
-        // TL is the near-black end, BR the dark-grey end; TR and BL are the
+        // TL is the near-black end, BR the dark end; TR and BL are the
         // midpoint, which makes the bilinear interpolation run diagonally.
         mesh.colored_vertex(rect.left_top(), self.bg.c());
         mesh.colored_vertex(rect.right_top(), mid.c());
@@ -200,37 +203,63 @@ impl Theme {
         mesh.add_triangle(2, 1, 3);
         painter.add(egui::Shape::mesh(mesh));
 
-        // One soft static light band at 30 degrees, fading to zero at both
-        // edges. 16 vertices, no texture, no per-frame allocation beyond the
-        // mesh; maximum opacity is under 5%.
-        let angle = 30.0_f32.to_radians();
+        // Liquid silver: broad soft sweep, a soft counter-sweep lower right,
+        // and a narrow bright specular ribbon riding the main diagonal.
+        let angle = 32.0_f32.to_radians();
         let dir = egui::vec2(angle.cos(), angle.sin());
         let perp = egui::vec2(-angle.sin(), angle.cos());
         let centre = rect.center();
         let half_len = rect.size().length();
-        let half_width = (rect.width() * 0.20).max(120.0);
-        let peak = self.streak.0[3] as f32;
-        let mut band = egui::Mesh::default();
-        const STEPS: usize = 8;
-        let mut prev: Option<u32> = None;
-        for i in 0..=STEPS {
-            let t = -1.0 + 2.0 * i as f32 / STEPS as f32;
-            let off = t * half_width;
-            let fall = (-3.2 * t * t).exp();
-            let col = self
-                .streak
-                .with_alpha((peak * fall).round().clamp(0.0, 255.0) as u8);
-            let a = band.vertices.len() as u32;
-            band.colored_vertex(centre + dir * half_len + perp * off, col);
-            let b = band.vertices.len() as u32;
-            band.colored_vertex(centre - dir * half_len + perp * off, col);
-            if let Some(p) = prev {
-                band.add_triangle(p, a, p + 1);
-                band.add_triangle(p + 1, a, b);
+        let height = rect.height();
+        let paint_band = |offset: f32, half_width: f32, colour: Rgba, peak: f32, falloff: f32| {
+            let peak_alpha = colour.0[3] as f32 * peak;
+            let mut band = egui::Mesh::default();
+            const STEPS: usize = 10;
+            let mut prev: Option<u32> = None;
+            for i in 0..=STEPS {
+                let t = -1.0 + 2.0 * i as f32 / STEPS as f32;
+                let off = offset + t * half_width;
+                let fall = (-falloff * t * t).exp();
+                let col = colour.with_alpha((peak_alpha * fall).round().clamp(0.0, 255.0) as u8);
+                let a = band.vertices.len() as u32;
+                band.colored_vertex(centre + dir * half_len + perp * off, col);
+                let b = band.vertices.len() as u32;
+                band.colored_vertex(centre - dir * half_len + perp * off, col);
+                if let Some(p) = prev {
+                    band.add_triangle(p, a, p + 1);
+                    band.add_triangle(p + 1, a, b);
+                }
+                prev = Some(a);
             }
-            prev = Some(a);
+            painter.add(egui::Shape::mesh(band));
+        };
+        // Narrow, tightly-fallen silver sweeps: black stays dominant and the
+        // silver reads as glossy liquid ribbons rather than a grey wash.
+        paint_band(-height * 0.10, (rect.width() * 0.16).max(110.0), self.streak, 0.72, 4.6);
+        // Brighter narrow specular ribbon riding the diagonal.
+        paint_band(-height * 0.20, (rect.width() * 0.048).max(32.0), self.sheen_bright, 1.0, 4.2);
+        // Faint counter-ribbon lower right so the liquid reads as layered.
+        paint_band(height * 0.20, (rect.width() * 0.05).max(34.0), self.streak, 0.5, 4.8);
+        // A hair-thin secondary gleam just below the main ribbon.
+        paint_band(-height * 0.275, (rect.width() * 0.016).max(12.0), self.sheen_bright, 0.62, 5.0);
+        // Soft silver bloom in the top-left corner, like light on mercury.
+        let bloom_centre = egui::pos2(rect.left() + rect.width() * 0.10, rect.top() + rect.height() * 0.04);
+        let bloom_radius = (rect.width() * 0.34).max(260.0);
+        let mut bloom = egui::Mesh::default();
+        const RING: usize = 20;
+        bloom.colored_vertex(bloom_centre, self.streak.with_alpha(20));
+        for i in 0..RING {
+            let a = std::f32::consts::TAU * i as f32 / RING as f32;
+            bloom.colored_vertex(
+                bloom_centre + egui::vec2(a.cos(), a.sin() * 0.7) * bloom_radius,
+                self.streak.with_alpha(0),
+            );
         }
-        painter.add(egui::Shape::mesh(band));
+        for i in 0..RING {
+            let next = (i + 1).rem_euclid(RING);
+            bloom.add_triangle(0, 1 + i as u32, 1 + next as u32);
+        }
+        painter.add(egui::Shape::mesh(bloom));
     }
 
     /// Push the theme into egui so stock widgets respect the flat monochrome tokens.
@@ -294,6 +323,7 @@ mod tests {
             ("secondary_border_hover", t.secondary_border_hover),
             ("top_highlight", t.top_highlight),
             ("streak", t.streak),
+            ("sheen_bright", t.sheen_bright),
             ("accent", t.accent),
             ("accent_hover", t.accent_hover),
             ("accent_highlight", t.accent_highlight),
