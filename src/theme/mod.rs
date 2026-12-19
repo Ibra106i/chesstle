@@ -119,6 +119,8 @@ pub const LIVE_MARGIN_Y: f32 = 12.0;
 pub const LIVE_GAP: f32 = 24.0;
 pub const LIVE_STRIP_H: f32 = 48.0;
 pub const LIVE_STRIP_GAP: f32 = 12.0;
+/// Vertical gap between the player's name and the rating / strength line.
+pub const LIVE_STRIP_LINE_GAP: f32 = 4.0;
 pub const LIVE_PANEL_PCT: f32 = 28.0;
 pub const LIVE_PANEL_MIN: f32 = 320.0;
 pub const LIVE_PANEL_MAX: f32 = 460.0;

@@ -1147,26 +1147,35 @@ fn draw_player_strip(
     let text_left = avatar_rect.right() + 12.0;
     let name_font = fonts::heading(14.0);
     let short_font = egui::FontId::proportional(11.0);
-    let name_pos = egui::pos2(text_left, rect.center().y - 9.0);
-    let short_pos = egui::pos2(text_left, rect.center().y + 4.0);
     let name_galley = painter.layout_no_wrap(
         name.to_owned(),
         name_font,
         theme.text.c(),
     );
-    let clip_w = (right_area - text_left - 18.0).max(20.0);
-    let name_rect = egui::Rect::from_min_size(name_pos, egui::vec2(clip_w.min(name_galley.size().x), 18.0));
-    painter.with_clip_rect(egui::Rect::from_min_max(
+    let short_galley =
+        painter.layout_no_wrap(short.to_owned(), short_font, theme.text_dim.c());
+    // Stack the name and the rating line around the strip's centre, using the
+    // measured galley heights so the two lines keep a clear gap between them.
+    let line_gap = crate::theme::LIVE_STRIP_LINE_GAP;
+    let name_h = name_galley.size().y;
+    let total_h = name_h + line_gap + short_galley.size().y;
+    let text_top = rect.center().y - total_h * 0.5;
+    let name_pos = egui::pos2(text_left, text_top);
+    let short_pos = egui::pos2(text_left, text_top + name_h + line_gap);
+    let clip = egui::Rect::from_min_max(
         egui::pos2(text_left, rect.top()),
         egui::pos2(right_area - 16.0, rect.bottom()),
-    ))
-    .galley(name_pos, name_galley, theme.text.c());
-    let short_galley = painter.layout_no_wrap(short.to_owned(), short_font, theme.text_dim.c());
-    painter.with_clip_rect(egui::Rect::from_min_max(
-        egui::pos2(text_left, rect.top()),
-        egui::pos2(right_area - 16.0, rect.bottom()),
-    ))
-    .galley(short_pos, short_galley, theme.text_dim.c());
+    );
+    painter
+        .with_clip_rect(clip)
+        .galley(name_pos, name_galley, theme.text.c());
+    painter
+        .with_clip_rect(clip)
+        .galley(short_pos, short_galley, theme.text_dim.c());
+    let name_rect = egui::Rect::from_min_size(
+        name_pos,
+        egui::vec2((right_area - text_left).max(0.0), name_h),
+    );
 
     // Fixed-size thinking slot: a small pulsing dot when the engine searches.
     let dot_rect = egui::Rect::from_center_size(
