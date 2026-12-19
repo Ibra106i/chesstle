@@ -136,6 +136,26 @@ pub fn import_path(app: &mut App, path: &Path) {
     }));
 }
 
+/// Shared top-level tab strip for the combined Learn tab: the Learn hub and
+/// the Openings / Endgames / Vision training screens live under one rail tab.
+/// `selected` is 0 for Learn, 1 Openings, 2 Endgames, 3 Vision. Returns the
+/// newly clicked index when the selection changes.
+pub fn draw_learn_tabs(
+    ui: &mut egui::Ui,
+    theme: &crate::theme::Theme,
+    selected: usize,
+) -> Option<usize> {
+    let mut index = selected.min(3);
+    let changed = widgets::segmented(
+        ui,
+        theme,
+        egui::Id::unique("learn-tabs"),
+        &["Learn", "Openings", "Endgames", "Vision"],
+        &mut index,
+    );
+    changed.then_some(index)
+}
+
 pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     let theme = app.theme().clone();
     if !app.learn_ui.loaded && app.learn_ui.load_job.is_none() {
@@ -280,6 +300,15 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
             }
         },
     );
+
+    if let Some(index) = draw_learn_tabs(ui, &theme, 0)
+        && index > 0
+    {
+        crate::ui::screens::training::select_tab(app, index - 1);
+        app.navigate(Route::Training, ui.ctx());
+        return;
+    }
+    ui.add_space(widgets::GAP);
 
     if let Some(busy) = app.learn_ui.busy.clone() {
         ui.add_space(4.0);

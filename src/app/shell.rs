@@ -394,12 +394,11 @@ struct RailEntry {
 const PLAY_GROUP: &[Route] = &[
     Route::LiveGame,
     Route::LiveGameWood,
-    Route::BotLadder,
     Route::BotBuilder,
     Route::Puzzles,
     Route::Calibration,
 ];
-const COACH_GROUP: &[Route] = &[Route::Training, Route::Insights];
+const BOTS_GROUP: &[Route] = &[Route::BotLadder];
 const REVIEW_GROUP: &[Route] = &[
     Route::GameReview,
     Route::ReviewQueue,
@@ -408,6 +407,7 @@ const REVIEW_GROUP: &[Route] = &[
 ];
 const LEARN_GROUP: &[Route] = &[
     Route::LearnHome,
+    Route::Training,
     Route::PathwayMap,
     Route::CourseCreator,
     Route::LessonPlayer,
@@ -422,10 +422,10 @@ const RAIL: &[RailEntry] = &[
         group: PLAY_GROUP,
     },
     RailEntry {
-        label: "Coach",
-        icon: "route-training",
-        route: Route::Training,
-        group: COACH_GROUP,
+        label: "Bots",
+        icon: "route-bot-ladder",
+        route: Route::BotLadder,
+        group: BOTS_GROUP,
     },
     RailEntry {
         label: "Review",
@@ -452,12 +452,7 @@ const RAIL: &[RailEntry] = &[
 const MORE_GROUPS: &[(&str, &[Route])] = &[
     (
         "Play",
-        &[
-            Route::BotLadder,
-            Route::BotBuilder,
-            Route::Puzzles,
-            Route::Calibration,
-        ],
+        &[Route::BotBuilder, Route::Puzzles, Route::Calibration],
     ),
     ("Coach", &[Route::Insights]),
     (
@@ -1419,3 +1414,33 @@ pub fn page_header(
     ui.add_space(18.0);
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn learn_rail_tab_owns_openings_and_bots_tab_targets_ladder() {
+        let learn = RAIL
+            .iter()
+            .find(|entry| entry.route == Route::LearnHome)
+            .expect("Learn rail entry");
+        assert!(learn.group.contains(&Route::LearnHome));
+        assert!(learn.group.contains(&Route::Training));
+
+        let bots = RAIL
+            .iter()
+            .find(|entry| entry.route == Route::BotLadder)
+            .expect("Bots rail entry");
+        assert_eq!(bots.label, "Bots");
+        assert!(bots.group.contains(&Route::BotLadder));
+
+        assert!(RAIL.iter().all(|entry| entry.route != Route::Training));
+        assert!(!PLAY_GROUP.contains(&Route::BotLadder));
+        assert!(
+            MORE_GROUPS
+                .iter()
+                .flat_map(|(_, routes)| routes.iter())
+                .all(|route| *route != Route::BotLadder)
+        );
+    }
+}

@@ -1849,15 +1849,15 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         },
     );
 
-    let mut tab_selected = state.tab;
-    widgets::segmented(
-        ui,
-        &theme,
-        egui::Id::unique("training-tabs"),
-        &["Openings", "Endgames", "Vision"],
-        &mut tab_selected,
-    );
-    state.tab = tab_selected;
+    match crate::ui::screens::learn::draw_learn_tabs(ui, &theme, 1 + state.tab) {
+        Some(0) => {
+            app.training = Some(state);
+            app.navigate(crate::app::Route::LearnHome, ui.ctx());
+            return;
+        }
+        Some(index) => state.tab = index - 1,
+        None => {}
+    }
     ui.add_space(widgets::GAP);
 
     if state.tab == 2 {
