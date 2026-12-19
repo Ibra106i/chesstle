@@ -75,11 +75,32 @@ const BOARD_CARD_CHROME: f32 = 2.0 * BOARD_CARD_PAD
 /// Fixed player row height so the thinking slot can toggle without resizing.
 const PLAYER_ROW_H: f32 = 52.0;
 
+/// Which kind of live game a session is.
+///
+/// This is the one place live review is switched on or off: bot games have no
+/// live review (no eval bar, coach panel, move reports or quality labels);
+/// coach games keep the live coach. The flag is stored on the session itself,
+/// not derived per screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GameMode {
+    #[default]
+    Bot,
+    Coach,
+}
+
+impl GameMode {
+    /// Whether live review (eval, coach panel, move reports) runs in this mode.
+    pub fn live_review(self) -> bool {
+        matches!(self, GameMode::Coach)
+    }
+}
+
 /// How the caller wants a new game started.
 pub struct LiveStart {
     pub colour: Color,
     pub control: TimeControl,
     pub handicap: Handicap,
+    pub mode: GameMode,
 }
 
 /// The clock as it stood at the start of one of the player's turns, so a
@@ -145,6 +166,8 @@ pub struct LiveGameState {
     /// The opponent's opening repertoire, and the style it was built from.
     book: Option<OpeningBook>,
     book_key: Option<(String, String)>,
+    /// Session game mode: bot games have no live review, coach games do.
+    pub mode: GameMode,
     /// Live coach: per-ply evaluations, classifications and the note text.
     pub coach: CoachState,
     /// Which rail tab is showing: Moves, Coach or Lines.
@@ -248,6 +271,7 @@ impl LiveGameState {
             colour: Color::White,
             control: TimeControl::PRESETS[0].1,
             handicap: Handicap::default(),
+            mode: GameMode::Bot,
         })
     }
 
@@ -280,6 +304,7 @@ impl LiveGameState {
             last_eval_white: None,
             book: None,
             book_key: None,
+            mode: start.mode,
             coach: CoachState::new(),
             rail_tab: 0,
             pgn_tags: None,
@@ -353,6 +378,12 @@ impl LiveGameState {
 
     pub fn is_player_turn(&self) -> bool {
         !self.finished() && self.game.turn() == self.player_colour
+    }
+
+    /// Whether this session shows live review (eval bar, coach panel, move
+    /// reports and quality labels). Bot games return false.
+    pub fn live_review(&self) -> bool {
+        self.mode.live_review()
     }
 
     /// True once either the rules or the session has decided the game.
@@ -688,7 +719,8 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, wood: bool) {
     if !handicap.is_none() {
         detail = format!("{detail} · {}", handicap.summary());
     }
-    let title = "Live Game";
+    let live_review = app.live.as_ref().is_some_and(|s| s.live_review());
+    let title = if live_review { "Coach Game" } else { "Live Game" };
     let subtitle = match &app.opponent {
         Some(bot) => format!("{} · {} · {detail}", bot.name, bot.band().label()),
         None => match &opponent {
@@ -707,7 +739,8 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, wood: bool) {
     page_header(ui, &theme, title, &subtitle, |ui| {
         if widgets::button(ui, &theme, "New game", ButtonKind::Secondary).clicked() {
             let bot = app.opponent.clone();
-            app.open_game_setup(bot, ui.ctx());
+            let mode = app.live.as_ref().map(|s| s.mode).unwrap_or(GameMode::Bot);
+            app.open_game_setup_mode(bot, mode, ui.ctx());
         }
         let pgn_btn = widgets::button(ui, &theme, "PGN", ButtonKind::Ghost);
         if pgn_btn.clicked() {
@@ -794,9 +827,16 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, wood: bool) {
         .max(160.0);
     let max_side_h = (total_h - BOARD_CARD_CHROME).max(160.0);
     let board_side = max_side_h.min(max_side_w);
-    // The board card hugs the square and its reserved eval-bar slot; the card
-    // and narrow rail are centred together as one group in the window.
-    let card_w = 2.0 * BOARD_CARD_PAD + EVAL_BAR_W + EVAL_BAR_GAP + board_side;
+    // The board card hugs the square and, in a coach game, its eval-bar slot.
+    // The square itself is always sized from the same formula so switching
+    // modes never changes the board size. The card and narrow rail are centred
+    // together as one group in the window.
+    let bar_slot_w = if live_review {
+        EVAL_BAR_W + EVAL_BAR_GAP
+    } else {
+        0.0
+    };
+    let card_w = 2.0 * BOARD_CARD_PAD + bar_slot_w + board_side;
     let group_w = card_w + widgets::GAP + rail_w;
     let offset = ((total_w - group_w) * 0.5).max(0.0);
 
@@ -818,9 +858,14 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, wood: bool) {
             ui.add_space(widgets::GAP);
             command = game_card(app, ui, &theme);
             ui.add_space(widgets::GAP);
-            analysis_card(app, ui, &theme);
-            ui.add_space(widgets::GAP);
-            saved_card(app, ui, &theme);
+            if live_review {
+                analysis_card(app, ui, &theme);
+                ui.add_space(widgets::GAP);
+                saved_card(app, ui, &theme);
+            } else {
+                // Bot game: just the move list, with no review or coach UI.
+                plain_moves_card(app, ui, &theme);
+            }
         });
     });
 
@@ -1048,6 +1093,7 @@ fn board_card(
         return;
     };
     let mode = state.mode();
+    let live_review = state.live_review();
     let mut overlay = coach_overlay(state);
     overlay.animate = !app.perf.reduced_motion && app.perf.animations;
     if state.browse_ply.is_some() {
@@ -1088,7 +1134,8 @@ fn board_card(
                     ),
                     theme.text_dim.c(),
                 );
-                if state.coach.show_eval
+                if live_review
+                    && state.coach.show_eval
                     && let Some(text) = eval_chip(state)
                 {
                     widgets::chip(ui, theme, &text, theme.text_dim.c());
@@ -1148,7 +1195,8 @@ fn board_card(
         );
         ui.add_space(BOARD_GAP);
 
-        let show_eval_bar = state.coach.show_eval
+        let show_eval_bar = live_review
+            && state.coach.show_eval
             && state
                 .coach
                 .eval_at(state.game.ply())
@@ -1165,10 +1213,13 @@ fn board_card(
             egui::Layout::left_to_right(egui::Align::Min),
             |ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                // The eval bar slot is always allocated, whether a score is
-                // available or the bar is hidden, so the board never shifts.
-                eval_bar(ui, theme, state, side, show_eval_bar);
-                ui.add_space(EVAL_BAR_GAP);
+                // In a coach game the eval bar slot is always allocated,
+                // whether a score is available or the bar is hidden, so the
+                // board never shifts. Bot games have no eval bar at all.
+                if live_review {
+                    eval_bar(ui, theme, state, side, show_eval_bar);
+                    ui.add_space(EVAL_BAR_GAP);
+                }
                 let shown = match state.browse_ply {
                     Some(_) => state
                         .browse_game
@@ -1708,6 +1759,9 @@ fn analysis_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme) 
     let Some(state) = app.live.as_ref() else {
         return;
     };
+    if !state.live_review() {
+        return;
+    }
     let mut tab = state.rail_tab;
     let mut strict = state.coach.strictness;
     let mut show_eval = state.coach.show_eval;
@@ -1767,6 +1821,80 @@ fn analysis_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme) 
     }
     if changed || strict_changed {
         save_coach_settings(app);
+    }
+}
+
+/// Bot-game move list: plain SAN moves only, with no badges, tooltips or coach
+/// tabs.
+fn plain_moves_card(app: &App, ui: &mut egui::Ui, theme: &crate::theme::Theme) {
+    let Some(state) = app.live.as_ref() else {
+        return;
+    };
+    widgets::card(ui, theme, 12.0, |ui| {
+        ui.horizontal(|ui| {
+            widgets::section_label(ui, theme, "Moves");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                widgets::chip(
+                    ui,
+                    theme,
+                    &format!("ply {}", state.game.ply()),
+                    theme.text_dim.c(),
+                );
+            });
+        });
+        ui.add_space(4.0);
+        let pairs = state.game.move_pairs();
+        if pairs.is_empty() {
+            ui.label(
+                RichText::new("Make a move to start the game.")
+                    .font(egui::FontId::proportional(11.5))
+                    .color(theme.text_dim.c()),
+            );
+            return;
+        }
+        egui::ScrollArea::vertical()
+            .id_salt("live-moves-plain")
+            .max_height(310.0)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                egui::Grid::new("live-move-grid-plain")
+                    .num_columns(3)
+                    .spacing([10.0, 3.0])
+                    .show(ui, |ui| {
+                        for (n, white, black) in pairs {
+                            ui.label(
+                                RichText::new(format!("{n}."))
+                                    .font(fonts::mono(11.0))
+                                    .color(theme.text_dim.c()),
+                            );
+                            plain_move_cell(ui, theme, white);
+                            plain_move_cell(ui, theme, black);
+                            ui.end_row();
+                        }
+                    });
+            });
+    });
+}
+
+fn plain_move_cell(
+    ui: &mut egui::Ui,
+    theme: &crate::theme::Theme,
+    entry: Option<&chess_core::Entry>,
+) {
+    match entry {
+        None => {
+            ui.label(" ");
+        }
+        Some(entry) => {
+            ui.horizontal(|ui| {
+                ui.set_min_width(86.0);
+                ui.label(
+                    RichText::new(&entry.san)
+                        .font(fonts::mono(11.5))
+                        .color(theme.text.c()),
+                );
+            });
+        }
     }
 }
 
@@ -2218,6 +2346,10 @@ fn coach_overlay(state: &LiveGameState) -> BoardOverlay {
         blindfold: state.blindfold,
         ..BoardOverlay::default()
     };
+    // Bot games never show live review arrows or move-quality marks.
+    if !state.live_review() {
+        return overlay;
+    }
     if state.coach.show_arrow
         && !state.finished()
         && state.is_player_turn()
@@ -2607,6 +2739,9 @@ fn start_coach_if_needed(app: &mut App) {
     let Some(state) = app.live.as_ref() else {
         return;
     };
+    if !state.live_review() {
+        return;
+    }
     if state.finished() || state.coach.is_waiting() {
         return;
     }
@@ -2642,7 +2777,10 @@ fn start_coach_if_needed(app: &mut App) {
 
 /// Read the coach preferences from the profile the first time the board opens.
 fn sync_coach_settings(app: &mut App) {
-    let needs = app.live.as_ref().is_some_and(|s| !s.coach.loaded);
+    let needs = app
+        .live
+        .as_ref()
+        .is_some_and(|s| s.live_review() && !s.coach.loaded);
     if !needs {
         return;
     }
@@ -2704,7 +2842,7 @@ fn handle_engine_events(app: &mut App) {
                 id,
                 info,
             } => {
-                if Some(*id) == state.coach.request_id() {
+                if state.live_review() && Some(*id) == state.coach.request_id() {
                     state.coach.feed(info);
                 }
             }
@@ -2713,14 +2851,18 @@ fn handle_engine_events(app: &mut App) {
                 id,
                 ..
             } => {
-                if Some(*id) == state.coach.request_id() {
+                if state.live_review() && Some(*id) == state.coach.request_id() {
                     state.coach.finish(*id);
                 }
             }
             EngineEvent::Cancelled {
                 role: EngineRole::Coach,
                 id,
-            } => state.coach.cancel(*id),
+            } => {
+                if state.live_review() {
+                    state.coach.cancel(*id);
+                }
+            }
             EngineEvent::Crashed {
                 role: EngineRole::Coach,
                 message,
@@ -2728,7 +2870,11 @@ fn handle_engine_events(app: &mut App) {
             | EngineEvent::Failed {
                 role: EngineRole::Coach,
                 message,
-            } => state.coach.fail(message),
+            } => {
+                if state.live_review() {
+                    state.coach.fail(message);
+                }
+            }
             _ => {}
         }
         match event {
@@ -3123,7 +3269,11 @@ fn build_save_request(app: &App, state: &LiveGameState) -> LiveSaveRequest {
         Some(info) => info.name_and_version(),
         None => ("Stockfish".to_string(), String::new()),
     };
-    let grades = state.coach.grades();
+    let grades = if state.live_review() {
+        state.coach.grades()
+    } else {
+        Vec::new()
+    };
     let coach = if grades.is_empty() {
         None
     } else {
@@ -3452,6 +3602,7 @@ mod tests {
             colour: Color::Black,
             control: TimeControl::PRESETS[2].1,
             handicap: Handicap::default(),
+            mode: GameMode::Bot,
         });
         assert_eq!(state.player_colour, Color::Black);
         assert!(state.flip);
@@ -3466,6 +3617,7 @@ mod tests {
             colour: Color::White,
             control: crate::session::UNTIMED,
             handicap: Handicap::no_queen(Color::White),
+            mode: GameMode::Bot,
         });
         assert!(state.error.is_none());
         let white_queens = state.game.board().queens() & state.game.board().by_color(Color::White);

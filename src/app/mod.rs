@@ -18,7 +18,7 @@ use crate::sound::{SoundConfig, SoundPlayer};
 use crate::theme::Theme;
 use crate::ui::screens::accounts::AccountsUi;
 use crate::ui::screens::catalog::CatalogUi;
-use crate::ui::screens::live_game::{LiveGameState, LiveStart};
+use crate::ui::screens::live_game::{GameMode, LiveGameState, LiveStart};
 
 pub mod events;
 pub mod shell;
@@ -264,6 +264,8 @@ pub fn data_dir() -> PathBuf {
 /// preferences are offered next time.
 #[derive(Clone, Debug)]
 pub struct GameSetup {
+    /// Bot game (no live review) or coach game (live review on).
+    pub mode: GameMode,
     /// `None` is the full-strength engine.
     pub bot: Option<crate::data::ladder::Bot>,
     pub colour: ColourChoice,
@@ -280,6 +282,16 @@ impl GameSetup {
     /// Load the profile's last time control, colour and handicap, with the
     /// opponent the caller asked for.
     pub fn load(db: &Db, profile: i64, bot: Option<crate::data::ladder::Bot>) -> Self {
+        Self::load_for(db, profile, bot, GameMode::Bot)
+    }
+
+    /// Load the setup sheet with a specific game mode selected.
+    pub fn load_for(
+        db: &Db,
+        profile: i64,
+        bot: Option<crate::data::ladder::Bot>,
+        mode: GameMode,
+    ) -> Self {
         crate::ui_thread_guard!("GameSetup::load (settings and JSON)");
         let get = |key: &str| db.get_setting(profile, key).ok().flatten();
         let colour = get("game.colour")
@@ -928,8 +940,22 @@ impl App {
     }
 
     pub fn open_game_setup(&mut self, bot: Option<crate::data::ladder::Bot>, ctx: &egui::Context) {
+        self.open_game_setup_mode(bot, GameMode::Bot, ctx);
+    }
+
+    /// Open the setup sheet for a live coach game (live review on).
+    pub fn open_coach_game_setup(&mut self, ctx: &egui::Context) {
+        self.open_game_setup_mode(None, GameMode::Coach, ctx);
+    }
+
+    pub fn open_game_setup_mode(
+        &mut self,
+        bot: Option<crate::data::ladder::Bot>,
+        mode: GameMode,
+        ctx: &egui::Context,
+    ) {
         let profile = self.active_profile;
-        let mut job = self.db_job(move |db| Ok(GameSetup::load(db, profile, bot)));
+        let mut job = self.db_job(move |db| Ok(GameSetup::load_for(db, profile, bot, mode)));
         if let Some(result) = job.poll() {
             match result {
                 Ok(setup) => self.setup = Some(setup),
@@ -964,6 +990,7 @@ impl App {
             colour,
             control: setup.control(),
             handicap: setup.handicap(),
+            mode: setup.mode,
         }));
         // Fix the identity now, while the opponent is known: a save later in
         // the session must archive the game under the name it was played

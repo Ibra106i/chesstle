@@ -1837,6 +1837,9 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         "Openings",
         "Build a repertoire, explore real games and drill it until it sticks.",
         |ui| {
+            if widgets::button(ui, &theme, "Coach game", ButtonKind::Primary).clicked() {
+                app.open_coach_game_setup(ui.ctx());
+            }
             widgets::chip(
                 ui,
                 &theme,

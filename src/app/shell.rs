@@ -138,7 +138,14 @@ fn draw_game_setup(app: &mut App, ctx: &egui::Context) {
                 return;
             };
 
-            widgets::section_label(ui, &theme, "New game");
+            widgets::section_label(
+                ui,
+                &theme,
+                match setup.mode {
+                    crate::ui::screens::live_game::GameMode::Coach => "New coach game",
+                    crate::ui::screens::live_game::GameMode::Bot => "New game",
+                },
+            );
             ui.add_space(2.0);
             ui.label(
                 RichText::new(match &setup.bot {

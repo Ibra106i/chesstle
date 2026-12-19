@@ -500,7 +500,12 @@ pub fn handle(app: &mut App, ctx: &Context) {
 
     // New game and flip work everywhere.
     if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::N)) {
-        app.open_game_setup(app.opponent.clone(), ctx);
+        let mode = app
+            .live
+            .as_ref()
+            .map(|s| s.mode)
+            .unwrap_or(crate::ui::screens::live_game::GameMode::Bot);
+        app.open_game_setup_mode(app.opponent.clone(), mode, ctx);
     }
     if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F)) {
         flip_active(app);
