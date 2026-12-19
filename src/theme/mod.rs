@@ -74,6 +74,44 @@ pub const RAIL_SLOT_W: f32 = RAIL_W + 2.0 * RAIL_INSET;
 /// Active rail tile and its corner radius (spec: 44–48 px, radius 12–14).
 pub const RAIL_TILE: f32 = 46.0;
 
+/// Side drawer opened by the rail's three-dots button. Every spacing value
+/// used by the drawer lives here so the rail and drawer stay in one rhythm.
+pub const DRAWER_W: f32 = 268.0;
+/// Gap between the rail's right edge and the drawer (matches the rail inset,
+/// so the drawer starts where the rail's layout slot ends).
+pub const DRAWER_GAP: f32 = RAIL_INSET;
+/// Inner padding of the drawer panel around its scroll viewport.
+pub const DRAWER_PAD_X: f32 = 10.0;
+pub const DRAWER_PAD_Y: f32 = 12.0;
+/// Navigation row height and the horizontal padding inside each row.
+pub const DRAWER_ROW_H: f32 = 40.0;
+pub const DRAWER_ROW_PAD_X: f32 = 12.0;
+/// Vertical gap between consecutive rows in a section.
+pub const DRAWER_ROW_GAP: f32 = 2.0;
+/// Row corner radius on the 0/2/4/6/8 scale.
+pub const DRAWER_ROW_RADIUS: f32 = 8.0;
+/// Height of a section header row.
+pub const DRAWER_HEADER_H: f32 = 24.0;
+/// Gap between one section's last row and the next section header.
+pub const DRAWER_SECTION_GAP: f32 = 18.0;
+/// Padding below the final row so it can scroll fully clear of the edge.
+pub const DRAWER_SCROLL_BOTTOM: f32 = 16.0;
+/// Scrollbar geometry and minimum handle size.
+pub const DRAWER_SCROLLBAR_W: f32 = 5.0;
+pub const DRAWER_SCROLLBAR_THIN_W: f32 = 3.0;
+pub const DRAWER_SCROLLBAR_MIN_H: f32 = 28.0;
+/// Active-entry left marker.
+pub const DRAWER_MARKER_W: f32 = 3.0;
+pub const DRAWER_MARKER_H: f32 = 18.0;
+pub const DRAWER_MARKER_INSET: f32 = 4.0;
+/// Drawer slide distance and animation durations (open 180 ms, close 140 ms).
+pub const DRAWER_SLIDE: f32 = 24.0;
+pub const DRAWER_OPEN_S: f32 = 0.18;
+pub const DRAWER_CLOSE_S: f32 = 0.14;
+/// Breathing room between the open drawer and the page content it makes room
+/// for, so the page header is never covered.
+pub const DRAWER_CONTENT_GAP: f32 = 20.0;
+
 /// The one and only Chesstle theme.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
