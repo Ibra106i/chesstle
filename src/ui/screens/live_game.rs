@@ -32,9 +32,76 @@ use crate::ui::board::{self, BoardAction, BoardOverlay, BoardState, Mode};
 use crate::ui::screens::game_review::ReviewScreen;
 use crate::ui::widgets::{self, ButtonKind};
 
-/// The engine accepts a draw offer only when its own search is this close to
-/// level. Anything else is declined with the evaluation it actually reached.
-const DRAW_THRESHOLD_CP: i32 = 50;
+/// Every tunable number for bot draw offers, kept in one place.
+///
+/// The bot evaluates the position freshly (asynchronously, on the coach
+/// engine role), adds level-dependent noise to that evaluation, and decides
+/// from the perceived value. Nothing here changes engine strength settings;
+/// the search only reads the position.
+mod draw_offer {
+    use crate::engine::Rng;
+
+    /// Search budget for one draw evaluation, in milliseconds.
+    pub const EVAL_MOVETIME_MS: u64 = 300;
+    /// Noise standard deviation (cp) for the weakest bots.
+    pub const NOISE_WEAK_CP: f32 = 150.0;
+    /// Noise standard deviation (cp) for the strongest bots.
+    pub const NOISE_STRONG_CP: f32 = 10.0;
+    /// At or below this bot rating the weakest noise applies.
+    pub const NOISE_WEAK_ELO: u32 = 400;
+    /// At or above this bot rating the strongest noise applies.
+    pub const NOISE_STRONG_ELO: u32 = 3190;
+    /// Accept when the bot's perceived eval is at or below this (cp).
+    pub const ACCEPT_CP: i32 = 30;
+    /// Always accept at or below this, regardless of move number (cp).
+    pub const ALWAYS_ACCEPT_CP: i32 = -150;
+    /// Offers are only accepted from this move number onward.
+    pub const MIN_ACCEPT_MOVE: u32 = 15;
+    /// Player moves blocked after a declined offer.
+    pub const COOLDOWN_MOVES: u32 = 5;
+
+    /// Noise standard deviation for a bot of the given rating; `None` is the
+    /// full-strength engine (strongest, least noise).
+    pub fn noise_std_dev(bot_elo: Option<u32>) -> f32 {
+        match bot_elo {
+            None => NOISE_STRONG_CP,
+            Some(elo) if elo <= NOISE_WEAK_ELO => NOISE_WEAK_CP,
+            Some(elo) if elo >= NOISE_STRONG_ELO => NOISE_STRONG_CP,
+            Some(elo) => {
+                let t = (elo - NOISE_WEAK_ELO) as f32
+                    / (NOISE_STRONG_ELO - NOISE_WEAK_ELO) as f32;
+                NOISE_WEAK_CP + (NOISE_STRONG_CP - NOISE_WEAK_CP) * t
+            }
+        }
+    }
+
+    /// Standard normal sample from the session RNG (Box-Muller).
+    pub fn sample_normal(rng: &mut Rng) -> f32 {
+        let u1 = rng.next_f32().max(1e-7);
+        let u2 = rng.next_f32();
+        (-2.0 * u1.ln()).sqrt() * (std::f32::consts::TAU * u2).cos()
+    }
+
+    /// Chess move number of a position at `ply` plies.
+    pub fn move_number(ply: usize) -> u32 {
+        (ply / 2) as u32 + 1
+    }
+
+    /// The bot's perceived evaluation: true evaluation plus its level noise.
+    pub fn perceived_eval(true_cp_bot: i32, bot_elo: Option<u32>, z: f32) -> i32 {
+        true_cp_bot + (z * noise_std_dev(bot_elo)).round() as i32
+    }
+
+    /// Whether the bot accepts a draw from its true evaluation and a standard
+    /// normal noise sample `z`.
+    pub fn accepts(true_cp_bot: i32, bot_elo: Option<u32>, ply: usize, z: f32) -> bool {
+        let perceived = perceived_eval(true_cp_bot, bot_elo, z);
+        if perceived <= ALWAYS_ACCEPT_CP {
+            return true;
+        }
+        move_number(ply) >= MIN_ACCEPT_MOVE && perceived <= ACCEPT_CP
+    }
+}
 
 /// Shell chrome used to derive the board size from the window itself rather
 /// than from the scroll viewport, so the board never jumps when panel content
@@ -179,6 +246,14 @@ pub struct LiveGameState {
     hint_pending: Option<(u64, usize)>,
     /// The hint arrow to draw, cleared on the next move.
     hint_arrow: Option<(Square, Square)>,
+    /// Outstanding draw-offer evaluation, if the player just offered one.
+    draw_pending: Option<DrawPending>,
+    /// Bot-relative score from the draw evaluation, once an info line lands.
+    draw_eval_bot_cp: Option<i32>,
+    /// Short draw-offer message shown in the reserved status slot.
+    pub draw_message: Option<String>,
+    /// Player moves remaining before another offer may be made.
+    draw_cooldown: u32,
     /// Live coach: per-ply evaluations, classifications and the note text.
     pub coach: CoachState,
     /// Which rail tab is showing: Moves, Coach or Lines.
@@ -214,6 +289,19 @@ pub struct LiveGameState {
     export_job: Option<Job<Result<String, String>>>,
     /// True once the ladder record for this game is written or checked.
     ladder_recorded: bool,
+}
+
+/// One outstanding draw-offer evaluation.
+#[derive(Clone, Copy)]
+struct DrawPending {
+    /// Engine request id on the coach role.
+    id: u64,
+    /// Ply the offer was made at; a reply after a move is ignored.
+    ply: usize,
+    /// Side to move when the search was sent (the player), for frame math.
+    side_to_move_white: bool,
+    /// Whether the bot is White, whose point of view the decision uses.
+    bot_white: bool,
 }
 
 /// What a background game save persisted and which side-effects succeeded.
@@ -320,6 +408,10 @@ impl LiveGameState {
             allow_hints: start.allow_hints,
             hint_pending: None,
             hint_arrow: None,
+            draw_pending: None,
+            draw_eval_bot_cp: None,
+            draw_message: None,
+            draw_cooldown: 0,
             coach: CoachState::new(),
             rail_tab: 0,
             pgn_tags: None,
@@ -373,6 +465,10 @@ impl LiveGameState {
         self.eval_smooth_at = None;
         self.hint_pending = None;
         self.hint_arrow = None;
+        self.draw_pending = None;
+        self.draw_eval_bot_cp = None;
+        self.draw_message = None;
+        self.draw_cooldown = 0;
         self.save_job = None;
         self.reopen_job = None;
         self.reopening = None;
@@ -542,6 +638,12 @@ impl LiveGameState {
         self.browse_game = None;
         self.hint_pending = None;
         self.hint_arrow = None;
+        self.draw_pending = None;
+        self.draw_eval_bot_cp = None;
+        self.draw_message = None;
+        if self.draw_cooldown > 0 {
+            self.draw_cooldown -= 1;
+        }
         self.coach.record(record);
         self.error = None;
         self.failures = 0;
@@ -592,6 +694,9 @@ impl LiveGameState {
         self.browse_game = None;
         self.hint_pending = None;
         self.hint_arrow = None;
+        self.draw_pending = None;
+        self.draw_eval_bot_cp = None;
+        self.draw_message = None;
         self.coach.record(record);
         self.error = None;
         self.failures = 0;
@@ -645,6 +750,9 @@ impl LiveGameState {
         self.eval_smooth_at = None;
         self.hint_pending = None;
         self.hint_arrow = None;
+        self.draw_pending = None;
+        self.draw_eval_bot_cp = None;
+        self.draw_message = None;
         self.error = None;
         Ok(())
     }
@@ -1004,6 +1112,11 @@ fn end_session(app: &mut App, end: SessionEnd) {
         state.clock.stop();
         state.session = Some(end);
         state.confirm_resign = false;
+        state.draw_pending = None;
+        state.draw_eval_bot_cp = None;
+        if !matches!(end, SessionEnd::DrawAgreed) {
+            state.draw_message = None;
+        }
     }
     app.sound.play(SoundKind::GameEnd);
     app.toast(label, false);
@@ -1066,47 +1179,51 @@ fn resolve_premove(app: &mut App) {
     }
 }
 
-/// Offer a draw to the opponent. The engine decides from the evaluation its
-/// own search reached: level positions are agreed, anything else is declined.
+/// Offer a draw to the bot. A fresh short search evaluates the current
+/// position asynchronously; its answer is resolved in `handle_engine_events`,
+/// so the interface never waits on the engine and the layout never shifts.
 fn offer_draw(app: &mut App) {
-    let (finished, player_turn, eval, name) = {
-        let Some(state) = app.live.as_ref() else {
-            return;
-        };
-        (
-            state.finished(),
-            state.is_player_turn(),
-            state.last_eval_white,
-            app.opponent
-                .as_ref()
-                .map(|b| b.name.clone())
-                .unwrap_or_else(|| "Stockfish".into()),
-        )
-    };
-    if finished {
-        return;
-    }
-    if !player_turn {
-        app.toast("Offer a draw on your own turn", true);
-        return;
-    }
-    let Some(cp) = eval else {
-        app.toast(
-            "The opponent has not evaluated this position yet; play a move first",
-            true,
-        );
+    let Some(state) = app.live.as_ref() else {
         return;
     };
-    if cp.abs() <= DRAW_THRESHOLD_CP {
-        end_session(app, SessionEnd::DrawAgreed);
-    } else {
-        app.toast(
-            format!(
-                "{name} declines the draw: its last search evaluated the position at {:+.2}",
-                cp as f32 / 100.0
-            ),
-            false,
-        );
+    if state.finished() || !state.is_player_turn() {
+        return;
+    }
+    if state.draw_pending.is_some() || state.draw_cooldown > 0 {
+        return;
+    }
+    if !app.engine.is_ready(EngineRole::Coach) {
+        if let Some(state) = app.live.as_mut() {
+            state.draw_message = Some("The engine is still starting".into());
+        }
+        return;
+    }
+    let mut request = AnalyzeRequest::new(0, state.game.start().fen.clone());
+    request.moves = state.game.uci_history();
+    request.movetime_ms = Some(draw_offer::EVAL_MOVETIME_MS);
+    request.multipv = Some(1);
+    let ply = state.game.ply();
+    let side_to_move_white = state.game.turn() == Color::White;
+    let bot_white = state.player_colour == Color::Black;
+    match app.engine.analyze(EngineRole::Coach, request) {
+        Some(id) => {
+            if let Some(state) = app.live.as_mut() {
+                state.draw_pending = Some(DrawPending {
+                    id,
+                    ply,
+                    side_to_move_white,
+                    bot_white,
+                });
+                state.draw_eval_bot_cp = None;
+                state.draw_message = Some("Considering the draw offer…".into());
+                state.error = None;
+            }
+        }
+        None => {
+            if let Some(state) = app.live.as_mut() {
+                state.draw_message = Some("The engine is not accepting work".into());
+            }
+        }
     }
 }
 
@@ -1697,6 +1814,8 @@ fn game_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme) -> O
         hint_pending,
         hint_shown,
         live_review,
+        draw_pending,
+        draw_cooldown,
     ) = {
         let state = app.live.as_ref()?;
         (
@@ -1718,6 +1837,8 @@ fn game_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme) -> O
             state.hint_pending.is_some(),
             state.hint_arrow.is_some(),
             state.live_review(),
+            state.draw_pending.is_some(),
+            state.draw_cooldown,
         )
     };
 
@@ -1806,11 +1927,12 @@ fn game_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme) -> O
             {
                 command = Some(GameCommand::Takeback);
             }
-            if !finished
-                && player_turn
-                && widgets::button(ui, theme, "Offer draw", ButtonKind::Ghost).clicked()
-            {
-                command = Some(GameCommand::Draw);
+            if !finished && player_turn {
+                if draw_pending || draw_cooldown > 0 {
+                    let _ = widgets::disabled_button(ui, theme, "Offer draw");
+                } else if widgets::button(ui, theme, "Offer draw", ButtonKind::Ghost).clicked() {
+                    command = Some(GameCommand::Draw);
+                }
             }
             if !finished && !confirm_resign
                 && widgets::button(ui, theme, "Resign", ButtonKind::Secondary).clicked()
@@ -2975,11 +3097,13 @@ fn save_coach_settings(app: &mut App) {
 }
 
 fn handle_engine_events(app: &mut App) {
+    let bot_elo = app.opponent.as_ref().map(|b| b.reference_elo);
     let events = std::mem::take(&mut app.live_events);
     let Some(state) = app.live.as_mut() else {
         return;
     };
     let mut played = None;
+    let mut draw_accepted = false;
     for event in events {
         // Live coach results are independent of the opponent's search: they
         // are matched by request id on the coach role only.
@@ -2990,7 +3114,16 @@ fn handle_engine_events(app: &mut App) {
                 info,
             } => {
                 let hint = state.hint_pending.is_some_and(|(pending, _)| pending == *id);
-                if !hint && state.live_review() && Some(*id) == state.coach.request_id() {
+                let draw = state
+                    .draw_pending
+                    .filter(|p| p.id == *id)
+                    .map(|p| (p.side_to_move_white, p.bot_white));
+                if let Some((side_to_move_white, bot_white)) = draw {
+                    if let Some(score) = info.score {
+                        let white_cp = score.white_cp(side_to_move_white);
+                        state.draw_eval_bot_cp = Some(if bot_white { white_cp } else { -white_cp });
+                    }
+                } else if !hint && state.live_review() && Some(*id) == state.coach.request_id() {
                     state.coach.feed(info);
                 }
             }
@@ -3001,7 +3134,29 @@ fn handle_engine_events(app: &mut App) {
                 ..
             } => {
                 let mut handled_hint = false;
-                if let Some((pending, ply)) = state.hint_pending
+                let mut handled_draw = false;
+                if let Some(pending) = state.draw_pending.filter(|p| p.id == *id) {
+                    handled_draw = true;
+                    state.draw_pending = None;
+                    let true_cp = state.draw_eval_bot_cp.take();
+                    if pending.ply == state.game.ply()
+                        && !state.finished()
+                        && state.is_player_turn()
+                    {
+                        let accepted = true_cp.is_some_and(|cp| {
+                            let z = draw_offer::sample_normal(&mut state.rng);
+                            draw_offer::accepts(cp, bot_elo, pending.ply, z)
+                        });
+                        if accepted {
+                            state.draw_message = Some("Draw accepted".into());
+                            draw_accepted = true;
+                        } else {
+                            state.draw_message = Some("Draw declined".into());
+                            state.draw_cooldown = draw_offer::COOLDOWN_MOVES;
+                        }
+                    }
+                }
+                if !handled_draw && let Some((pending, ply)) = state.hint_pending
                     && pending == *id
                 {
                     handled_hint = true;
@@ -3035,6 +3190,11 @@ fn handle_engine_events(app: &mut App) {
             } => {
                 if state.hint_pending.is_some_and(|(pending, _)| pending == *id) {
                     state.hint_pending = None;
+                } else if state.draw_pending.is_some_and(|p| p.id == *id) {
+                    state.draw_pending = None;
+                    state.draw_eval_bot_cp = None;
+                    state.draw_message = Some("Draw declined".into());
+                    state.draw_cooldown = draw_offer::COOLDOWN_MOVES;
                 } else if state.live_review() {
                     state.coach.cancel(*id);
                 }
@@ -3049,6 +3209,10 @@ fn handle_engine_events(app: &mut App) {
             } => {
                 if state.hint_pending.take().is_some() {
                     state.error = Some(format!("Hint failed: {message}"));
+                } else if state.draw_pending.take().is_some() {
+                    state.draw_eval_bot_cp = None;
+                    state.draw_message = Some("Draw declined".into());
+                    state.draw_cooldown = draw_offer::COOLDOWN_MOVES;
                 } else if state.live_review() {
                     state.coach.fail(message);
                 }
@@ -3155,7 +3319,9 @@ fn handle_engine_events(app: &mut App) {
     if let Some(sound) = played {
         app.sound.play(sound);
     }
-    if finished {
+    if draw_accepted {
+        end_session(app, SessionEnd::DrawAgreed);
+    } else if finished {
         app.engine.stop(EngineRole::Opponent);
         autosave_if_finished(app);
     }
@@ -3167,6 +3333,9 @@ fn ply_label(plies: usize) -> String {
 }
 
 fn status_line(state: &LiveGameState) -> String {
+    if let Some(message) = &state.draw_message {
+        return message.clone();
+    }
     if let Some(end) = state.session {
         return end.label();
     }
@@ -3365,6 +3534,10 @@ fn pump_live_io(app: &mut App) {
                 state.eval_smooth_at = None;
                 state.hint_pending = None;
                 state.hint_arrow = None;
+                state.draw_pending = None;
+                state.draw_eval_bot_cp = None;
+                state.draw_message = None;
+                state.draw_cooldown = 0;
                 state.marks.clear();
                 state.coach.reset();
                 state.coach.cover(state.game.ply());
@@ -4078,6 +4251,51 @@ mod tests {
         // `new()` is the untimed harness game; it has no opponent identity, so
         // the PGN builder falls back to the live app state.
         assert!(LiveGameState::new().pgn_tags.is_none());
+    }
+
+    #[test]
+    fn draw_noise_shrinks_as_bots_get_stronger() {
+        use draw_offer::noise_std_dev;
+        assert_eq!(noise_std_dev(Some(400)), 150.0);
+        assert_eq!(noise_std_dev(Some(3190)), 10.0);
+        assert_eq!(noise_std_dev(None), 10.0);
+        let mid = noise_std_dev(Some(1800));
+        assert!(mid < 150.0 && mid > 10.0, "mid noise is {mid}");
+        assert!(noise_std_dev(Some(800)) > mid);
+    }
+
+    #[test]
+    fn draw_decisions_use_the_configured_thresholds_and_move_number() {
+        use draw_offer::{accepts, move_number};
+        // Move 1: an equal position is declined, a losing one is accepted.
+        assert!(!accepts(0, Some(2800), 0, 0.0));
+        assert!(!accepts(-100, Some(2800), 0, 0.0));
+        assert!(accepts(-150, Some(2800), 0, 0.0));
+        // From move 15: <= +30 is accepted, above +30 stays declined.
+        let ply = 28; // move 15
+        assert_eq!(move_number(ply), 15);
+        assert!(accepts(30, Some(2800), ply, 0.0));
+        assert!(!accepts(31, Some(2800), ply, 0.0));
+        assert!(accepts(-150, Some(2800), ply, 0.0));
+        // Noise can push a near-threshold position either way.
+        assert!(accepts(30, Some(400), ply, -1.0));
+        assert!(!accepts(30, Some(400), ply, 1.0));
+    }
+
+    #[test]
+    fn a_player_move_ticks_the_draw_offer_cooldown() {
+        let mut state = LiveGameState::new();
+        state.draw_cooldown = 2;
+        state
+            .apply_player_move(Square::E2, Square::E4, None)
+            .expect("e2e4 is legal");
+        assert_eq!(state.draw_cooldown, 1);
+        let mut state = LiveGameState::new();
+        state.draw_cooldown = 0;
+        state
+            .apply_player_move(Square::E2, Square::E4, None)
+            .expect("e2e4 is legal");
+        assert_eq!(state.draw_cooldown, 0);
     }
 }
 
