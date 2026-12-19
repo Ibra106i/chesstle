@@ -363,7 +363,7 @@ pub fn show(
             });
         }
     }
-    let mut slide_draw: Option<(Color, Role, Pos2)> = None;
+    let mut slide_draw: Option<(Color, Role, Pos2, bool)> = None;
     let mut sliding_from_to: Option<Square> = None;
     if let Some(slide) = state.slide {
         if slide.progress(now) >= 1.0 {
@@ -377,6 +377,7 @@ pub fn show(
                 slide.colour,
                 slide.role,
                 slide.centre(a.center(), b.center(), now),
+                is_light_square(slide.to),
             ));
             ui.ctx().request_repaint();
         } else {
@@ -515,7 +516,7 @@ pub fn show(
     }
 
     if !overlay.blindfold
-        && let Some((colour, role, centre)) = slide_draw
+        && let Some((colour, role, centre, light)) = slide_draw
     {
         let cell = Rect::from_center_size(centre, vec2(square, square));
         draw_piece(
@@ -526,6 +527,7 @@ pub fn show(
             cell,
             square,
             ppp,
+            Some(light),
         );
     }
 
@@ -625,6 +627,7 @@ pub fn show(
                     cell,
                     square * 1.06,
                     ppp,
+                    None,
                 );
             }
 
@@ -683,6 +686,7 @@ pub fn show(
                     cell,
                     square * 1.06,
                     ppp,
+                    None,
                 );
             }
             if response.clicked()
@@ -788,7 +792,16 @@ pub fn thumbnail(
             );
             painter.rect_filled(cell, CornerRadius::ZERO, base);
             if let Some((colour, role)) = chess_core::piece_at(board, sq) {
-                draw_piece(painter, pieces, ctx, (colour, role), cell, square, ppp);
+                draw_piece(
+                    painter,
+                    pieces,
+                    ctx,
+                    (colour, role),
+                    cell,
+                    square,
+                    ppp,
+                    Some(light),
+                );
             }
         }
     }
@@ -835,19 +848,21 @@ fn build_square_shapes(
     };
     shapes.push(Shape::rect_filled(cell, CornerRadius::ZERO, base));
 
-    // Move highlights sit over the square colour, not over the piece.
+    // Move highlights sit over the square colour, not over the piece. Both
+    // use the muted highlight token so the move stays readable without
+    // competing with the pieces.
     if key.last_move {
         shapes.push(Shape::rect_filled(
             cell,
             CornerRadius::ZERO,
-            theme.accent.with_alpha(46),
+            theme.highlight.c(),
         ));
     }
     if key.selected {
         shapes.push(Shape::rect_filled(
             cell,
             CornerRadius::ZERO,
-            theme.accent.with_alpha(92),
+            theme.highlight.with_alpha(88),
         ));
     }
     if key.premove {
@@ -940,34 +955,63 @@ fn build_square_shapes(
     if let Some(piece) = key.piece
         && !key.hidden
         && !key.blindfold
-        && let Some(shape) = piece_shape(pieces, ctx, piece, cell, square, ppp)
     {
-        shapes.push(shape);
+        shapes.extend(piece_shapes(
+            pieces,
+            ctx,
+            piece,
+            cell,
+            square,
+            ppp,
+            Some(key.light),
+        ));
     }
     shapes
 }
 
-fn piece_shape(
+/// Whether a piece needs a faint contrast halo on a square of this tone:
+/// white pieces on light squares, black pieces on dark squares.
+fn needs_halo(colour: Color, light_square: bool) -> bool {
+    (colour == Color::White) == light_square
+}
+
+/// Light squares are those whose file and rank sum to an odd number (h1 is
+/// light, a1 is dark).
+fn is_light_square(sq: Square) -> bool {
+    (sq.file() as usize + sq.rank() as usize) % 2 == 1
+}
+
+/// Painted layers for one piece: the optional contrast halo (when the piece
+/// sits on a similarly-toned square) followed by the piece artwork itself.
+fn piece_shapes(
     pieces: &mut PieceArt,
     ctx: &egui::Context,
     (colour, role): (Color, Role),
     cell: Rect,
     square: f32,
     ppp: f32,
-) -> Option<Shape> {
+    square_light: Option<bool>,
+) -> Vec<Shape> {
     let target = square * 0.94;
-    let texture = pieces.texture(ctx, colour, role, target * ppp)?;
+    let px = target * ppp;
+    let Some(texture_id) = pieces.texture(ctx, colour, role, px).map(|t| t.id()) else {
+        return Vec::new();
+    };
+    let halo_id = match square_light {
+        Some(light) if needs_halo(colour, light) => pieces.halo(ctx, colour, role, px).map(|h| h.id()),
+        _ => None,
+    };
     let image = Rect::from_center_size(cell.center(), vec2(target, target));
-    // Near-white warm tint: textures are multiplied by this mask, so the
-    // pieces keep their artwork colours without a pure white screen value.
-    Some(Shape::image(
-        texture.id(),
-        image,
-        Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-        Color32::from_rgb(248, 244, 235),
-    ))
+    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    let mut shapes = Vec::with_capacity(2);
+    if let Some(halo_id) = halo_id {
+        shapes.push(Shape::image(halo_id, image, uv, Color32::WHITE));
+    }
+    shapes.push(Shape::image(texture_id, image, uv, Color32::WHITE));
+    shapes
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_piece(
     painter: &egui::Painter,
     pieces: &mut PieceArt,
@@ -976,8 +1020,9 @@ fn draw_piece(
     cell: Rect,
     square: f32,
     ppp: f32,
+    square_light: Option<bool>,
 ) {
-    if let Some(shape) = piece_shape(pieces, ctx, piece, cell, square, ppp) {
+    for shape in piece_shapes(pieces, ctx, piece, cell, square, ppp, square_light) {
         painter.add(shape);
     }
 }
@@ -1053,6 +1098,7 @@ pub fn promotion_picker(
                 rect,
                 square * 0.92,
                 ui.ctx().pixels_per_point(),
+                None,
             );
             if response.clicked() {
                 chosen = Some(role);
@@ -1205,6 +1251,17 @@ mod tests {
         assert!(state.slide.is_none());
         state.clear();
         assert!(state.last_move.is_none());
+    }
+
+    #[test]
+    fn piece_halos_follow_square_tone() {
+        assert!(needs_halo(Color::White, true));
+        assert!(!needs_halo(Color::White, false));
+        assert!(needs_halo(Color::Black, false));
+        assert!(!needs_halo(Color::Black, true));
+        assert!(!is_light_square(Square::A1));
+        assert!(is_light_square(Square::H1));
+        assert!(is_light_square(Square::A8));
     }
 
     #[test]
