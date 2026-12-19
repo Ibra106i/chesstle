@@ -9,10 +9,9 @@
 
 use std::time::{Duration, Instant};
 
-use egui::{RichText, vec2};
+use egui::RichText;
 use shakmaty::{Color, Role, Square};
 
-use crate::app::shell::page_header;
 use crate::app::{App, Route};
 use crate::assets::fonts;
 use crate::assets::pieces::PieceArt;
@@ -23,9 +22,9 @@ use crate::engine::{
 };
 use crate::jobs::Job;
 use crate::review::coach::{
-    CoachState, MOVETIME_MS, MULTIPV, MoveRecord, MoveReport, Strictness, pv_san,
+    CoachState, MOVETIME_MS, MULTIPV, MoveRecord, Strictness, pv_san,
 };
-use crate::review::{self, Classification};
+use crate::review;
 use crate::session::{Clock, Handicap, SessionEnd, TimeControl};
 use crate::sound::SoundKind;
 use crate::ui::board::{self, BoardAction, BoardOverlay, BoardState, Mode};
@@ -102,48 +101,6 @@ mod draw_offer {
         move_number(ply) >= MIN_ACCEPT_MOVE && perceived <= ACCEPT_CP
     }
 }
-
-/// Shell chrome used to derive the board size from the window itself rather
-/// than from the scroll viewport, so the board never jumps when panel content
-/// changes. These mirror `app::shell`.
-const SIDEBAR_W: f32 = crate::theme::RAIL_SLOT_W;
-const TOPBAR_H: f32 = 58.0;
-const FOOTER_H: f32 = 30.0;
-const PAGE_PAD: f32 = 28.0;
-/// Leave room for a vertical scrollbar so the two columns always fit.
-const SCROLLBAR_SAFE: f32 = 10.0;
-
-/// Fixed board-card slots. Every row is allocated at its own height, so a
-/// status, error, notice or eval-bar change never moves the board.
-const BOARD_CARD_PAD: f32 = 14.0;
-const BOARD_CHIP_H: f32 = 34.0;
-const BOARD_NOTICE_H: f32 = 18.0;
-const BOARD_STATUS_H: f32 = 18.0;
-const BOARD_ERROR_H: f32 = 16.0;
-const BOARD_INPUT_H: f32 = 34.0;
-const BOARD_FEN_H: f32 = 16.0;
-const BOARD_GAP: f32 = 8.0;
-const BOARD_SMALL_GAP: f32 = 4.0;
-const EVAL_BAR_W: f32 = 14.0;
-const EVAL_BAR_GAP: f32 = 6.0;
-/// Card padding plus every fixed row and gap, excluding the square itself.
-const BOARD_CARD_CHROME: f32 = 2.0 * BOARD_CARD_PAD
-    + BOARD_CHIP_H
-    + 2.0
-    + BOARD_NOTICE_H
-    + BOARD_GAP
-    + BOARD_GAP
-    + BOARD_STATUS_H
-    + BOARD_ERROR_H
-    + 6.0
-    + BOARD_INPUT_H
-    + BOARD_SMALL_GAP
-    + BOARD_FEN_H;
-
-/// Fixed player row height so the thinking slot can toggle without resizing.
-const PLAYER_ROW_H: f32 = 52.0;
-/// Search budget for an on-demand hint (milliseconds).
-const HINT_MOVETIME_MS: u64 = 500;
 
 /// Which kind of live game a session is.
 ///
@@ -289,6 +246,12 @@ pub struct LiveGameState {
     export_job: Option<Job<Result<String, String>>>,
     /// True once the ladder record for this game is written or checked.
     ladder_recorded: bool,
+    /// Last ply written by the per-move autosave.
+    autosaved_ply: Option<usize>,
+    /// Suppresses the "Game saved" toast for quiet per-move autosaves.
+    autosave_quiet: bool,
+    /// Whole seconds remaining last ticked under ten seconds, if any.
+    low_time_tick: Option<u32>,
 }
 
 /// One outstanding draw-offer evaluation.
@@ -431,6 +394,9 @@ impl LiveGameState {
             reopening: None,
             export_job: None,
             ladder_recorded: false,
+            autosaved_ply: None,
+            autosave_quiet: false,
+            low_time_tick: None,
         };
         state.apply_start();
         state
@@ -474,6 +440,9 @@ impl LiveGameState {
         self.reopening = None;
         self.export_job = None;
         self.ladder_recorded = false;
+        self.autosaved_ply = None;
+        self.autosave_quiet = false;
+        self.low_time_tick = None;
         self.started = Instant::now();
         self.candidates.clear();
         self.session = None;
@@ -497,12 +466,6 @@ impl LiveGameState {
     /// reports and quality labels). Bot games return false.
     pub fn live_review(&self) -> bool {
         self.mode.live_review()
-    }
-
-    /// Whether the Hint button is available right now: hints allowed for this
-    /// game, the game is live, and it is the player's turn.
-    pub fn can_hint(&self) -> bool {
-        self.allow_hints && !self.finished() && self.is_player_turn()
     }
 
     /// True once either the rules or the session has decided the game.
@@ -576,6 +539,8 @@ impl LiveGameState {
         } else if let Some(entry) = self.game.last_entry() {
             if entry.mv.is_castle() {
                 SoundKind::Castle
+            } else if chess_core::promotion_role(entry.mv).is_some() {
+                SoundKind::Promotion
             } else if entry.mv.is_capture() {
                 SoundKind::Capture
             } else {
@@ -611,7 +576,6 @@ impl LiveGameState {
         let fen_before = self.game.fen();
         let ply = self.game.ply();
         let pressure = self.time_pressure() > 0.0;
-        let sacrifice = review::is_sacrifice(self.game.position(), mv);
         let captured = review::is_capture(mv);
         let (played_from, played_to, record) = {
             let entry = self.game.play(mv).map_err(|e| e.to_string())?;
@@ -626,7 +590,6 @@ impl LiveGameState {
                     to: chess_core::move_to(entry.mv),
                     in_book: false,
                     time_pressure: pressure,
-                    sacrifice,
                     captured,
                 },
             )
@@ -664,7 +627,6 @@ impl LiveGameState {
         let ply = self.game.ply();
         let pressure = self.time_pressure() > 0.0;
         let parsed_mv = chess_core::parse_uci(self.game.position(), uci);
-        let sacrifice = parsed_mv.is_some_and(|m| review::is_sacrifice(self.game.position(), m));
         let captured = parsed_mv.is_some_and(review::is_capture);
         let (played_from, played_to, record) = {
             let entry = self
@@ -682,7 +644,6 @@ impl LiveGameState {
                     to: chess_core::move_to(entry.mv),
                     in_book,
                     time_pressure: pressure,
-                    sacrifice,
                     captured,
                 },
             )
@@ -754,6 +715,7 @@ impl LiveGameState {
         self.draw_eval_bot_cp = None;
         self.draw_message = None;
         self.error = None;
+        self.low_time_tick = None;
         Ok(())
     }
 
@@ -823,6 +785,16 @@ impl LiveGameState {
 
 pub fn draw(app: &mut App, ui: &mut egui::Ui, wood: bool) {
     let _span = tracing::trace_span!("live_screen").entered();
+    // Marker for build/path verification and opt-in diagnostics for the live
+    // screen. Off unless CT_LIVE_DEBUG is set, and never shown in the UI
+    // otherwise (no ply, engine or weakening readouts in bot games).
+    if std::env::var_os("CT_LIVE_DEBUG").is_some() {
+        static MARKED: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
+        if !MARKED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            eprintln!("CHESSTLE_LIVE_SCREEN_V2 live_game::draw");
+        }
+    }
     // One monochrome theme serves every route; the `wood` flag is retained for
     // the legacy Screen 11 route signature.
     let _ = wood;
@@ -838,173 +810,54 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, wood: bool) {
     start_opponent_if_needed(app);
     start_coach_if_needed(app);
     pump_live_io(app);
+    autosave_if_needed(app);
     ensure_saved_games(app);
 
-    let hunting_export = app.live.as_ref().is_some_and(|s| s.export_job.is_some());
     let opponent = app.engine.engine_info().map(|i| i.name.clone());
-    let (colour, control, handicap) = app
-        .live
-        .as_ref()
-        .map(|s| (s.player_colour, s.control, s.handicap))
-        .unwrap_or((Color::White, TimeControl::PRESETS[0].1, Handicap::default()));
-    let mut detail = format!(
-        "You play {} · {} · {} theme · moves saved to this profile",
-        colour_name(colour),
-        control.label(),
-        theme.name
-    );
-    if !handicap.is_none() {
-        detail = format!("{detail} · {}", handicap.summary());
-    }
-    let live_review = app.live.as_ref().is_some_and(|s| s.live_review());
-    let title = if live_review { "Coach Game" } else { "Live Game" };
-    let subtitle = match &app.opponent {
-        Some(bot) => format!("{} · {} · {detail}", bot.name, bot.band().label()),
-        None => match &opponent {
-            Some(name) => format!("{name} · full strength · {detail}"),
-            None => format!("waiting for the engine · {detail}"),
-        },
-    };
-
-    let header_top = ui.cursor().top();
-    let pgn_open_id = egui::Id::unique("live-pgn-menu-open");
-    let mut pgn_open = ui
-        .ctx()
-        .data(|d| d.get_temp::<bool>(pgn_open_id))
-        .unwrap_or(false);
-    let mut pgn_button_rect = egui::Rect::NOTHING;
-    page_header(ui, &theme, title, &subtitle, |ui| {
-        if widgets::button(ui, &theme, "New game", ButtonKind::Secondary).clicked() {
-            let bot = app.opponent.clone();
-            let mode = app.live.as_ref().map(|s| s.mode).unwrap_or(GameMode::Bot);
-            app.open_game_setup_mode(bot, mode, ui.ctx());
-        }
-        let pgn_btn = widgets::button(ui, &theme, "PGN", ButtonKind::Ghost);
-        if pgn_btn.clicked() {
-            pgn_open = !pgn_open;
-        }
-        pgn_button_rect = pgn_btn.rect;
-    });
-    let header_h = (ui.cursor().top() - header_top).max(0.0);
-
-    // Secondary export actions live in a small menu behind the PGN button,
-    // so the header keeps a single control next to New game.
-    let mut copy_pgn = false;
-    let mut export_clicked = false;
-    if pgn_open {
-        let ctx = ui.ctx().clone();
-        let pos = pgn_button_rect.left_bottom() + vec2(0.0, 4.0);
-        let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-        let area = egui::Area::new(egui::Id::unique("live-pgn-menu"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(pos)
-            .show(&ctx, |ui| {
-                egui::Frame::NONE
-                    .fill(theme.surface.c())
-                    .stroke(egui::Stroke::new(1.0, theme.border.c()))
-                    .inner_margin(egui::Margin::same(8))
-                    .show(ui, |ui| {
-                        ui.set_width(150.0);
-                        ui.spacing_mut().item_spacing.y = 4.0;
-                        if widgets::button(ui, &theme, "Copy PGN", ButtonKind::Ghost).clicked() {
-                            copy_pgn = true;
-                            close = true;
-                        }
-                        let export_label = if hunting_export {
-                            "Exporting…"
-                        } else {
-                            "Export PGN"
-                        };
-                        if widgets::button(ui, &theme, export_label, ButtonKind::Ghost).clicked()
-                            && !hunting_export
-                        {
-                            export_clicked = true;
-                            close = true;
-                        }
-                    });
-            });
-        let pointer_click = ctx.input(|i| i.pointer.any_click());
-        if pointer_click
-            && let Some(pos) = ctx.pointer_interact_pos()
-            && !pgn_button_rect.contains(pos)
-            && !area.response.rect.contains(pos)
-        {
-            close = true;
-        }
-        if close {
-            pgn_open = false;
-        }
-    }
-    ui.ctx().data_mut(|d| d.insert_temp(pgn_open_id, pgn_open));
-    if copy_pgn {
-        let pgn = current_pgn(app);
-        ui.ctx().copy_text(pgn);
-        app.toast("PGN copied to clipboard", false);
-    }
-    if export_clicked && !hunting_export {
-        export_pgn(app, ui);
-    }
-
-    // Size the board from the window and the fixed shell chrome, never from
-    // scroll-viewport content. The right rail is a narrow fixed-width column
-    // and the board card reserves every slot around the square, so nothing
-    // inside the game can change the square's size or position between moves.
     let window = ui.ctx().content_rect();
-    let total_w =
-        (window.width() - SIDEBAR_W - 2.0 * PAGE_PAD - SCROLLBAR_SAFE).max(320.0);
-    let total_h =
-        (window.height() - TOPBAR_H - FOOTER_H - 2.0 * PAGE_PAD - header_h).max(260.0);
-    let rail_w = 300.0_f32.min((total_w * 0.34).max(230.0));
-    let max_side_w = (total_w
-        - rail_w
-        - widgets::GAP
-        - 2.0 * BOARD_CARD_PAD
-        - EVAL_BAR_W
-        - EVAL_BAR_GAP)
-        .max(160.0);
-    let max_side_h = (total_h - BOARD_CARD_CHROME).max(160.0);
-    let board_side = max_side_h.min(max_side_w);
-    // The board card hugs the square and, in a coach game, its eval-bar slot.
-    // The square itself is always sized from the same formula so switching
-    // modes never changes the board size. The card and narrow rail are centred
-    // together as one group in the window.
-    let bar_slot_w = if live_review {
-        EVAL_BAR_W + EVAL_BAR_GAP
-    } else {
-        0.0
-    };
-    let card_w = 2.0 * BOARD_CARD_PAD + bar_slot_w + board_side;
-    let group_w = card_w + widgets::GAP + rail_w;
-    let offset = ((total_w - group_w) * 0.5).max(0.0);
+    let (board_side, panel_w, _collapsed) =
+        crate::theme::live_layout(window.width(), window.height());
+    let area = ui.available_rect_before_wrap();
+    let margin_y = crate::theme::LIVE_MARGIN_Y;
+    let gap = crate::theme::LIVE_GAP;
+    let panel_right = window.right() - gap;
+    let panel_left = panel_right - panel_w;
+    let panel_rect = egui::Rect::from_min_max(
+        egui::pos2(panel_left, area.top() + margin_y),
+        egui::pos2(panel_right, area.bottom() - margin_y),
+    );
+    let region_left = area.left() + gap;
+    let region_right = (panel_left - gap).max(region_left);
+    let col_left = region_left + ((region_right - region_left - board_side) * 0.5).max(0.0);
+    let col_h = 2.0 * crate::theme::LIVE_STRIP_H
+        + 2.0 * crate::theme::LIVE_STRIP_GAP
+        + board_side;
+    let col_top = area.top() + ((area.height() - col_h) * 0.5).max(0.0);
+    let col_rect = egui::Rect::from_min_size(
+        egui::pos2(col_left, col_top),
+        egui::vec2(board_side, col_h),
+    );
 
     let mut action = None;
     let mut command = None;
-    ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        ui.add_space(offset);
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            ui.set_width(card_w);
-            board_card(app, ui, &theme, board_side, &mut action);
-        });
-        ui.add_space(widgets::GAP);
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            ui.set_width(rail_w);
-            players_card(app, ui, &theme, &opponent);
-            ui.add_space(widgets::GAP);
-            command = game_card(app, ui, &theme);
-            ui.add_space(widgets::GAP);
-            if live_review {
-                analysis_card(app, ui, &theme);
-                ui.add_space(widgets::GAP);
-                saved_card(app, ui, &theme);
-            } else {
-                // Bot game: just the move list, with no review or coach UI.
-                plain_moves_card(app, ui, &theme);
-            }
-        });
-    });
+
+    let mut column_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("live-board-column")
+            .max_rect(col_rect)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    column_ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+    draw_board_column(app, &mut column_ui, &theme, &opponent, board_side, &mut action);
+
+    let mut panel_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("live-side-panel")
+            .max_rect(panel_rect)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    panel_ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+    draw_side_panel(app, &mut panel_ui, &theme, panel_rect, &mut command);
 
     if let Some(action) = action {
         match action {
@@ -1012,10 +865,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, wood: bool) {
                 from,
                 to,
                 promotion,
-            } => {
-                play_player_move(app, from, to, promotion);
-            }
-            // The promotion picker below the board completes this action.
+            } => play_player_move(app, from, to, promotion),
             BoardAction::Promote { .. } => {}
         }
     }
@@ -1031,22 +881,60 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, wood: bool) {
                 end_session(app, SessionEnd::Resigned(colour));
             }
             GameCommand::Draw => offer_draw(app),
-            GameCommand::Takeback => take_back(app),
+            GameCommand::SavePgn => export_pgn(app, ui),
+            GameCommand::Review(id) => open_game_review(app, ui.ctx(), id),
+            GameCommand::NewGame => {
+                let bot = app.opponent.clone();
+                let mode = app.live.as_ref().map(|s| s.mode).unwrap_or(GameMode::Bot);
+                app.open_game_setup_mode(bot, mode, ui.ctx());
+            }
+            GameCommand::ToggleAppearance => {
+                crate::ui::screens::appearance::toggle(ui.ctx());
+            }
         }
     }
 
-    // A pending promotion is drawn here so the picker can borrow the state.
+    // The appearance & sounds drawer floats over the side panel while open.
+    crate::ui::screens::appearance::draw(app, ui.ctx(), &theme);
+
+    // A pending promotion is drawn as a small floating chooser over the board.
     let promotion = app.live.as_ref().and_then(|s| s.board.pending_promotion);
     if let Some((from, to)) = promotion {
-        let theme = theme.clone();
-        let chosen = match app.live.as_mut() {
-            Some(state) => widgets::card(ui, &theme, 10.0, |ui| {
-                ui.horizontal(|ui| {
-                    widgets::section_label(ui, &theme, "Promote to");
-                    board::promotion_picker(ui, &theme, &mut state.pieces, state.game.turn(), 44.0)
-                })
-                .inner
-            }),
+        let anchor = app
+            .live
+            .as_ref()
+            .and_then(|s| s.board.last_rect)
+            .map(|r| r.center())
+            .unwrap_or_else(|| window.center());
+        let ctx = ui.ctx().clone();
+        let chosen: Option<Role> = match app.live.as_mut() {
+            Some(state) => {
+                let area = egui::Area::new(egui::Id::unique("live-promotion-chooser"))
+                    .order(egui::Order::Foreground)
+                    .fixed_pos(anchor - egui::vec2(110.0, 28.0))
+                    .show(&ctx, |ui| {
+                        egui::Frame::NONE
+                            .fill(theme.surface.c())
+                            .stroke(egui::Stroke::new(1.0, theme.border.c()))
+                            .corner_radius(egui::CornerRadius::same(theme.radius.min(20.0) as u8))
+                            .inner_margin(egui::Margin::same(10))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                    board::promotion_picker(
+                                        ui,
+                                        &theme,
+                                        &mut state.pieces,
+                                        state.game.turn(),
+                                        46.0,
+                                    )
+                                })
+                                .inner
+                            })
+                            .inner
+                    });
+                area.inner
+            }
             None => None,
         };
         if let Some(role) = chosen {
@@ -1058,11 +946,884 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, wood: bool) {
     }
 
     autosave_if_finished(app);
+    autosave_if_needed(app);
     pump_live_io(app);
-    result_screen(app, ui, &theme);
+}
+
+fn draw_board_column(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    theme: &crate::theme::Theme,
+    engine_name: &Option<String>,
+    board_side: f32,
+    action: &mut Option<BoardAction>,
+) {
+    let board_theme = app.board_theme();
+    let Some(state) = app.live.as_ref() else {
+        return;
+    };
+    let player_name = app
+        .active_profile()
+        .map(|p| p.name.clone())
+        .unwrap_or_else(|| "Player".into());
+    let opponent_name = app
+        .opponent
+        .as_ref()
+        .map(|b| b.name.clone())
+        .or_else(|| engine_name.clone())
+        .unwrap_or_else(|| "Stockfish".into());
+    let opponent_detail = detail_for(app);
+    let opponent_short = match &app.opponent {
+        Some(bot) => bot.chesscom.to_string(),
+        None => "Full strength".into(),
+    };
+    let player_short = app
+        .active_profile()
+        .and_then(|p| p.chesscom_rating.or(p.lichess_rating))
+        .map(|r| r.to_string())
+        .unwrap_or_else(|| "Unrated".into());
+    let (player_name, opponent_name) = if state.flip {
+        (player_name, opponent_name)
+    } else {
+        (player_name, opponent_name)
+    };
+
+    let engine_colour = if state.player_colour == Color::White {
+        Color::Black
+    } else {
+        Color::White
+    };
+    let timed = !state.clock.is_untimed();
+    let finished = state.finished();
+    let engine_to_move = !finished && state.game.turn() == engine_colour;
+    let player_to_move = !finished && state.game.turn() == state.player_colour;
+    let opponent_thinking = engine_to_move && state.thinking;
+    let opponent_clock = if timed {
+        state.clock.display(engine_colour)
+    } else {
+        "∞".into()
+    };
+    let player_clock = if timed {
+        state.clock.display(state.player_colour)
+    } else {
+        "∞".into()
+    };
+    let opponent_flagged = timed && state.clock.remaining(engine_colour) <= 0;
+    let player_flagged = timed && state.clock.remaining(state.player_colour) <= 0;
+
+    let (strip_rect, _) = ui.allocate_exact_size(
+        egui::vec2(board_side, crate::theme::LIVE_STRIP_H),
+        egui::Sense::hover(),
+    );
+    draw_player_strip(
+        ui,
+        theme,
+        strip_rect,
+        &opponent_name,
+        &opponent_short,
+        &opponent_detail,
+        &opponent_clock,
+        engine_to_move,
+        opponent_thinking,
+        opponent_flagged,
+    );
+    ui.add_space(crate::theme::LIVE_STRIP_GAP);
+
+    let Some(state) = app.live.as_mut() else {
+        return;
+    };
+    let mode = state.mode();
+    let live_review = state.live_review();
+    let mut overlay = if live_review {
+        coach_overlay(state)
+    } else {
+        BoardOverlay {
+            blindfold: state.blindfold,
+            ..BoardOverlay::default()
+        }
+    };
+    if !live_review {
+        overlay.arrow = None;
+        overlay.marks.clear();
+        overlay.highlights.clear();
+        overlay.arrows.clear();
+    }
+    overlay.animate = !app.perf.reduced_motion && app.perf.animations;
+    if state.browse_ply.is_some() {
+        overlay.arrow = None;
+        overlay.marks.clear();
+    }
+    if let Some(ply) = state.browse_ply
+        && state.browse_game.as_ref().map(|(p, _)| *p) != Some(ply)
+    {
+        let game = state.game.position_at(ply);
+        state.browse_game = Some((ply, game));
+    }
+    let shown = match state.browse_ply {
+        Some(_) => state
+            .browse_game
+            .as_ref()
+            .map(|(_, game)| game)
+            .unwrap_or(&state.game),
+        None => &state.game,
+    };
+    let (_, got) = board::show(
+        ui,
+        &board_theme,
+        &mut state.pieces,
+        shown,
+        state.flip,
+        board_side,
+        &mut state.board,
+        &overlay,
+        mode,
+    );
+    if got.is_some() {
+        *action = got;
+    }
+    ui.add_space(crate::theme::LIVE_STRIP_GAP);
+    let (strip_rect, _) = ui.allocate_exact_size(
+        egui::vec2(board_side, crate::theme::LIVE_STRIP_H),
+        egui::Sense::hover(),
+    );
+    draw_player_strip(
+        ui,
+        theme,
+        strip_rect,
+        &player_name,
+        &player_short,
+        &player_name,
+        &player_clock,
+        player_to_move,
+        false,
+        player_flagged,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_player_strip(
+    ui: &mut egui::Ui,
+    theme: &crate::theme::Theme,
+    rect: egui::Rect,
+    name: &str,
+    short: &str,
+    tooltip: &str,
+    clock: &str,
+    active: bool,
+    thinking: bool,
+    flagged: bool,
+) {
+    let painter = ui.painter_at(rect);
+    let avatar_r = crate::theme::LIVE_AVATAR_PX;
+    let avatar_rect = egui::Rect::from_min_size(
+        egui::pos2(rect.left() + 2.0, rect.center().y - avatar_r * 0.5),
+        egui::vec2(avatar_r, avatar_r),
+    );
+    painter.circle_filled(
+        avatar_rect.center(),
+        avatar_r * 0.5,
+        theme.surface_3.c(),
+    );
+    painter.circle_stroke(
+        avatar_rect.center(),
+        avatar_r * 0.5,
+        egui::Stroke::new(1.0, theme.border.c()),
+    );
+    let initial: String = name
+        .chars()
+        .find(|c| c.is_alphanumeric())
+        .map(|c| c.to_uppercase().collect())
+        .unwrap_or_else(|| "?".into());
+    painter.text(
+        avatar_rect.center(),
+        egui::Align2::CENTER_CENTER,
+        initial,
+        fonts::heading(14.0),
+        theme.text.c(),
+    );
+
+    let clock_w = crate::theme::LIVE_CLOCK_W;
+    let right_area = rect.right() - clock_w - 8.0;
+    let text_left = avatar_rect.right() + 12.0;
+    let name_font = fonts::heading(14.0);
+    let short_font = egui::FontId::proportional(11.0);
+    let name_pos = egui::pos2(text_left, rect.center().y - 9.0);
+    let short_pos = egui::pos2(text_left, rect.center().y + 4.0);
+    let name_galley = painter.layout_no_wrap(
+        name.to_owned(),
+        name_font,
+        theme.text.c(),
+    );
+    let clip_w = (right_area - text_left - 18.0).max(20.0);
+    let name_rect = egui::Rect::from_min_size(name_pos, egui::vec2(clip_w.min(name_galley.size().x), 18.0));
+    painter.with_clip_rect(egui::Rect::from_min_max(
+        egui::pos2(text_left, rect.top()),
+        egui::pos2(right_area - 16.0, rect.bottom()),
+    ))
+    .galley(name_pos, name_galley, theme.text.c());
+    let short_galley = painter.layout_no_wrap(short.to_owned(), short_font, theme.text_dim.c());
+    painter.with_clip_rect(egui::Rect::from_min_max(
+        egui::pos2(text_left, rect.top()),
+        egui::pos2(right_area - 16.0, rect.bottom()),
+    ))
+    .galley(short_pos, short_galley, theme.text_dim.c());
+
+    // Fixed-size thinking slot: a small pulsing dot when the engine searches.
+    let dot_rect = egui::Rect::from_center_size(
+        egui::pos2(right_area - 8.0, rect.center().y),
+        egui::vec2(12.0, 12.0),
+    );
+    if thinking {
+        let t = ui.input(|i| i.time);
+        let pulse = 0.5 + 0.5 * (t * 4.0).sin() as f32;
+        painter.circle_filled(
+            dot_rect.center(),
+            3.5,
+            theme.accent.with_alpha((90.0 + 130.0 * pulse) as u8),
+        );
+        ui.ctx().request_repaint_after(Duration::from_millis(60));
+    }
+
+    let clock_rect = egui::Rect::from_min_size(
+        egui::pos2(rect.right() - clock_w, rect.center().y - 17.0),
+        egui::vec2(clock_w, 34.0),
+    );
+    let radius = egui::CornerRadius::same(8);
+    if active {
+        painter.rect_filled(clock_rect, radius, theme.accent.c());
+    } else {
+        painter.rect_filled(clock_rect, radius, theme.surface_2.c());
+        painter.rect_stroke(
+            clock_rect,
+            radius,
+            egui::Stroke::new(1.0, theme.border.c()),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let clock_colour = if flagged {
+        theme.bad.c()
+    } else if active {
+        theme.on_accent()
+    } else {
+        theme.text.c()
+    };
+    painter.text(
+        clock_rect.center(),
+        egui::Align2::CENTER_CENTER,
+        clock,
+        fonts::mono(crate::theme::LIVE_CLOCK_FONT),
+        clock_colour,
+    );
+
+    let resp = ui.interact(
+        egui::Rect::from_min_max(name_rect.min, egui::pos2(right_area, name_rect.max.y)),
+        ui.scope_id().with(("live-strip-name", name)),
+        egui::Sense::hover(),
+    );
+    if !tooltip.is_empty() {
+        resp.on_hover_text(tooltip);
+    }
+}
+
+/// Compact live-coach readout (evaluation, best line, latest note). Shown
+/// only for coach games; bot games return early from `GameMode::live_review`.
+fn coach_panel(ui: &mut egui::Ui, theme: &crate::theme::Theme, state: &LiveGameState) {
+    let mut shown = false;
+    if let Some(eval) = state.coach.eval_at(state.game.ply())
+        && let Some(score) = eval.score()
+    {
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("Coach")
+                    .font(fonts::heading(10.5))
+                    .color(theme.text_dim.c()),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                widgets::chip(
+                    ui,
+                    theme,
+                    &format!("eval {}", score_text(score, state.game.turn())),
+                    theme.text_dim.c(),
+                );
+            });
+        });
+        if let Some(line) = eval.best() {
+            let pv = pv_san(state.game.position(), &line.pv, 4);
+            if !pv.is_empty() {
+                ui.label(
+                    RichText::new(pv.join(" "))
+                        .font(fonts::mono(10.5))
+                        .color(theme.text_dim.c()),
+                );
+            }
+        }
+        shown = true;
+    }
+    if let Some(report) = state.coach.reports().last() {
+        if let Some(paragraph) = report.note.paragraphs().first() {
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                let _ = crate::ui::badges::badge(ui, report.class, 15.0);
+                ui.label(
+                    RichText::new(paragraph)
+                        .font(egui::FontId::proportional(11.0))
+                        .color(theme.text_dim.c()),
+                );
+            });
+        }
+        shown = true;
+    }
+    if shown {
+        ui.add_space(8.0);
+    }
+}
+
+fn draw_side_panel(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    theme: &crate::theme::Theme,
+    rect: egui::Rect,
+    command: &mut Option<GameCommand>,
+) {
+    let painter = ui.painter_at(rect);
+    let radius = egui::CornerRadius::same(theme.radius.min(20.0) as u8);
+    painter.rect_filled(rect, radius, theme.surface.c());
+    painter.rect_stroke(
+        rect,
+        radius,
+        egui::Stroke::new(1.0, theme.border.c()),
+        egui::StrokeKind::Inside,
+    );
+    let pad = crate::theme::LIVE_PANEL_PAD;
+    let inner = rect.shrink(pad);
+    let mut panel = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("live-panel-inner")
+            .max_rect(inner)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    panel.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+    if rect.width() <= crate::theme::LIVE_PANEL_COLLAPSED + 1.0 {
+        draw_collapsed_panel(app, &mut panel, theme, rect, command);
+        return;
+    }
+    let Some(state) = app.live.as_ref() else {
+        return;
+    };
+    let finished = state.finished();
+    let saved = state.saved_id;
+    let saving = state.save_job.is_some();
+    let mut local_command = None;
+    if std::env::var_os("CT_LIVE_DEBUG").is_some() {
+        let mode = match state.mode {
+            GameMode::Bot => "bot",
+            GameMode::Coach => "coach",
+        };
+        panel.label(
+            RichText::new(format!("debug · {} · ply {}", mode, state.game.ply()))
+                .font(fonts::mono(10.0))
+                .color(theme.text_dim.c()),
+        );
+        panel.add_space(4.0);
+    }
+
+    if finished {
+        let result_line = format!("{} · {}", state.result(), result_reason(state));
+        panel.label(
+            RichText::new("Game over")
+                .font(fonts::heading(11.0))
+                .color(theme.text_dim.c()),
+        );
+        panel.add_space(4.0);
+        panel.label(
+            RichText::new(result_line)
+                .font(fonts::heading(15.0))
+                .color(theme.text.c()),
+        );
+        panel.add_space(10.0);
+        panel.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            match saved.filter(|_| !saving) {
+                Some(id) => {
+                    if widgets::button(ui, theme, "Review game", ButtonKind::Primary).clicked() {
+                        local_command = Some(GameCommand::Review(id));
+                    }
+                }
+                None => {
+                    let _ = widgets::disabled_button(ui, theme, "Review game");
+                }
+            }
+            if widgets::button(ui, theme, "New game", ButtonKind::Secondary).clicked() {
+                local_command = Some(GameCommand::NewGame);
+            }
+        });
+        panel.add_space(12.0);
+    } else {
+        let ucis = state.game.uci_history();
+        if let Some(opening) = crate::learn::options::identify(&ucis) {
+            panel.horizontal(|ui| {
+                ui.label(
+                    RichText::new(opening.name)
+                        .font(fonts::heading(13.0))
+                        .color(theme.text.c()),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        RichText::new(opening.eco)
+                            .font(fonts::mono(10.5))
+                            .color(theme.text_dim.c()),
+                    );
+                });
+            });
+            panel.add_space(8.0);
+        }
+        // Live coach readouts exist only in coach games, never in bot games.
+        if state.mode.live_review() {
+            coach_panel(&mut panel, theme, state);
+        }
+        // Move list fills the space between the opening row and bottom controls.
+        let bottom_h = crate::theme::LIVE_STATUS_H
+            + 8.0
+            + crate::theme::LIVE_ACTION_ROW_H
+            + 8.0
+            + 32.0;
+        let moves_h = (panel.available_height() - bottom_h).max(40.0);
+        let current_ply = state.browse_ply.unwrap_or(state.game.ply());
+        let pairs = state.game.move_pairs();
+        if !pairs.is_empty() {
+            egui::ScrollArea::vertical()
+                .id_salt("live-move-list")
+                .max_height(moves_h)
+                .auto_shrink([false, false])
+                .stick_to_bottom(true)
+                .show(&mut panel, |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    let avail_w = ui.available_width();
+                    let num_w = 28.0;
+                    let cell_w = ((avail_w - num_w - 12.0) * 0.5).max(40.0);
+                    for (n, white, black) in pairs {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 0.0;
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(num_w, crate::theme::LIVE_MOVE_ROW_H),
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    ui.label(
+                                        RichText::new(format!("{n}."))
+                                            .font(fonts::mono(11.0))
+                                            .color(theme.text_dim.c()),
+                                    );
+                                },
+                            );
+                            let base = (n as usize - 1) * 2;
+                            move_panel_cell(
+                                ui,
+                                theme,
+                                white,
+                                cell_w,
+                                current_ply == base + 1,
+                            );
+                            move_panel_cell(
+                                ui,
+                                theme,
+                                black,
+                                cell_w,
+                                current_ply == base + 2,
+                            );
+                        });
+                    }
+                });
+        } else {
+            panel.add_space(4.0);
+        }
+    }
+
+    // Bottom controls pinned to the bottom of the panel.
+    let controls_h = crate::theme::LIVE_STATUS_H
+        + 8.0
+        + crate::theme::LIVE_ACTION_ROW_H
+        + 8.0
+        + 32.0;
+    let used = panel.min_rect().height();
+    let spare = (inner.height() - used - controls_h).max(0.0);
+    panel.add_space(spare);
+
+    let draw_message = app
+        .live
+        .as_ref()
+        .and_then(|s| s.draw_message.clone())
+        .or_else(|| app.live.as_ref().and_then(|s| s.error.clone()));
+    let confirm = app
+        .live
+        .as_ref()
+        .is_some_and(|s| s.confirm_resign && !s.finished());
+    let (can_draw, draw_pending) = app
+        .live
+        .as_ref()
+        .map(|s| {
+            (
+                !s.finished()
+                    && s.is_player_turn()
+                    && s.draw_pending.is_none()
+                    && s.draw_cooldown == 0,
+                s.draw_pending.is_some() || s.draw_cooldown > 0,
+            )
+        })
+        .unwrap_or((false, false));
+
+    // Status line: fixed height above the action row. It holds the draw
+    // answer, errors, or the resign confirmation.
+    let (status_rect, _) = panel.allocate_exact_size(
+        egui::vec2(panel.available_width(), crate::theme::LIVE_STATUS_H),
+        egui::Sense::hover(),
+    );
+    if confirm {
+        let mut confirm_now = false;
+        let mut cancel = false;
+        let mut row = panel.new_child(
+            egui::UiBuilder::new()
+                .max_rect(status_rect)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        row.label(
+            RichText::new("Resign this game?")
+                .font(fonts::heading(12.0))
+                .color(theme.text.c()),
+        );
+        row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if mini_button(ui, theme, "Confirm", true) {
+                confirm_now = true;
+            }
+            if mini_button(ui, theme, "Cancel", false) {
+                cancel = true;
+            }
+        });
+        if let Some(state) = app.live.as_mut() {
+            if confirm_now {
+                state.confirm_resign = false;
+            }
+            if cancel {
+                state.confirm_resign = false;
+            }
+        }
+        if confirm_now {
+            local_command = Some(GameCommand::Resign);
+        }
+    } else if let Some(message) = draw_message {
+        let (label, colour) = if let Some(state) = app.live.as_ref()
+            && state.error.is_some()
+            && state.draw_message.is_none()
+        {
+            (message, theme.bad.c())
+        } else {
+            (message, theme.text_dim.c())
+        };
+        panel.allocate_ui_with_layout(
+            egui::vec2(panel.available_width(), 0.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(label)
+                            .font(egui::FontId::proportional(11.5))
+                            .color(colour),
+                    )
+                    .truncate(),
+                );
+            },
+        );
+    }
+
+    if !finished {
+        panel.add_space(4.0);
+    }
+    let action_row_h = crate::theme::LIVE_ACTION_ROW_H;
+    let (action_rect, _) = panel.allocate_exact_size(
+        egui::vec2(panel.available_width(), action_row_h),
+        egui::Sense::hover(),
+    );
+    if !finished {
+        let mut row = panel.new_child(
+            egui::UiBuilder::new()
+                .max_rect(action_rect)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        row.spacing_mut().item_spacing.x = 8.0;
+        let resign_enabled = !confirm;
+        if action_icon_button(&mut row, theme, "flag", "Resign", resign_enabled, 38.0) {
+            if let Some(state) = app.live.as_mut() {
+                state.confirm_resign = !state.confirm_resign;
+            }
+        }
+        if half_icon_button(
+            &mut row,
+            theme,
+            "Offer draw",
+            can_draw && !draw_pending,
+            38.0,
+        ) {
+            local_command = Some(GameCommand::Draw);
+        }
+    }
+    panel.add_space(4.0);
+    let (small_rect, _) = panel.allocate_exact_size(
+        egui::vec2(panel.available_width(), 32.0),
+        egui::Sense::hover(),
+    );
+    {
+        let mut row = panel.new_child(
+            egui::UiBuilder::new()
+                .max_rect(small_rect)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        row.spacing_mut().item_spacing.x = 6.0;
+        if icon_text_button(&mut row, theme, "download", "Download PGN") {
+            local_command = Some(GameCommand::SavePgn);
+        }
+        row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if action_icon_button(ui, theme, "cog", "Appearance & sounds", true, 30.0) {
+                local_command = Some(GameCommand::ToggleAppearance);
+            }
+        });
+    }
+
+    if local_command.is_some() {
+        *command = local_command;
+    }
+}
+
+/// Icon-only panel used when the window is too narrow to keep the full panel
+/// without shrinking the board. Resign, draw, download and cog remain.
+fn draw_collapsed_panel(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    theme: &crate::theme::Theme,
+    rect: egui::Rect,
+    command: &mut Option<GameCommand>,
+) {
+    let Some(state) = app.live.as_ref() else {
+        return;
+    };
+    let finished = state.finished();
+    let confirm = state.confirm_resign && !finished;
+    let can_draw = !finished
+        && state.is_player_turn()
+        && state.draw_pending.is_none()
+        && state.draw_cooldown == 0;
+    let draw_pending = state.draw_pending.is_some() || state.draw_cooldown > 0;
+    let mut local = None;
+    let mut column = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("live-panel-collapsed")
+            .max_rect(rect.shrink2(egui::vec2(9.0, 14.0)))
+            .layout(egui::Layout::top_down(egui::Align::Center)),
+    );
+    column.spacing_mut().item_spacing = egui::vec2(0.0, 10.0);
+    if !finished {
+        if action_icon_button(
+            &mut column,
+            theme,
+            "flag",
+            if confirm { "Confirm resign" } else { "Resign" },
+            true,
+            38.0,
+        ) {
+            if confirm {
+                if let Some(state) = app.live.as_mut() {
+                    state.confirm_resign = false;
+                }
+                local = Some(GameCommand::Resign);
+            } else if let Some(state) = app.live.as_mut() {
+                state.confirm_resign = true;
+            }
+        }
+        if half_icon_button(
+            &mut column,
+            theme,
+            "Offer draw",
+            can_draw && !draw_pending,
+            38.0,
+        ) {
+            local = Some(GameCommand::Draw);
+        }
+    }
+    if action_icon_button(&mut column, theme, "download", "Download PGN", true, 34.0) {
+        local = Some(GameCommand::SavePgn);
+    }
+    if action_icon_button(
+        &mut column,
+        theme,
+        "cog",
+        "Appearance & sounds",
+        true,
+        34.0,
+    ) {
+        local = Some(GameCommand::ToggleAppearance);
+    }
+    if local.is_some() {
+        *command = local;
+    }
+}
+
+fn move_panel_cell(
+    ui: &mut egui::Ui,
+    theme: &crate::theme::Theme,
+    entry: Option<&chess_core::Entry>,
+    width: f32,
+    active: bool,
+) {
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(width, crate::theme::LIVE_MOVE_ROW_H),
+        egui::Sense::hover(),
+    );
+    let Some(entry) = entry else {
+        return;
+    };
+    if active {
+        ui.painter().rect_filled(
+            rect.shrink2(egui::vec2(2.0, 1.0)),
+            egui::CornerRadius::same(6),
+            theme.accent.c(),
+        );
+    }
+    let colour = if active {
+        theme.on_accent()
+    } else {
+        theme.text.c()
+    };
+    ui.painter().text(
+        egui::pos2(rect.left() + 8.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        &entry.san,
+        fonts::mono(12.0),
+        colour,
+    );
+}
+
+fn mini_button(ui: &mut egui::Ui, theme: &crate::theme::Theme, label: &str, primary: bool) -> bool {
+    let colour = if primary {
+        theme.on_accent()
+    } else {
+        theme.text_dim.c()
+    };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), fonts::heading(11.0), colour);
+    let size = egui::vec2(galley.size().x + 16.0, 24.0);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let fill = if primary {
+        theme.accent.c()
+    } else if response.hovered() {
+        theme.surface_3.c()
+    } else {
+        theme.surface_2.c()
+    };
+    ui.painter()
+        .rect_filled(rect, egui::CornerRadius::same(6), fill);
+    ui.painter().galley(
+        rect.center() - galley.size() / 2.0,
+        galley,
+        colour,
+    );
+    response.clicked()
+}
+
+/// The offer-draw action: a compact "1/2" glyph in the same hit area as the
+/// other action icons.
+fn half_icon_button(
+    ui: &mut egui::Ui,
+    theme: &crate::theme::Theme,
+    tooltip: &str,
+    enabled: bool,
+    size: f32,
+) -> bool {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::click());
+    let hovered = enabled && response.hovered();
+    if hovered {
+        ui.painter().rect_filled(
+            rect,
+            egui::CornerRadius::same(8),
+            theme.surface_3.c(),
+        );
+    }
+    let colour = if enabled {
+        if hovered { theme.text.c() } else { theme.text_dim.c() }
+    } else {
+        theme.text_dim.c().gamma_multiply(0.45)
+    };
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        "1/2",
+        fonts::mono(11.0),
+        colour,
+    );
+    let response = response.on_hover_text(tooltip);
+    enabled && response.clicked()
+}
+
+fn action_icon_button(
+    ui: &mut egui::Ui,
+    theme: &crate::theme::Theme,
+    icon: &str,
+    tooltip: &str,
+    enabled: bool,
+    size: f32,
+) -> bool {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::click());
+    let hovered = enabled && response.hovered();
+    if hovered {
+        ui.painter().rect_filled(
+            rect,
+            egui::CornerRadius::same(8),
+            theme.surface_3.c(),
+        );
+    }
+    let colour = if enabled {
+        if hovered { theme.text.c() } else { theme.text_dim.c() }
+    } else {
+        theme.text_dim.c().gamma_multiply(0.45)
+    };
+    let icon_rect = egui::Rect::from_center_size(rect.center(), egui::vec2(20.0, 20.0));
+    crate::assets::icons::paint(ui, icon, icon_rect, colour);
+    let response = response.on_hover_text(tooltip);
+    enabled && response.clicked()
+}
+
+fn icon_text_button(
+    ui: &mut egui::Ui,
+    theme: &crate::theme::Theme,
+    icon: &str,
+    label: &str,
+) -> bool {
+    let font = egui::FontId::proportional(11.5);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font, theme.text_dim.c());
+    let size = egui::vec2(galley.size().x + 36.0, 28.0);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    if response.hovered() {
+        ui.painter().rect_filled(
+            rect,
+            egui::CornerRadius::same(6),
+            theme.surface_3.c(),
+        );
+    }
+    let icon_rect = egui::Rect::from_center_size(
+        egui::pos2(rect.left() + 14.0, rect.center().y),
+        egui::vec2(16.0, 16.0),
+    );
+    crate::assets::icons::paint(ui, icon, icon_rect, theme.text_dim.c());
+    ui.painter().galley(
+        egui::pos2(rect.left() + 28.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        theme.text_dim.c(),
+    );
+    response.clicked()
 }
 
 /// The outcome from the player's point of view.
+#[cfg_attr(not(test), allow(dead_code))]
 fn result_outcome(state: &LiveGameState) -> &'static str {
     match state.result() {
         "1-0" if state.player_colour == Color::White => "You win",
@@ -1097,90 +1858,14 @@ fn result_reason(state: &LiveGameState) -> String {
     }
 }
 
-/// Minimal result screen shown once a game has ended: outcome, reason, and
-/// the two follow-up actions. Review only starts when the button is pressed.
-fn result_screen(app: &mut App, ui: &egui::Ui, theme: &crate::theme::Theme) {
-    let Some(state) = app.live.as_ref() else {
-        return;
-    };
-    if !state.finished() {
-        return;
-    }
-    let outcome = result_outcome(state);
-    let reason = result_reason(state);
-    let token = state.result();
-    let saved = state.saved_id;
-    let saving = state.save_job.is_some();
-    let mode = state.mode;
-    let mut review = None;
-    let mut new_game = false;
-
-    egui::Window::new("result-screen")
-        .id(egui::Id::unique("live-result-screen"))
-        .title_bar(false)
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .frame(
-            egui::Frame::NONE
-                .fill(theme.surface.c())
-                .stroke(egui::Stroke::new(1.0, theme.border.c()))
-                .corner_radius(egui::CornerRadius::same(theme.radius.min(20.0) as u8))
-                .inner_margin(egui::Margin::same(20)),
-        )
-        .show(ui.ctx(), |ui| {
-            ui.set_width(300.0);
-            widgets::section_label(ui, theme, "Game over");
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new(outcome)
-                    .font(fonts::heading(22.0))
-                    .color(theme.text.c()),
-            );
-            ui.add_space(2.0);
-            ui.label(
-                RichText::new(reason)
-                    .font(egui::FontId::proportional(12.5))
-                    .color(theme.text_dim.c()),
-            );
-            ui.label(
-                RichText::new(token)
-                    .font(fonts::mono(11.0))
-                    .color(theme.text_dim.c()),
-            );
-            ui.add_space(12.0);
-            ui.horizontal(|ui| {
-                match saved.filter(|_| !saving) {
-                    Some(id) => {
-                        if widgets::button(ui, theme, "Review game", ButtonKind::Primary).clicked()
-                        {
-                            review = Some(id);
-                        }
-                    }
-                    None => {
-                        let _ = widgets::disabled_button(ui, theme, "Review game");
-                    }
-                }
-                if widgets::button(ui, theme, "New game", ButtonKind::Secondary).clicked() {
-                    new_game = true;
-                }
-            });
-        });
-
-    if let Some(id) = review {
-        open_game_review(app, ui.ctx(), id);
-    }
-    if new_game {
-        let bot = app.opponent.clone();
-        app.open_game_setup_mode(bot, mode, ui.ctx());
-    }
-}
-
 /// What the game card asked the caller to do after its buttons are drawn.
 enum GameCommand {
     Resign,
     Draw,
-    Takeback,
+    SavePgn,
+    Review(i64),
+    NewGame,
+    ToggleAppearance,
 }
 
 /// Open a finished bot game in Game Review. Nothing in a bot game runs review
@@ -1245,6 +1930,35 @@ fn check_clock(app: &mut App) {
     });
     if let Some(side) = flagged {
         end_session(app, SessionEnd::Timeout(side));
+        return;
+    }
+    // Low-time tick: once per whole second below ten seconds on the active
+    // clock. Only fires while the game is live.
+    let bucket = app.live.as_ref().and_then(|s| {
+        if s.finished() || s.clock.is_untimed() {
+            return None;
+        }
+        let remaining = s.clock.remaining(s.game.turn());
+        if remaining <= 0 {
+            None
+        } else if remaining <= 10_000 {
+            Some(((remaining + 999) / 1000) as u32)
+        } else {
+            Some(0)
+        }
+    });
+    let mut tick = false;
+    if let Some(state) = app.live.as_mut() {
+        if let Some(seconds) = bucket
+            && seconds > 0
+            && state.low_time_tick != Some(seconds)
+        {
+            tick = true;
+        }
+        state.low_time_tick = bucket;
+    }
+    if tick {
+        app.sound.play(SoundKind::LowTime);
     }
 }
 
@@ -1356,405 +2070,6 @@ pub fn take_back(app: &mut App) {
     }
 }
 
-fn board_card(
-    app: &mut App,
-    ui: &mut egui::Ui,
-    theme: &crate::theme::Theme,
-    side: f32,
-    action: &mut Option<BoardAction>,
-) {
-    let _span = tracing::trace_span!("live_board_card").entered();
-    let Some(state) = app.live.as_mut() else {
-        return;
-    };
-    let mode = state.mode();
-    let live_review = state.live_review();
-    let mut overlay = coach_overlay(state);
-    overlay.animate = !app.perf.reduced_motion && app.perf.animations;
-    if state.browse_ply.is_some() {
-        // History browsing is read-only: no live hint arrow or badges.
-        overlay.arrow = None;
-        overlay.marks.clear();
-    }
-    let mut reset_pending = false;
-    let mut typed_submit = false;
-    let options_id = egui::Id::unique("live-board-options-open");
-
-    widgets::card(ui, theme, BOARD_CARD_PAD, |ui| {
-        // Every slot below is allocated at a fixed height, so height never
-        // depends on the content currently inside it.
-        ui.spacing_mut().item_spacing.y = 0.0;
-        let inner_w = ui.available_width();
-        let mut flip_now = false;
-        let mut toggle_blindfold = false;
-        let mut options_open = ui
-            .ctx()
-            .data(|d| d.get_temp::<bool>(options_id))
-            .unwrap_or(false);
-        ui.allocate_ui_with_layout(
-            vec2(inner_w, BOARD_CHIP_H),
-            egui::Layout::left_to_right(egui::Align::Center),
-            |ui| {
-                widgets::chip(
-                    ui,
-                    theme,
-                    &format!(
-                        "{} · {}",
-                        state.control.label(),
-                        if state.bot_id.is_some() {
-                            "Ladder game"
-                        } else {
-                            "Engine game"
-                        }
-                    ),
-                    theme.text_dim.c(),
-                );
-                if live_review
-                    && state.coach.show_eval
-                    && let Some(text) = eval_chip(state)
-                {
-                    widgets::chip(ui, theme, &text, theme.text_dim.c());
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let move_number = state.game.ply() / 2 + 1;
-                    widgets::chip(
-                        ui,
-                        theme,
-                        &format!("move {move_number} · {}", state.result()),
-                        theme.text_dim.c(),
-                    );
-                    let options_kind = if options_open {
-                        ButtonKind::Secondary
-                    } else {
-                        ButtonKind::Ghost
-                    };
-                    if widgets::button(ui, theme, "Options", options_kind).clicked() {
-                        options_open = !options_open;
-                    }
-                });
-            },
-        );
-
-        ui.add_space(2.0);
-        // Reserved notice slot: blindfold warning or history-browse banner.
-        let notice = if let Some(ply) = state.browse_ply {
-            Some(format!(
-                "Browsing move {ply} of {} · read-only · press End or play on to return to the game",
-                state.game.ply()
-            ))
-        } else if state.blindfold {
-            Some("Blindfold: pieces hidden. Click squares blind or type a move below.".to_string())
-        } else {
-            None
-        };
-        ui.allocate_ui_with_layout(
-            vec2(inner_w, BOARD_NOTICE_H),
-            egui::Layout::left_to_right(egui::Align::Center),
-            |ui| {
-                if let Some(text) = notice {
-                    let colour = if state.blindfold {
-                        theme.accent.c()
-                    } else {
-                        theme.text_dim.c()
-                    };
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(text)
-                                .font(egui::FontId::proportional(11.0))
-                                .color(colour),
-                        )
-                        .truncate(),
-                    );
-                }
-            },
-        );
-        ui.add_space(BOARD_GAP);
-
-        let show_eval_bar = live_review
-            && state.coach.show_eval
-            && state
-                .coach
-                .eval_at(state.game.ply())
-                .and_then(|e| e.score())
-                .is_some();
-        if let Some(ply) = state.browse_ply
-            && state.browse_game.as_ref().map(|(p, _)| *p) != Some(ply)
-        {
-            let game = state.game.position_at(ply);
-            state.browse_game = Some((ply, game));
-        }
-        ui.allocate_ui_with_layout(
-            vec2(inner_w, side),
-            egui::Layout::left_to_right(egui::Align::Min),
-            |ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                // In a coach game the eval bar slot is always allocated,
-                // whether a score is available or the bar is hidden, so the
-                // board never shifts. Bot games have no eval bar at all.
-                if live_review {
-                    eval_bar(ui, theme, state, side, show_eval_bar);
-                    ui.add_space(EVAL_BAR_GAP);
-                }
-                let shown = match state.browse_ply {
-                    Some(_) => state
-                        .browse_game
-                        .as_ref()
-                        .map(|(_, game)| game)
-                        .unwrap_or(&state.game),
-                    None => &state.game,
-                };
-                let (_, got) = board::show(
-                    ui,
-                    theme,
-                    &mut state.pieces,
-                    shown,
-                    state.flip,
-                    side,
-                    &mut state.board,
-                    &overlay,
-                    mode,
-                );
-                if got.is_some() {
-                    *action = got;
-                }
-            },
-        );
-
-        ui.add_space(BOARD_GAP);
-        ui.allocate_ui_with_layout(
-            vec2(inner_w, BOARD_STATUS_H),
-            egui::Layout::left_to_right(egui::Align::Center),
-            |ui| {
-                let status = status_line(state);
-                let colour = if state.error.is_some() {
-                    theme.bad.c()
-                } else {
-                    theme.text.c()
-                };
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(status)
-                            .font(fonts::heading(12.5))
-                            .color(colour),
-                    )
-                    .truncate(),
-                );
-            },
-        );
-        // Reserved error slot: an error never pushes the field or FEN down.
-        ui.allocate_ui_with_layout(
-            vec2(inner_w, BOARD_ERROR_H),
-            egui::Layout::left_to_right(egui::Align::Center),
-            |ui| {
-                if let Some(err) = &state.error {
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(err)
-                                .font(egui::FontId::proportional(11.5))
-                                .color(theme.bad.c()),
-                        )
-                        .truncate(),
-                    );
-                }
-            },
-        );
-
-        ui.add_space(6.0);
-        ui.allocate_ui_with_layout(
-            vec2(inner_w, BOARD_INPUT_H),
-            egui::Layout::left_to_right(egui::Align::Center),
-            |ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                let field_w = (inner_w - 70.0).max(120.0);
-                let response = widgets::text_field_sized(
-                    ui,
-                    theme,
-                    &mut state.typed_move,
-                    "Type a move: e2e4 or Nf3",
-                    false,
-                    field_w,
-                );
-                if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    typed_submit = true;
-                }
-                if widgets::button(ui, theme, "Move", ButtonKind::Primary).clicked() {
-                    typed_submit = true;
-                }
-            },
-        );
-        ui.add_space(BOARD_SMALL_GAP);
-        ui.allocate_ui_with_layout(
-            vec2(inner_w, BOARD_FEN_H),
-            egui::Layout::left_to_right(egui::Align::Center),
-            |ui| {
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(state.game.fen())
-                            .font(fonts::mono(10.5))
-                            .color(theme.text_dim.c()),
-                    )
-                    .truncate(),
-                );
-            },
-        );
-
-        // Secondary board options stay collapsed behind the Options toggle
-        // below the board, so the board itself never moves.
-        if options_open {
-            ui.add_space(BOARD_SMALL_GAP);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                if widgets::button_with_icon(ui, theme, "flip", "Flip", ButtonKind::Ghost).clicked()
-                {
-                    flip_now = true;
-                }
-                if widgets::button(
-                    ui,
-                    theme,
-                    if state.blindfold {
-                        "Show pieces"
-                    } else {
-                        "Blindfold"
-                    },
-                    if state.blindfold {
-                        ButtonKind::Secondary
-                    } else {
-                        ButtonKind::Ghost
-                    },
-                )
-                .clicked()
-                {
-                    toggle_blindfold = true;
-                }
-                if widgets::button(ui, theme, "Reset", ButtonKind::Ghost).clicked() {
-                    reset_pending = true;
-                }
-            });
-        }
-
-        if flip_now {
-            state.flip = !state.flip;
-        }
-        if toggle_blindfold {
-            state.blindfold = !state.blindfold;
-            state.board.cancel_interaction();
-        }
-        ui.ctx().data_mut(|d| d.insert_temp(options_id, options_open));
-    });
-    if typed_submit {
-        submit_typed_move(app);
-    }
-    if reset_pending {
-        reset_game(app);
-        *action = None;
-    }
-}
-
-fn players_card(
-    app: &App,
-    ui: &mut egui::Ui,
-    theme: &crate::theme::Theme,
-    opponent: &Option<String>,
-) {
-    let Some(state) = app.live.as_ref() else {
-        return;
-    };
-    let player = app
-        .active_profile()
-        .map(|p| p.name.clone())
-        .unwrap_or_else(|| "Player".into());
-    let engine_name = app
-        .opponent
-        .as_ref()
-        .map(|b| b.name.clone())
-        .or_else(|| opponent.clone())
-        .unwrap_or_else(|| "Stockfish".into());
-    let engine_detail = detail_for(app);
-    let engine_colour = if state.player_colour == Color::White {
-        Color::Black
-    } else {
-        Color::White
-    };
-    let timed = !state.clock.is_untimed();
-    let engine_to_move = !state.finished() && state.game.turn() == engine_colour;
-    let player_to_move = !state.finished() && state.game.turn() == state.player_colour;
-    let engine_thinking = engine_to_move && state.thinking;
-    let clock = |colour: Color| {
-        if timed {
-            Some(state.clock.display(colour))
-        } else {
-            None
-        }
-    };
-    let player_clock = clock(state.player_colour);
-    let engine_clock = clock(engine_colour);
-    let player_flagged = timed && state.clock.remaining(state.player_colour) <= 0;
-    let engine_flagged = timed && state.clock.remaining(engine_colour) <= 0;
-
-    widgets::card(ui, theme, 14.0, |ui| {
-        ui.spacing_mut().item_spacing.y = 0.0;
-        if state.flip {
-            player_row(
-                ui,
-                theme,
-                &player,
-                "You",
-                player_to_move,
-                false,
-                player_clock.as_deref(),
-                player_flagged,
-            );
-            ui.add_space(8.0);
-            widgets::divider(ui, theme);
-            ui.add_space(8.0);
-            player_row(
-                ui,
-                theme,
-                &engine_name,
-                &engine_detail,
-                engine_to_move,
-                engine_thinking,
-                engine_clock.as_deref(),
-                engine_flagged,
-            );
-        } else {
-            player_row(
-                ui,
-                theme,
-                &engine_name,
-                &engine_detail,
-                engine_to_move,
-                engine_thinking,
-                engine_clock.as_deref(),
-                engine_flagged,
-            );
-            ui.add_space(8.0);
-            widgets::divider(ui, theme);
-            ui.add_space(8.0);
-            player_row(
-                ui,
-                theme,
-                &player,
-                "You",
-                player_to_move,
-                false,
-                player_clock.as_deref(),
-                player_flagged,
-            );
-        }
-        ui.add_space(6.0);
-        ui.label(
-            RichText::new(format!(
-                "{} played · {}",
-                ply_label(state.game.ply()),
-                state.control.label()
-            ))
-            .font(fonts::mono(10.5))
-            .color(theme.text_dim.c()),
-        );
-    });
-}
-
 /// The engine's identity line: all three ratings when a ladder bot is faced,
 /// otherwise plain identification. Nothing here invents a fourth number.
 fn detail_for(app: &App) -> String {
@@ -1774,802 +2089,8 @@ fn detail_for(app: &App) -> String {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn player_row(
-    ui: &mut egui::Ui,
-    theme: &crate::theme::Theme,
-    name: &str,
-    detail: &str,
-    to_move: bool,
-    thinking: bool,
-    time: Option<&str>,
-    flagged: bool,
-) {
-    let total_w = ui.available_width();
-    let clock_w = if time.is_some() { 64.0 } else { 0.0 };
-    let mid_w = (total_w
-        - 30.0
-        - 10.0
-        - if time.is_some() { clock_w + 10.0 } else { 0.0 })
-    .max(60.0);
-    ui.allocate_ui_with_layout(
-        vec2(total_w, PLAYER_ROW_H),
-        egui::Layout::left_to_right(egui::Align::Center),
-        |ui| {
-            ui.spacing_mut().item_spacing.x = 10.0;
-            let (rect, _) = ui.allocate_exact_size(vec2(30.0, 30.0), egui::Sense::hover());
-            ui.painter()
-                .circle_filled(rect.center(), 14.0, theme.accent.with_alpha(24));
-            ui.painter().circle_stroke(
-                rect.center(),
-                14.0,
-                egui::Stroke::new(1.0, theme.accent.with_alpha(120)),
-            );
-            let initials: String = name
-                .split_whitespace()
-                .filter_map(|w| w.chars().find(|c| c.is_alphabetic()))
-                .take(2)
-                .collect();
-            ui.painter().text(
-                rect.center(),
-                egui::Align2::CENTER_CENTER,
-                initials.to_uppercase(),
-                fonts::heading(11.0),
-                theme.accent.c(),
-            );
-            ui.allocate_ui_with_layout(
-                vec2(mid_w, PLAYER_ROW_H),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    ui.allocate_ui_with_layout(
-                        vec2(mid_w, 18.0),
-                        egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| {
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(name)
-                                        .font(fonts::heading(13.0))
-                                        .color(theme.text.c()),
-                                )
-                                .truncate(),
-                            );
-                        },
-                    );
-                    ui.allocate_ui_with_layout(
-                        vec2(mid_w, 14.0),
-                        egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| {
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(detail)
-                                        .font(fonts::mono(9.5))
-                                        .color(theme.text_dim.c()),
-                                )
-                                .truncate(),
-                            );
-                        },
-                    );
-                    // Reserved status/thinking slot: same height and width
-                    // whether the opponent is thinking or not.
-                    ui.allocate_ui_with_layout(
-                        vec2(mid_w, 16.0),
-                        egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| {
-                            ui.spacing_mut().item_spacing.x = 5.0;
-                            let (dot_rect, _) =
-                                ui.allocate_exact_size(vec2(8.0, 16.0), egui::Sense::hover());
-                            if thinking {
-                                let t = ui.input(|i| i.time);
-                                let pulse = 0.5 + 0.5 * (t * 4.0).sin() as f32;
-                                ui.painter().circle_filled(
-                                    dot_rect.center(),
-                                    3.0,
-                                    theme.accent.with_alpha((90.0 + 130.0 * pulse) as u8),
-                                );
-                                ui.ctx().request_repaint_after(Duration::from_millis(60));
-                            }
-                            let (label, colour) = if thinking {
-                                ("Opponent is thinking…".to_string(), theme.text.c())
-                            } else if to_move {
-                                ("To move".to_string(), theme.text.c())
-                            } else {
-                                ("Waiting".to_string(), theme.text_dim.c())
-                            };
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(label)
-                                        .font(egui::FontId::proportional(10.5))
-                                        .color(colour),
-                                )
-                                .truncate(),
-                            );
-                        },
-                    );
-                },
-            );
-            if let Some(time) = time {
-                let colour = if flagged {
-                    theme.bad.c()
-                } else if to_move {
-                    theme.text.c()
-                } else {
-                    theme.text_dim.c()
-                };
-                ui.allocate_ui_with_layout(
-                    vec2(clock_w, PLAYER_ROW_H),
-                    egui::Layout::right_to_left(egui::Align::Center),
-                    |ui| {
-                        ui.add(
-                            egui::Label::new(RichText::new(time).font(fonts::mono(17.0)).color(colour))
-                                .truncate(),
-                        );
-                    },
-                );
-            }
-        },
-    );
-}
-
-fn game_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme) -> Option<GameCommand> {
-    let (
-        ply,
-        saved,
-        plan,
-        book,
-        session,
-        finished,
-        player_turn,
-        can_takeback,
-        confirm,
-        saving,
-        can_hint,
-        hint_pending,
-        hint_shown,
-        draw_pending,
-        draw_cooldown,
-    ) = {
-        let state = app.live.as_ref()?;
-        (
-            state.game.ply(),
-            state.saved_id,
-            state.plan.mechanism(),
-            state
-                .book
-                .as_ref()
-                .filter(|b| !b.is_empty())
-                .map(|b| b.title),
-            state.session,
-            state.finished(),
-            state.is_player_turn(),
-            state.game.ply() >= 2,
-            state.confirm_resign,
-            state.save_job.is_some(),
-            state.can_hint(),
-            state.hint_pending.is_some(),
-            state.hint_arrow.is_some(),
-            state.draw_pending.is_some(),
-            state.draw_cooldown,
-        )
-    };
-
-    let mut command = None;
-    let mut confirm_resign = confirm;
-    let mut resign_now = false;
-    let mut hint_now = false;
-
-    widgets::card(ui, theme, 14.0, |ui| {
-        ui.horizontal(|ui| {
-            widgets::section_label(ui, theme, "This game");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                widgets::chip(ui, theme, &format!("ply {ply}"), theme.text_dim.c());
-            });
-        });
-        ui.add_space(6.0);
-        ui.label(
-            RichText::new(plan)
-                .font(fonts::mono(10.0))
-                .color(theme.text_dim.c()),
-        );
-        if let Some(title) = book {
-            // The repertoire the opponent is actually rehearsing.
-            ui.add_space(2.0);
-            ui.label(
-                RichText::new(format!("Book · {title}"))
-                    .font(fonts::mono(10.0))
-                    .color(theme.text_dim.c()),
-            );
-        }
-        ui.add_space(2.0);
-        ui.label(
-            RichText::new(if saving {
-                "Saving game…".to_string()
-            } else {
-                match saved {
-                    Some(id) => format!("Saved · game #{id}"),
-                    None if ply > 0 => "Unsaved · saves when the game ends".to_string(),
-                    None => "No moves yet".to_string(),
-                }
-            })
-            .font(fonts::mono(10.5))
-            .color(theme.text_dim.c()),
-        );
-        if let Some(session) = session {
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new(format!("Result · {}", session.label()))
-                    .font(fonts::mono(11.0))
-                    .color(theme.text_dim.c()),
-            );
-        }
-        ui.add_space(8.0);
-        ui.horizontal_wrapped(|ui| {
-            // On-demand hint: only exists when setup allowed hints for this
-            // game, and only while it is the player's turn. Never automatic.
-            if can_hint {
-                if hint_pending || hint_shown {
-                    let _ = widgets::disabled_button(ui, theme, "Hint");
-                } else if widgets::button(ui, theme, "Hint", ButtonKind::Secondary).clicked() {
-                    hint_now = true;
-                }
-            }
-            let save_label = if saving { "Saving…" } else { "Save game now" };
-            if widgets::button(ui, theme, save_label, ButtonKind::Secondary).clicked() && !saving {
-                save_current(app);
-            }
-            if can_takeback && widgets::button(ui, theme, "Take back", ButtonKind::Ghost).clicked()
-            {
-                command = Some(GameCommand::Takeback);
-            }
-            if !finished && player_turn {
-                if draw_pending || draw_cooldown > 0 {
-                    let _ = widgets::disabled_button(ui, theme, "Offer draw");
-                } else if widgets::button(ui, theme, "Offer draw", ButtonKind::Ghost).clicked() {
-                    command = Some(GameCommand::Draw);
-                }
-            }
-            if !finished && !confirm_resign
-                && widgets::button(ui, theme, "Resign", ButtonKind::Secondary).clicked()
-            {
-                confirm_resign = true;
-            }
-        });
-        // Resign asks first, so a misclick cannot end the game.
-        if confirm_resign && !finished {
-            ui.add_space(6.0);
-            ui.label(
-                RichText::new("Resign this game?")
-                    .font(fonts::heading(12.5))
-                    .color(theme.text.c()),
-            );
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                if widgets::button(ui, theme, "Confirm", ButtonKind::Danger).clicked() {
-                    resign_now = true;
-                    confirm_resign = false;
-                }
-                if widgets::button(ui, theme, "Cancel", ButtonKind::Ghost).clicked() {
-                    confirm_resign = false;
-                }
-            });
-        }
-    });
-
-    if let Some(state) = app.live.as_mut() {
-        state.confirm_resign = confirm_resign;
-    }
-    if resign_now {
-        command = Some(GameCommand::Resign);
-    }
-    if hint_now {
-        request_hint(app);
-    }
-    command
-}
-
-/// Ask the coach engine for one hint in the current position. Only called
-/// from the Hint button; never scheduled automatically.
-fn request_hint(app: &mut App) {
-    let Some(state) = app.live.as_ref() else {
-        return;
-    };
-    if !state.can_hint() {
-        return;
-    }
-    if state.hint_pending.is_some() || state.hint_arrow.is_some() {
-        return;
-    }
-    if !app.engine.is_ready(EngineRole::Coach) {
-        if let Some(state) = app.live.as_mut() {
-            state.error = Some("the hint engine is still starting".into());
-        }
-        return;
-    }
-    let mut request = AnalyzeRequest::new(0, state.game.start().fen.clone());
-    request.moves = state.game.uci_history();
-    request.movetime_ms = Some(HINT_MOVETIME_MS);
-    request.multipv = Some(1);
-    let hint_ply = state.game.ply();
-    match app.engine.analyze(EngineRole::Coach, request) {
-        Some(id) => {
-            if let Some(state) = app.live.as_mut() {
-                state.hint_pending = Some((id, hint_ply));
-                state.hint_arrow = None;
-                state.error = None;
-            }
-        }
-        None => {
-            if let Some(state) = app.live.as_mut() {
-                state.error = Some("the hint engine is not accepting work".into());
-            }
-        }
-    }
-}
-
-/// The rail's analysis card: Moves, Coach and Lines.
-fn analysis_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme) {
-    let Some(state) = app.live.as_ref() else {
-        return;
-    };
-    if !state.live_review() {
-        return;
-    }
-    let mut tab = state.rail_tab;
-    let mut strict = state.coach.strictness;
-    let mut show_eval = state.coach.show_eval;
-    let mut show_arrow = state.coach.show_arrow;
-    let mut changed = false;
-    let mut strict_changed = false;
-    let analysing = state.coach.analysing;
-    let depth = state.coach.eval_at(state.game.ply()).map(|e| e.depth);
-    let graded = state.coach.graded_count();
-
-    widgets::card(ui, theme, 12.0, |ui| {
-        widgets::segmented(
-            ui,
-            theme,
-            ui.scope_id().with("rail-tabs"),
-            &["Moves", "Coach", "Lines"],
-            &mut tab,
-        );
-        ui.add_space(2.0);
-        ui.horizontal(|ui| {
-            if toggle_chip(ui, theme, "Eval", show_eval) {
-                show_eval = !show_eval;
-                changed = true;
-            }
-            ui.add_space(4.0);
-            if toggle_chip(ui, theme, "Arrow", show_arrow) {
-                show_arrow = !show_arrow;
-                changed = true;
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if analysing {
-                    ui.spinner();
-                }
-                let label = match depth {
-                    Some(d) => format!("depth {d}"),
-                    None => "no eval".into(),
-                };
-                widgets::chip(ui, theme, &label, theme.text_dim.c());
-                if graded > 0 {
-                    widgets::chip(ui, theme, &format!("{graded} graded"), theme.text_dim.c());
-                }
-            });
-        });
-        ui.add_space(4.0);
-        match tab {
-            0 => moves_tab(app, ui, theme),
-            1 => coach_tab(app, ui, theme, &mut strict, &mut strict_changed),
-            _ => lines_tab(app, ui, theme, analysing),
-        }
-    });
-
-    if let Some(state) = app.live.as_mut() {
-        state.rail_tab = tab;
-        state.coach.strictness = strict;
-        state.coach.show_eval = show_eval;
-        state.coach.show_arrow = show_arrow;
-    }
-    if changed || strict_changed {
-        save_coach_settings(app);
-    }
-}
-
-/// Bot-game move list: plain SAN moves only, with no badges, tooltips or coach
-/// tabs.
-fn plain_moves_card(app: &App, ui: &mut egui::Ui, theme: &crate::theme::Theme) {
-    let Some(state) = app.live.as_ref() else {
-        return;
-    };
-    widgets::card(ui, theme, 12.0, |ui| {
-        ui.horizontal(|ui| {
-            widgets::section_label(ui, theme, "Moves");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                widgets::chip(
-                    ui,
-                    theme,
-                    &format!("ply {}", state.game.ply()),
-                    theme.text_dim.c(),
-                );
-            });
-        });
-        ui.add_space(4.0);
-        let pairs = state.game.move_pairs();
-        if pairs.is_empty() {
-            ui.label(
-                RichText::new("Make a move to start the game.")
-                    .font(egui::FontId::proportional(11.5))
-                    .color(theme.text_dim.c()),
-            );
-            return;
-        }
-        egui::ScrollArea::vertical()
-            .id_salt("live-moves-plain")
-            .max_height(310.0)
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                egui::Grid::new("live-move-grid-plain")
-                    .num_columns(3)
-                    .spacing([10.0, 3.0])
-                    .show(ui, |ui| {
-                        for (n, white, black) in pairs {
-                            ui.label(
-                                RichText::new(format!("{n}."))
-                                    .font(fonts::mono(11.0))
-                                    .color(theme.text_dim.c()),
-                            );
-                            plain_move_cell(ui, theme, white);
-                            plain_move_cell(ui, theme, black);
-                            ui.end_row();
-                        }
-                    });
-            });
-    });
-}
-
-fn plain_move_cell(
-    ui: &mut egui::Ui,
-    theme: &crate::theme::Theme,
-    entry: Option<&chess_core::Entry>,
-) {
-    match entry {
-        None => {
-            ui.label(" ");
-        }
-        Some(entry) => {
-            ui.horizontal(|ui| {
-                ui.set_min_width(86.0);
-                ui.label(
-                    RichText::new(&entry.san)
-                        .font(fonts::mono(11.5))
-                        .color(theme.text.c()),
-                );
-            });
-        }
-    }
-}
-
-/// Every move, with the badge of its classification where one exists.
-fn moves_tab(app: &App, ui: &mut egui::Ui, theme: &crate::theme::Theme) {
-    let Some(state) = app.live.as_ref() else {
-        return;
-    };
-    let pairs = state.game.move_pairs();
-    if pairs.is_empty() {
-        ui.label(
-            RichText::new("Make a move to start the game.")
-                .font(egui::FontId::proportional(11.5))
-                .color(theme.text_dim.c()),
-        );
-        return;
-    }
-    egui::ScrollArea::vertical()
-        .id_salt("live-moves")
-        .max_height(310.0)
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            egui::Grid::new("live-move-grid")
-                .num_columns(3)
-                .spacing([10.0, 3.0])
-                .show(ui, |ui| {
-                    for (n, white, black) in pairs {
-                        ui.label(
-                            RichText::new(format!("{n}."))
-                                .font(fonts::mono(11.0))
-                                .color(theme.text_dim.c()),
-                        );
-                        let base = (n as usize - 1) * 2;
-                        move_cell(ui, theme, white, state.coach.report_at(base));
-                        move_cell(ui, theme, black, state.coach.report_at(base + 1));
-                        ui.end_row();
-                    }
-                });
-        });
-}
-
-fn move_cell(
-    ui: &mut egui::Ui,
-    theme: &crate::theme::Theme,
-    entry: Option<&chess_core::Entry>,
-    report: Option<&MoveReport>,
-) {
-    match entry {
-        None => {
-            ui.label(" ");
-        }
-        Some(entry) => {
-            ui.horizontal(|ui| {
-                ui.set_min_width(86.0);
-                let san = ui.label(
-                    RichText::new(&entry.san)
-                        .font(fonts::mono(11.5))
-                        .color(theme.text.c()),
-                );
-                if let Some(report) = report {
-                    san.on_hover_ui(|ui| report_tooltip(ui, theme, report));
-                    let badge = crate::ui::badges::badge(ui, report.class, 15.0);
-                    badge.on_hover_ui(|ui| report_tooltip(ui, theme, report));
-                }
-            });
-        }
-    }
-}
-
-/// What the coach knew about one move: both evaluations, what the move cost
-/// and what Stockfish would have played instead.
-fn report_tooltip(ui: &mut egui::Ui, theme: &crate::theme::Theme, report: &MoveReport) {
-    // Both stored scores are from the mover's own point of view.
-    let mover = if report.ply.is_multiple_of(2) {
-        Color::White
-    } else {
-        Color::Black
-    };
-    ui.label(
-        RichText::new(format!(
-            "{} · {}",
-            report.note.classification.label(),
-            colour_name(mover)
-        ))
-        .font(fonts::heading(11.0))
-        .color(crate::ui::badges::colour(report.class)),
-    );
-    ui.label(
-        RichText::new(format!(
-            "{} to {}",
-            score_text(report.eval_before, mover),
-            score_text(report.eval_after, mover)
-        ))
-        .font(fonts::mono(10.5))
-        .color(theme.text.c()),
-    );
-    if report.note.loss_pct >= 0.5 {
-        ui.label(
-            RichText::new(format!(
-                "Cost {:.0}% of the expected score",
-                report.note.loss_pct
-            ))
-            .font(egui::FontId::proportional(10.5))
-            .color(theme.text_dim.c()),
-        );
-    }
-    if let Some(engine) = &report.note.engine {
-        ui.label(
-            RichText::new(engine)
-                .font(egui::FontId::proportional(10.5))
-                .color(theme.text_dim.c()),
-        );
-    }
-}
-
-/// The coach's notes, newest first, filtered by the chosen strictness.
-fn coach_tab(
-    app: &App,
-    ui: &mut egui::Ui,
-    theme: &crate::theme::Theme,
-    strict: &mut Strictness,
-    changed: &mut bool,
-) {
-    let mut index = Strictness::ALL
-        .iter()
-        .position(|s| s == strict)
-        .unwrap_or(2);
-    if widgets::segmented(
-        ui,
-        theme,
-        ui.scope_id().with("coach-strictness"),
-        &["Silent", "Blunders", "Full"],
-        &mut index,
-    ) {
-        *strict = Strictness::ALL[index];
-        *changed = true;
-    }
-    ui.add_space(2.0);
-    ui.horizontal(|ui| {
-        widgets::chip(ui, theme, strict.label(), theme.text_dim.c());
-        ui.label(
-            RichText::new(strict.description())
-                .font(egui::FontId::proportional(10.5))
-                .color(theme.text_dim.c()),
-        );
-    });
-
-    let Some(state) = app.live.as_ref() else {
-        return;
-    };
-    if let Some(err) = &state.coach.last_error {
-        ui.add_space(3.0);
-        ui.label(
-            RichText::new(err)
-                .font(egui::FontId::proportional(11.0))
-                .color(theme.bad.c()),
-        );
-    }
-    if *strict == Strictness::Silent {
-        return;
-    }
-    ui.add_space(6.0);
-    let notes: Vec<&MoveReport> = state
-        .coach
-        .reports()
-        .rev()
-        .filter(|r| strict.shows(r.class))
-        .collect();
-    if notes.is_empty() {
-        ui.label(
-            RichText::new(if state.coach.analysing {
-                app.locale
-                    .pick("Analysing this position…", "Analyzing this position…")
-            } else {
-                "Nothing to flag yet."
-            })
-            .font(egui::FontId::proportional(11.5))
-            .color(theme.text_dim.c()),
-        );
-        return;
-    }
-    egui::ScrollArea::vertical()
-        .id_salt("live-coach")
-        .max_height(330.0)
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            for report in notes {
-                ui.horizontal(|ui| {
-                    crate::ui::badges::badge(ui, report.class, 16.0);
-                    widgets::chip(
-                        ui,
-                        theme,
-                        report.class.label(),
-                        crate::ui::badges::colour(report.class),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            RichText::new(format!("{} {}", report.move_label(), report.san))
-                                .font(fonts::mono(11.0))
-                                .color(theme.text.c()),
-                        );
-                    });
-                });
-                ui.horizontal(|ui| {
-                    if let Some(primary) = report.note.primary {
-                        widgets::chip(ui, theme, primary.label(), theme.text_dim.c());
-                    }
-                    let others: Vec<&str> = report
-                        .note
-                        .observations
-                        .iter()
-                        .skip(1)
-                        .map(|o| o.theme.label())
-                        .take(3)
-                        .collect();
-                    if !others.is_empty() {
-                        ui.label(
-                            RichText::new(others.join(" · "))
-                                .font(egui::FontId::proportional(10.0))
-                                .color(theme.text_dim.c()),
-                        );
-                    }
-                });
-                ui.add_space(3.0);
-                for (i, paragraph) in report.note.paragraphs().iter().enumerate() {
-                    let colour = if i == 0 {
-                        theme.text.c()
-                    } else {
-                        theme.text_dim.c()
-                    };
-                    ui.label(
-                        RichText::new(paragraph)
-                            .font(egui::FontId::proportional(11.0))
-                            .color(colour),
-                    );
-                }
-                ui.add_space(6.0);
-                widgets::divider(ui, theme);
-            }
-        });
-}
-
-/// MultiPV lines for the position on the board, with the principal variation
-/// played out in SAN.
-fn lines_tab(app: &App, ui: &mut egui::Ui, theme: &crate::theme::Theme, analysing: bool) {
-    let Some(state) = app.live.as_ref() else {
-        return;
-    };
-    let position = state.game.position();
-    let Some(eval) = state.coach.eval_at(state.game.ply()) else {
-        ui.label(
-            RichText::new(if analysing {
-                app.locale.pick(
-                    "The coach engine is analysing this position…",
-                    "The coach engine is analyzing this position…",
-                )
-            } else {
-                "No evaluation for this position yet."
-            })
-            .font(egui::FontId::proportional(11.5))
-            .color(theme.text_dim.c()),
-        );
-        return;
-    };
-    if let Some(score) = eval.score() {
-        widgets::mono(
-            ui,
-            theme,
-            &format!(
-                "{} · depth {} · {} lines",
-                score_text(score, state.game.turn()),
-                eval.depth,
-                eval.lines.len()
-            ),
-            11.0,
-            Some(theme.text_dim.c()),
-        );
-    }
-    if let (Some(best), Some(second)) = (eval.best(), eval.second()) {
-        let gap = review::expectation(best.score.centipawns())
-            - review::expectation(second.score.centipawns());
-        if gap >= review::GREAT_GAP {
-            ui.add_space(3.0);
-            widgets::chip(
-                ui,
-                theme,
-                &format!("only move · {:.0}% ahead of the next", gap * 100.0),
-                crate::ui::badges::colour(Classification::Great),
-            );
-        }
-    }
-    ui.add_space(4.0);
-    egui::ScrollArea::vertical()
-        .id_salt("live-lines")
-        .max_height(310.0)
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            for (i, line) in eval.lines.iter().enumerate() {
-                ui.horizontal(|ui| {
-                    widgets::chip(ui, theme, &format!("{}", i + 1), theme.text_dim.c());
-                    ui.label(
-                        RichText::new(score_text(line.score, state.game.turn()))
-                            .font(fonts::mono(11.0))
-                            .color(theme.text.c()),
-                    );
-                });
-                let pv: Vec<String> = if line.pv.is_empty() {
-                    vec![line.uci.clone()]
-                } else {
-                    line.pv.clone()
-                };
-                let text = pv_san(position, &pv, 7).join(" ");
-                ui.label(
-                    RichText::new(text)
-                        .font(fonts::mono(10.5))
-                        .color(theme.text_dim.c()),
-                );
-                ui.add_space(6.0);
-            }
-        });
-}
-
 /// White-relative score text, with mate shown as M rather than centipawns.
+#[cfg_attr(not(test), allow(dead_code))]
 fn score_text(score: Score, to_move: Color) -> String {
     match score {
         Score::Mate(0) => "#".into(),
@@ -2587,14 +2108,9 @@ fn score_text(score: Score, to_move: Color) -> String {
         }
     }
 }
-
-fn eval_chip(state: &LiveGameState) -> Option<String> {
-    let score = state.coach.eval_at(state.game.ply())?.score()?;
-    Some(format!("eval {}", score_text(score, state.game.turn())))
-}
-
 /// White's share of the expected score for the evaluation bar, from a score
 /// that is relative to the side to move.
+#[cfg_attr(not(test), allow(dead_code))]
 fn white_eval_share(score: Score, to_move: Color) -> f32 {
     let cp = score.centipawns();
     let white_cp = if to_move == Color::White { cp } else { -cp };
@@ -2606,6 +2122,7 @@ pub(crate) const EVAL_SMOOTH_TAU: f64 = 0.12;
 
 /// Move the displayed share toward the new target without snapping, except
 /// on the first frame, a stale gap or a new game.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn smooth_eval_share(current: Option<f32>, target: f32, dt: f64) -> f32 {
     match current {
         Some(value) if dt.is_finite() && dt > 0.0 && dt < 0.5 => {
@@ -2618,78 +2135,9 @@ pub(crate) fn smooth_eval_share(current: Option<f32>, target: f32, dt: f64) -> f
 
 /// Pair of colours the evaluation bar uses: the dark side and the light side,
 /// both taken from the active theme rather than hard-coded literals.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn eval_bar_colours(theme: &crate::theme::Theme) -> (egui::Color32, egui::Color32) {
     (theme.surface_2.with_alpha(255), theme.text.with_alpha(255))
-}
-
-/// The vertical evaluation bar: white share from the bottom.
-fn eval_bar(
-    ui: &mut egui::Ui,
-    theme: &crate::theme::Theme,
-    state: &mut LiveGameState,
-    height: f32,
-    show: bool,
-) {
-    // Always allocate the slot first so hiding the bar never moves the board.
-    let (rect, _) = ui.allocate_exact_size(vec2(EVAL_BAR_W, height), egui::Sense::hover());
-    let radius = egui::CornerRadius::same(4);
-    let mut painted = false;
-    if show
-        && let Some(score) = state
-            .coach
-            .eval_at(state.game.ply())
-            .and_then(|e| e.score())
-    {
-        let target = white_eval_share(score, state.game.turn());
-        let now = ui.input(|i| i.time);
-        let dt = state
-            .eval_smooth_at
-            .map(|t| (now - t).max(0.0))
-            .unwrap_or(1.0);
-        let share = smooth_eval_share(state.eval_smooth, target, dt);
-        state.eval_smooth = Some(share);
-        state.eval_smooth_at = Some(now);
-        if (share - target).abs() > 0.001 {
-            ui.ctx().request_repaint_after(Duration::from_millis(16));
-        } else {
-            state.eval_smooth = Some(target);
-        }
-        let (dark_side, light_side) = eval_bar_colours(theme);
-        let painter = ui.painter();
-        let split = rect.bottom() - rect.height() * share;
-        if split > rect.top() + 1.0 {
-            painter.rect_filled(
-                egui::Rect::from_min_max(rect.min, egui::pos2(rect.right(), split)),
-                radius,
-                dark_side,
-            );
-        }
-        if split < rect.bottom() - 1.0 {
-            painter.rect_filled(
-                egui::Rect::from_min_max(egui::pos2(rect.left(), split), rect.max),
-                radius,
-                light_side,
-            );
-        }
-        painter.line_segment(
-            [
-                egui::pos2(rect.left(), rect.center().y),
-                egui::pos2(rect.right(), rect.center().y),
-            ],
-            egui::Stroke::new(1.0, theme.accent.with_alpha(90)),
-        );
-        painted = true;
-    }
-    let painter = ui.painter();
-    if !painted {
-        painter.rect_filled(rect, radius, theme.bg.c());
-    }
-    painter.rect_stroke(
-        rect,
-        radius,
-        egui::Stroke::new(1.0, theme.border.c()),
-        egui::StrokeKind::Inside,
-    );
 }
 
 /// The hint arrow and the two most recent classification badges.
@@ -2700,7 +2148,8 @@ fn coach_overlay(state: &LiveGameState) -> BoardOverlay {
     };
     // An on-demand hint arrow, only when this game allowed hints. It is set
     // by the Hint button and cleared on the next move.
-    if state.allow_hints
+    if state.mode.live_review()
+        && state.allow_hints
         && !state.finished()
         && let Some((from, to)) = state.hint_arrow
     {
@@ -2739,118 +2188,6 @@ fn coach_overlay(state: &LiveGameState) -> BoardOverlay {
     }
     overlay
 }
-
-/// A small clickable chip, used for the Eval and Arrow toggles.
-fn toggle_chip(ui: &mut egui::Ui, theme: &crate::theme::Theme, label: &str, on: bool) -> bool {
-    let colour = if on {
-        theme.accent.c()
-    } else {
-        theme.text_dim.c()
-    };
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), fonts::heading(10.5), colour);
-    let size = galley.size() + egui::vec2(16.0, 7.0);
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    let fill = if on {
-        theme.accent.with_alpha(34)
-    } else {
-        theme.text.with_alpha(8)
-    };
-    let stroke = if on {
-        theme.accent.with_alpha(150)
-    } else {
-        theme.border.c()
-    };
-    ui.painter()
-        .rect_filled(rect, egui::CornerRadius::same(6), fill);
-    ui.painter().rect_stroke(
-        rect,
-        egui::CornerRadius::same(6),
-        egui::Stroke::new(1.0, stroke),
-        egui::StrokeKind::Inside,
-    );
-    ui.painter().text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        label,
-        fonts::heading(10.5),
-        colour,
-    );
-    response.clicked()
-}
-
-fn saved_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme) {
-    let Some(state) = app.live.as_ref() else {
-        return;
-    };
-    let loading = !state.saved_games_loaded;
-    let games = state.saved_games.clone();
-    let opening = state.reopening;
-    let error = state.saved_games_error.clone();
-    widgets::card(ui, theme, 14.0, |ui| {
-        ui.horizontal(|ui| {
-            widgets::section_label(ui, theme, "Saved games");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if widgets::button(ui, theme, "All games", ButtonKind::Ghost).clicked() {
-                    app.navigate(Route::Accounts, ui.ctx());
-                }
-            });
-        });
-        ui.add_space(4.0);
-        if loading && games.is_empty() {
-            ui.label(
-                RichText::new("Loading saved games…")
-                    .font(egui::FontId::proportional(11.5))
-                    .color(theme.text_dim.c()),
-            );
-            return;
-        }
-        if let Some(error) = error {
-            ui.label(
-                RichText::new(format!("Could not list saved games: {error}"))
-                    .font(egui::FontId::proportional(11.5))
-                    .color(theme.bad.c()),
-            );
-            return;
-        }
-        if games.is_empty() {
-            ui.label(
-                RichText::new("Games appear here once played.")
-                    .font(egui::FontId::proportional(11.5))
-                    .color(theme.text_dim.c()),
-            );
-            return;
-        }
-        for game in games {
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(format!(
-                        "{} · {} · {} plies",
-                        game.title(),
-                        game.result_label(),
-                        game.ply_count
-                    ))
-                    .font(egui::FontId::proportional(11.5))
-                    .color(theme.text.c()),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let label = if opening == Some(game.id) {
-                        "Opening…"
-                    } else {
-                        "Open"
-                    };
-                    if widgets::button(ui, theme, label, ButtonKind::Ghost).clicked()
-                        && opening.is_none()
-                    {
-                        reopen(app, game.id);
-                    }
-                });
-            });
-        }
-    });
-}
-
 /// Start a clean game and tell the engine to drop its transposition table, so
 /// a new game never inherits search state from the last one.
 pub(crate) fn reset_game(app: &mut App) {
@@ -2861,35 +2198,7 @@ pub(crate) fn reset_game(app: &mut App) {
     if let Some(state) = app.live.as_mut() {
         state.reset();
     }
-}
-
-/// Submit the typed move input as UCI or SAN.
-fn submit_typed_move(app: &mut App) {
-    let text = match app.live.as_ref() {
-        Some(state) if !state.typed_move.trim().is_empty() => state.typed_move.trim().to_string(),
-        _ => return,
-    };
-    let parsed = app
-        .live
-        .as_ref()
-        .and_then(|state| state.game.parse_move_input(&text));
-    let Some(mv) = parsed else {
-        if let Some(state) = app.live.as_mut() {
-            state.error = Some(format!(
-                "Could not read the move '{text}'. Use UCI (e2e4) or SAN (Nf3)."
-            ));
-        }
-        return;
-    };
-    let from = chess_core::move_from(mv);
-    let to = chess_core::move_to(mv);
-    let promotion = chess_core::promotion_role(mv);
-    if let Some(state) = app.live.as_mut() {
-        state.typed_move.clear();
-    }
-    if let (Some(from), Some(to)) = (from, to) {
-        play_player_move(app, from, to, promotion);
-    }
+    app.sound.play(SoundKind::GameStart);
 }
 
 /// Play one of the player's moves and ask the engine for its reply.
@@ -3590,13 +2899,29 @@ fn pump_live_io(app: &mut App) {
                 if let Some(error) = done.ladder_error {
                     app.toast(format!("Could not record the result: {error}"), true);
                 }
-                app.toast(format!("Game saved (#{})", done.game_id), false);
+                let quiet = app
+                    .live
+                    .as_ref()
+                    .is_some_and(|state| state.autosave_quiet);
+                if let Some(state) = app.live.as_mut() {
+                    state.autosave_quiet = false;
+                }
+                if !quiet {
+                    app.toast(format!("Game saved (#{})", done.game_id), false);
+                }
             }
             Err(e) => {
+                let quiet = app
+                    .live
+                    .as_ref()
+                    .is_some_and(|state| state.autosave_quiet);
                 if let Some(state) = app.live.as_mut() {
                     state.saved_games_loaded = false;
+                    state.autosave_quiet = false;
                 }
-                app.toast(format!("Could not save the game: {e}"), true);
+                if !quiet {
+                    app.toast(format!("Could not save the game: {e}"), true);
+                }
             }
         }
     }
@@ -3612,6 +2937,7 @@ fn pump_live_io(app: &mut App) {
                 state.saved_id = Some(done.id);
                 state.pgn_tags = Some(done.tags);
                 state.archived_ply = Some(state.game.ply());
+                state.autosaved_ply = Some(state.game.ply());
                 state.opponent_request = None;
                 state.pending_go = None;
                 state.thinking = false;
@@ -3944,6 +3270,29 @@ fn reopen(app: &mut App, id: i64) {
 }
 
 /// Persist a finished game once, without a toast for every repaint.
+/// Autosave the game on every move while it is in progress, so the player
+/// never needs a "Save game now" button. Finished games are handled by
+/// `autosave_if_finished`, which also records the result and ladder entry.
+fn autosave_if_needed(app: &mut App) {
+    let should_save = app
+        .live
+        .as_ref()
+        .is_some_and(|s| {
+            !s.finished()
+                && s.game.ply() > 0
+                && s.autosaved_ply != Some(s.game.ply())
+                && s.save_job.is_none()
+        });
+    if !should_save {
+        return;
+    }
+    if let Some(state) = app.live.as_mut() {
+        state.autosaved_ply = Some(state.game.ply());
+        state.autosave_quiet = true;
+    }
+    save_current(app);
+}
+
 fn autosave_if_finished(app: &mut App) {
     let should_save = app
         .live

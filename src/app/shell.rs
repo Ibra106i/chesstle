@@ -31,12 +31,17 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     let drawer_progress = ui
         .ctx()
         .data(|d| d.get_temp::<f32>(egui::Id::unique("sidebar-drawer-progress")).unwrap_or(0.0));
-    draw_topbar(app, ui, drawer_progress);
-    draw_footer(app, ui, drawer_progress);
+    let live_route = matches!(app.route, Route::LiveGame | Route::LiveGameWood);
+    if !live_route {
+        draw_topbar(app, ui, drawer_progress);
+        draw_footer(app, ui, drawer_progress);
+    }
 
     // Whatever the panels leave behind is the content area. The rect is taken
-    // explicitly so the inner layout cannot shrink-wrap its cards.
-    let pad = 28.0;
+    // explicitly so the inner layout cannot shrink-wrap its cards. The live
+    // game owns the full height beside the rail and lays itself out from the
+    // window rect, so it gets no page padding or scroll wrapper.
+    let pad = if live_route { 0.0 } else { 28.0 };
     let mut content_rect = ui
         .available_rect_before_wrap()
         .shrink2(egui::vec2(pad, pad));
@@ -54,6 +59,15 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
             .max_rect(content_rect)
             .layout(egui::Layout::top_down(egui::Align::Min)),
     );
+    if live_route {
+        route_content(app, &mut content);
+        draw_profile_menu(app, ui.ctx());
+        crate::shortcuts::draw_sheet(app, ui.ctx());
+        draw_game_setup(app, ui.ctx());
+        draw_busy(app, ui.ctx());
+        draw_toasts(app, ui.ctx());
+        return;
+    }
     let scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
     #[cfg(feature = "capture-tool")]
     let scroll = match crate::capture::scroll_offset() {
@@ -331,17 +345,25 @@ fn draw_game_setup(app: &mut App, ctx: &egui::Context) {
             }
             ui.add_space(12.0);
 
-            widgets::section_label(ui, &theme, "Hints");
-            ui.add_space(2.0);
-            widgets::toggle(ui, &theme, &mut setup.allow_hints, "Allow hints");
-            ui.label(
-                RichText::new(
-                    "Off by default. When on, a Hint button appears in this game only.",
-                )
-                .font(FontId::proportional(10.5))
-                .color(theme.text_dim.c()),
-            );
-            ui.add_space(14.0);
+            // Hints belong to coach games only; bot games never show them.
+            if matches!(
+                setup.mode,
+                crate::ui::screens::live_game::GameMode::Coach
+            ) {
+                widgets::section_label(ui, &theme, "Hints");
+                ui.add_space(2.0);
+                widgets::toggle(ui, &theme, &mut setup.allow_hints, "Allow hints");
+                ui.label(
+                    RichText::new(
+                        "Off by default. When on, a Hint button appears in this game only.",
+                    )
+                    .font(FontId::proportional(10.5))
+                    .color(theme.text_dim.c()),
+                );
+                ui.add_space(14.0);
+            } else {
+                setup.allow_hints = false;
+            }
 
             ui.horizontal(|ui| {
                 if widgets::button(ui, &theme, "Start game", ButtonKind::Primary).clicked() {
