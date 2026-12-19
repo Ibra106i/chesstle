@@ -265,7 +265,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         "Learn",
         "Your installed courses, due reviews and the next lesson to play.",
         |ui| {
-            if widgets::button(ui, &theme, "Create course", ButtonKind::Primary).clicked() {
+            if widgets::button(ui, &theme, "Create course", ButtonKind::Secondary).clicked() {
                 navigate = Some(Route::CourseCreator);
             }
             if widgets::button(ui, &theme, "Import .course", ButtonKind::Secondary).clicked()
@@ -330,8 +330,6 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         ui.vertical(|ui| {
             ui.set_width(rail_w);
             due_reviews(app, ui, &theme, &mut open_lesson_id);
-            ui.add_space(widgets::GAP);
-            other_learning(app, ui, &theme, &mut navigate);
         });
     });
 
@@ -623,49 +621,3 @@ fn due_reviews(
     });
 }
 
-fn other_learning(
-    app: &mut App,
-    ui: &mut egui::Ui,
-    theme: &crate::theme::Theme,
-    navigate: &mut Option<Route>,
-) {
-    widgets::card(ui, theme, 18.0, |ui| {
-        widgets::section_label(ui, theme, "Also in Academy");
-        ui.add_space(8.0);
-        let entries = [
-            (
-                "Courses and lessons",
-                "Courses, creator and lesson player",
-                Route::LearnHome,
-            ),
-            (
-                "Openings",
-                "Library, explorer and line trainer",
-                Route::Training,
-            ),
-            (
-                "Endgame drills",
-                "Syzygy-backed convert and defend",
-                Route::Training,
-            ),
-            (
-                "Pathway",
-                "Built from your reviewed games",
-                Route::PathwayMap,
-            ),
-        ];
-        for (title, desc, route) in entries {
-            let resp = widgets::selectable_row(ui, theme, false, title);
-            if resp.clicked() {
-                *navigate = Some(route);
-            }
-            ui.label(
-                RichText::new(desc)
-                    .font(FontId::proportional(10.5))
-                    .color(theme.text_dim.c()),
-            );
-            ui.add_space(6.0);
-        }
-    });
-    let _ = app;
-}

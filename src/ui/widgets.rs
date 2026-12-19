@@ -360,8 +360,37 @@ pub fn segmented(
     options: &[&str],
     selected: &mut usize,
 ) -> bool {
+    segmented_width(ui, theme, id, options, selected, None)
+}
+
+/// [`segmented`] at an explicit preferred width. The control still widens when
+/// a label would not fit, so tabs never overlap.
+pub fn segmented_width(
+    ui: &mut Ui,
+    theme: &Theme,
+    id: egui::Id,
+    options: &[&str],
+    selected: &mut usize,
+    preferred_width: Option<f32>,
+) -> bool {
     let mut changed = false;
-    let total_w = ui.available_width().clamp(200.0, 560.0);
+    let count = options.len().max(1) as f32;
+    let available = ui.available_width().max(120.0);
+    let preferred = preferred_width
+        .unwrap_or_else(|| available.clamp(200.0, 560.0))
+        .min(available);
+    let font = fonts::heading(12.0);
+    let widest = options
+        .iter()
+        .map(|label| {
+            ui.painter()
+                .layout_no_wrap((*label).to_owned(), font.clone(), theme.text.c())
+                .size()
+                .x
+        })
+        .fold(0.0f32, f32::max);
+    let seg_w = (preferred / count).max(widest + 18.0);
+    let total_w = (seg_w * count).min(available);
     let h = 30.0;
     let (rect, _) = ui.allocate_exact_size(vec2(total_w, h), Sense::hover());
     let cr = CornerRadius::same(theme.radius as u8);
@@ -373,7 +402,7 @@ pub fn segmented(
         egui::StrokeKind::Inside,
     );
 
-    let seg_w = rect.width() / options.len().max(1) as f32;
+    let seg_w = rect.width() / count;
     for (i, label) in options.iter().enumerate() {
         let seg = egui::Rect::from_min_size(
             pos2(rect.left() + seg_w * i as f32 + 2.0, rect.top() + 2.0),
@@ -425,10 +454,9 @@ pub fn selectable_row(ui: &mut Ui, theme: &Theme, selected: bool, label: &str) -
         .painter()
         .layout_no_wrap(label.to_owned(), fonts::heading(12.0), text_colour);
     let pad = vec2(10.0, 6.0);
-    let width = ui
-        .available_width()
-        .max(galley.size().x + pad.x * 2.0)
-        .max(120.0);
+    // Rows never grow past the column they are in: a long opening name is
+    // clipped instead of pushing the neighbouring columns off screen.
+    let width = ui.available_width().max(120.0);
     let size = vec2(width, galley.size().y + pad.y * 2.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     if response.hovered() {
@@ -455,7 +483,8 @@ pub fn selectable_row(ui: &mut Ui, theme: &Theme, selected: bool, label: &str) -
             egui::StrokeKind::Inside,
         );
     }
-    ui.painter().galley(
+    let text_painter = ui.painter().with_clip_rect(rect.shrink2(vec2(pad.x * 0.5, 0.0)));
+    text_painter.galley(
         pos2(rect.left() + pad.x, rect.center().y - galley.size().y / 2.0),
         galley,
         text_colour,

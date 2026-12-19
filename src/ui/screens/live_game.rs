@@ -698,28 +698,82 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, wood: bool) {
     };
 
     let header_top = ui.cursor().top();
+    let pgn_open_id = egui::Id::unique("live-pgn-menu-open");
+    let mut pgn_open = ui
+        .ctx()
+        .data(|d| d.get_temp::<bool>(pgn_open_id))
+        .unwrap_or(false);
+    let mut pgn_button_rect = egui::Rect::NOTHING;
     page_header(ui, &theme, title, &subtitle, |ui| {
-        if widgets::button(ui, &theme, "New game", ButtonKind::Primary).clicked() {
+        if widgets::button(ui, &theme, "New game", ButtonKind::Secondary).clicked() {
             let bot = app.opponent.clone();
             app.open_game_setup(bot, ui.ctx());
         }
-        if widgets::button(ui, &theme, "Copy PGN", ButtonKind::Secondary).clicked() {
-            let pgn = current_pgn(app);
-            ui.ctx().copy_text(pgn);
-            app.toast("PGN copied to clipboard", false);
+        let pgn_btn = widgets::button(ui, &theme, "PGN", ButtonKind::Ghost);
+        if pgn_btn.clicked() {
+            pgn_open = !pgn_open;
         }
-        let export_label = if hunting_export {
-            "Exporting…"
-        } else {
-            "Export PGN"
-        };
-        if widgets::button(ui, &theme, export_label, ButtonKind::Secondary).clicked()
-            && !hunting_export
-        {
-            export_pgn(app, ui);
-        }
+        pgn_button_rect = pgn_btn.rect;
     });
     let header_h = (ui.cursor().top() - header_top).max(0.0);
+
+    // Secondary export actions live in a small menu behind the PGN button,
+    // so the header keeps a single control next to New game.
+    let mut copy_pgn = false;
+    let mut export_clicked = false;
+    if pgn_open {
+        let ctx = ui.ctx().clone();
+        let pos = pgn_button_rect.left_bottom() + vec2(0.0, 4.0);
+        let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let area = egui::Area::new(egui::Id::unique("live-pgn-menu"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(pos)
+            .show(&ctx, |ui| {
+                egui::Frame::NONE
+                    .fill(theme.surface.c())
+                    .stroke(egui::Stroke::new(1.0, theme.border.c()))
+                    .inner_margin(egui::Margin::same(8))
+                    .show(ui, |ui| {
+                        ui.set_width(150.0);
+                        ui.spacing_mut().item_spacing.y = 4.0;
+                        if widgets::button(ui, &theme, "Copy PGN", ButtonKind::Ghost).clicked() {
+                            copy_pgn = true;
+                            close = true;
+                        }
+                        let export_label = if hunting_export {
+                            "Exporting…"
+                        } else {
+                            "Export PGN"
+                        };
+                        if widgets::button(ui, &theme, export_label, ButtonKind::Ghost).clicked()
+                            && !hunting_export
+                        {
+                            export_clicked = true;
+                            close = true;
+                        }
+                    });
+            });
+        let pointer_click = ctx.input(|i| i.pointer.any_click());
+        if pointer_click
+            && let Some(pos) = ctx.pointer_interact_pos()
+            && !pgn_button_rect.contains(pos)
+            && !area.response.rect.contains(pos)
+        {
+            close = true;
+        }
+        if close {
+            pgn_open = false;
+        }
+    }
+    ui.ctx().data_mut(|d| d.insert_temp(pgn_open_id, pgn_open));
+    if copy_pgn {
+        let pgn = current_pgn(app);
+        ui.ctx().copy_text(pgn);
+        app.toast("PGN copied to clipboard", false);
+    }
+    if export_clicked && !hunting_export {
+        export_pgn(app, ui);
+    }
 
     // Size the board from the window and the fixed shell chrome, never from
     // scroll-viewport content. The right rail is a narrow fixed-width column
@@ -1003,6 +1057,7 @@ fn board_card(
     }
     let mut reset_pending = false;
     let mut typed_submit = false;
+    let options_id = egui::Id::unique("live-board-options-open");
 
     widgets::card(ui, theme, BOARD_CARD_PAD, |ui| {
         // Every slot below is allocated at a fixed height, so height never
@@ -1011,6 +1066,10 @@ fn board_card(
         let inner_w = ui.available_width();
         let mut flip_now = false;
         let mut toggle_blindfold = false;
+        let mut options_open = ui
+            .ctx()
+            .data(|d| d.get_temp::<bool>(options_id))
+            .unwrap_or(false);
         ui.allocate_ui_with_layout(
             vec2(inner_w, BOARD_CHIP_H),
             egui::Layout::left_to_right(egui::Align::Center),
@@ -1042,42 +1101,17 @@ fn board_card(
                         &format!("move {move_number} · {}", state.result()),
                         theme.text_dim.c(),
                     );
-                    if widgets::button(ui, theme, "Reset", ButtonKind::Ghost).clicked() {
-                        reset_pending = true;
-                    }
-                    if widgets::button(
-                        ui,
-                        theme,
-                        if state.blindfold {
-                            "Show pieces"
-                        } else {
-                            "Blindfold"
-                        },
-                        if state.blindfold {
-                            ButtonKind::Secondary
-                        } else {
-                            ButtonKind::Ghost
-                        },
-                    )
-                    .clicked()
-                    {
-                        toggle_blindfold = true;
-                    }
-                    if widgets::button_with_icon(ui, theme, "flip", "Flip", ButtonKind::Ghost)
-                        .clicked()
-                    {
-                        flip_now = true;
+                    let options_kind = if options_open {
+                        ButtonKind::Secondary
+                    } else {
+                        ButtonKind::Ghost
+                    };
+                    if widgets::button(ui, theme, "Options", options_kind).clicked() {
+                        options_open = !options_open;
                     }
                 });
             },
         );
-        if flip_now {
-            state.flip = !state.flip;
-        }
-        if toggle_blindfold {
-            state.blindfold = !state.blindfold;
-            state.board.cancel_interaction();
-        }
 
         ui.add_space(2.0);
         // Reserved notice slot: blindfold warning or history-browse banner.
@@ -1217,7 +1251,7 @@ fn board_card(
                 if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     typed_submit = true;
                 }
-                if widgets::button(ui, theme, "Move", ButtonKind::Secondary).clicked() {
+                if widgets::button(ui, theme, "Move", ButtonKind::Primary).clicked() {
                     typed_submit = true;
                 }
             },
@@ -1237,6 +1271,49 @@ fn board_card(
                 );
             },
         );
+
+        // Secondary board options stay collapsed behind the Options toggle
+        // below the board, so the board itself never moves.
+        if options_open {
+            ui.add_space(BOARD_SMALL_GAP);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                if widgets::button_with_icon(ui, theme, "flip", "Flip", ButtonKind::Ghost).clicked()
+                {
+                    flip_now = true;
+                }
+                if widgets::button(
+                    ui,
+                    theme,
+                    if state.blindfold {
+                        "Show pieces"
+                    } else {
+                        "Blindfold"
+                    },
+                    if state.blindfold {
+                        ButtonKind::Secondary
+                    } else {
+                        ButtonKind::Ghost
+                    },
+                )
+                .clicked()
+                {
+                    toggle_blindfold = true;
+                }
+                if widgets::button(ui, theme, "Reset", ButtonKind::Ghost).clicked() {
+                    reset_pending = true;
+                }
+            });
+        }
+
+        if flip_now {
+            state.flip = !state.flip;
+        }
+        if toggle_blindfold {
+            state.blindfold = !state.blindfold;
+            state.board.cancel_interaction();
+        }
+        ui.ctx().data_mut(|d| d.insert_temp(options_id, options_open));
     });
     if typed_submit {
         submit_typed_move(app);

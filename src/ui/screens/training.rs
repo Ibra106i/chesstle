@@ -1843,20 +1843,6 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                 &format!("{due_shown} due today"),
                 theme.accent.c(),
             );
-            widgets::chip(
-                ui,
-                &theme,
-                &format!("Profile: {profile_name}"),
-                theme.text_dim.c(),
-            );
-            if let Some(info) = state.pack_info.as_ref() {
-                let label = if info.source.starts_with("SAMPLE") {
-                    info.source.clone()
-                } else {
-                    format!("{} games", info.games_included)
-                };
-                widgets::chip(ui, &theme, &label, theme.text_dim.c());
-            }
         },
     );
 
@@ -2956,7 +2942,7 @@ fn draw_builder_right(
                 );
             });
         } else if state.family.is_some() {
-            if widgets::button(ui, theme, "Build repertoire", ButtonKind::Primary).clicked() {
+            if widgets::button(ui, theme, "Build repertoire", ButtonKind::Secondary).clicked() {
                 pending.build = true;
             }
         } else {

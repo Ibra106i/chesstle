@@ -46,6 +46,11 @@ impl Rgba {
     }
 }
 
+/// Monochrome shades for the ten move classifications, in the order of
+/// `Classification::ALL`. Kept here so badges, move lists and charts all read
+/// the same neutral palette.
+pub const CLASS_SHADES: [u8; 10] = [0xF2, 0xDC, 0xE6, 0xC6, 0xB4, 0x9C, 0xCE, 0xD6, 0xA8, 0x88];
+
 /// The one and only Chesstle theme.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
@@ -110,16 +115,16 @@ impl Theme {
             warn: grey(0xCC),
             bad: grey(0xE0),
             class: [
-                grey(0xF2),
-                grey(0xDC),
-                grey(0xE6),
-                grey(0xC6),
-                grey(0xB4),
-                grey(0x9C),
-                grey(0xCE),
-                grey(0xD6),
-                grey(0xA8),
-                grey(0x88),
+                grey(CLASS_SHADES[0]),
+                grey(CLASS_SHADES[1]),
+                grey(CLASS_SHADES[2]),
+                grey(CLASS_SHADES[3]),
+                grey(CLASS_SHADES[4]),
+                grey(CLASS_SHADES[5]),
+                grey(CLASS_SHADES[6]),
+                grey(CLASS_SHADES[7]),
+                grey(CLASS_SHADES[8]),
+                grey(CLASS_SHADES[9]),
             ],
             radius: 4.0,
         }

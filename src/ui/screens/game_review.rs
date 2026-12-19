@@ -1909,7 +1909,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, queue: bool) {
                     ui,
                     &theme,
                     &format!("Review all {unreviewed}"),
-                    widgets::ButtonKind::Secondary,
+                    widgets::ButtonKind::Primary,
                 )
                 .clicked()
             {
@@ -2166,7 +2166,7 @@ fn game_list(
                                                 ui,
                                                 theme,
                                                 "Review",
-                                                widgets::ButtonKind::Primary,
+                                                widgets::ButtonKind::Secondary,
                                             )
                                             .clicked()
                                             {

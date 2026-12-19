@@ -9,8 +9,14 @@ use crate::review::Classification;
 pub const OUTLINE: Color32 = Color32::from_rgb(10, 10, 10);
 
 pub fn colour(class: Classification) -> Color32 {
-    let [r, g, b] = class.rgb();
-    Color32::from_rgb(r, g, b)
+    // The theme is monochrome: every class gets a neutral shade, never a
+    // saturated accent colour.
+    let index = Classification::ALL
+        .iter()
+        .position(|c| *c == class)
+        .unwrap_or(0);
+    let shade = crate::theme::CLASS_SHADES[index.min(crate::theme::CLASS_SHADES.len() - 1)];
+    Color32::from_rgb(shade, shade, shade)
 }
 
 pub fn with_alpha(colour: Color32, alpha: u8) -> Color32 {
@@ -197,19 +203,15 @@ mod tests {
     }
 
     #[test]
-    fn badge_colours_match_the_spec_palette() {
-        assert_eq!(
-            colour(Classification::Brilliant),
-            Color32::from_rgb(0x26, 0xC2, 0xA3)
-        );
-        assert_eq!(
-            colour(Classification::Great),
-            Color32::from_rgb(0x5B, 0x8B, 0xF5)
-        );
-        assert_eq!(
-            colour(Classification::Blunder),
-            Color32::from_rgb(0xE5, 0x48, 0x4D)
-        );
+    fn badge_colours_are_monochrome_and_match_the_theme_shades() {
+        let theme = crate::theme::Theme::mono();
+        for (index, class) in Classification::ALL.iter().enumerate() {
+            let c = colour(*class);
+            assert_eq!(c.r(), c.g(), "classification badge must be neutral grey");
+            assert_eq!(c.g(), c.b(), "classification badge must be neutral grey");
+            let token = theme.class[index].c();
+            assert_eq!((c.r(), c.g(), c.b()), (token.r(), token.g(), token.b()));
+        }
         assert_eq!(with_alpha(colour(Classification::Brilliant), 140).a(), 140);
     }
 

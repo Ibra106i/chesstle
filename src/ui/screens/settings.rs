@@ -27,10 +27,8 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         ui,
         &theme,
         "Settings",
-        "Engine, performance, board, pieces, sounds and account.",
-        |ui| {
-            widgets::chip(ui, &theme, "saved automatically", theme.text_dim.c());
-        },
+        "Engine, performance, board, pieces, sounds, account and legal.",
+        |_ui| {},
     );
 
     // Tab bar persisted per profile.
@@ -48,7 +46,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         "Appearance",
         "Account",
         "Keyboard",
-        "About",
+        "About & legal",
         "Endgames",
     ];
     if widgets::segmented(

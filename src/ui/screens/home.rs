@@ -364,20 +364,25 @@ fn today_card(app: &mut App, ui: &mut egui::Ui, day: &str) {
                         theme.text_dim.c()
                     },
                 );
-                for time_box in TimeBox::ALL.into_iter().rev() {
-                    let active = app
-                        .today_ui
-                        .plan
-                        .as_ref()
-                        .is_some_and(|plan| plan.time_box == time_box);
-                    let kind = if active {
-                        ButtonKind::Primary
-                    } else {
-                        ButtonKind::Secondary
-                    };
-                    if widgets::button(ui, &theme, &time_box.label(), kind).clicked() {
-                        pending_box = Some(time_box);
-                    }
+                // The time box is a selector, not a call to action: one
+                // segmented control keeps the single primary for New game.
+                let mut box_idx = app
+                    .today_ui
+                    .plan
+                    .as_ref()
+                    .and_then(|plan| TimeBox::ALL.iter().position(|b| *b == plan.time_box))
+                    .unwrap_or(TimeBox::ALL.len() - 1);
+                let labels: Vec<String> = TimeBox::ALL.iter().map(|b| b.label()).collect();
+                let label_refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+                if widgets::segmented_width(
+                    ui,
+                    &theme,
+                    egui::Id::unique("today-time-box"),
+                    &label_refs,
+                    &mut box_idx,
+                    Some(230.0),
+                ) {
+                    pending_box = Some(TimeBox::ALL[box_idx]);
                 }
             });
         });
@@ -420,7 +425,7 @@ fn today_card(app: &mut App, ui: &mut egui::Ui, day: &str) {
             );
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                if widgets::button(ui, &theme, "Open Learn", ButtonKind::Primary).clicked() {
+                if widgets::button(ui, &theme, "Open Learn", ButtonKind::Secondary).clicked() {
                     pending_route = Some(Route::LearnHome);
                 }
                 if widgets::button(ui, &theme, "Play a game", ButtonKind::Secondary).clicked() {
@@ -535,7 +540,7 @@ fn item_row(
                     *pending_done = Some(item.key.clone());
                 }
                 let label = if item.steps > 1 { "Start set" } else { "Start" };
-                if widgets::button(ui, theme, label, ButtonKind::Primary).clicked() {
+                if widgets::button(ui, theme, label, ButtonKind::Secondary).clicked() {
                     *pending_start = Some(item.action.clone());
                 }
             }
@@ -663,7 +668,7 @@ fn daily_puzzle(app: &mut App, ui: &mut egui::Ui) {
             &theme,
             "arrow-right",
             "Solve puzzle",
-            ButtonKind::Primary,
+            ButtonKind::Secondary,
         )
         .clicked()
         {
