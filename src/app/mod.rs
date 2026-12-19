@@ -266,6 +266,8 @@ pub fn data_dir() -> PathBuf {
 pub struct GameSetup {
     /// Bot game (no live review) or coach game (live review on).
     pub mode: GameMode,
+    /// Hints for this game only; always off by default and never persisted.
+    pub allow_hints: bool,
     /// `None` is the full-strength engine.
     pub bot: Option<crate::data::ladder::Bot>,
     pub colour: ColourChoice,
@@ -305,6 +307,8 @@ impl GameSetup {
             .and_then(|v| serde_json::from_str(&v).ok())
             .unwrap_or_default();
         Self {
+            mode,
+            allow_hints: false,
             bot,
             colour,
             control,
@@ -991,6 +995,7 @@ impl App {
             control: setup.control(),
             handicap: setup.handicap(),
             mode: setup.mode,
+            allow_hints: setup.allow_hints,
         }));
         // Fix the identity now, while the opponent is known: a save later in
         // the session must archive the game under the name it was played

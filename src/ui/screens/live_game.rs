@@ -74,6 +74,8 @@ const BOARD_CARD_CHROME: f32 = 2.0 * BOARD_CARD_PAD
 
 /// Fixed player row height so the thinking slot can toggle without resizing.
 const PLAYER_ROW_H: f32 = 52.0;
+/// Search budget for an on-demand hint (milliseconds).
+const HINT_MOVETIME_MS: u64 = 500;
 
 /// Which kind of live game a session is.
 ///
@@ -101,6 +103,8 @@ pub struct LiveStart {
     pub control: TimeControl,
     pub handicap: Handicap,
     pub mode: GameMode,
+    /// Hints for this game only; off unless the setup sheet turned them on.
+    pub allow_hints: bool,
 }
 
 /// The clock as it stood at the start of one of the player's turns, so a
@@ -168,6 +172,12 @@ pub struct LiveGameState {
     book_key: Option<(String, String)>,
     /// Session game mode: bot games have no live review, coach games do.
     pub mode: GameMode,
+    /// Whether the Hint button and on-demand hint arrow exist for this game.
+    pub allow_hints: bool,
+    /// Outstanding hint search: (request id, ply it was asked for).
+    hint_pending: Option<(u64, usize)>,
+    /// The hint arrow to draw, cleared on the next move.
+    hint_arrow: Option<(Square, Square)>,
     /// Live coach: per-ply evaluations, classifications and the note text.
     pub coach: CoachState,
     /// Which rail tab is showing: Moves, Coach or Lines.
@@ -272,6 +282,7 @@ impl LiveGameState {
             control: TimeControl::PRESETS[0].1,
             handicap: Handicap::default(),
             mode: GameMode::Bot,
+            allow_hints: false,
         })
     }
 
@@ -305,6 +316,9 @@ impl LiveGameState {
             book: None,
             book_key: None,
             mode: start.mode,
+            allow_hints: start.allow_hints,
+            hint_pending: None,
+            hint_arrow: None,
             coach: CoachState::new(),
             rail_tab: 0,
             pgn_tags: None,
@@ -356,6 +370,8 @@ impl LiveGameState {
         self.browse_game = None;
         self.eval_smooth = None;
         self.eval_smooth_at = None;
+        self.hint_pending = None;
+        self.hint_arrow = None;
         self.save_job = None;
         self.reopen_job = None;
         self.reopening = None;
@@ -384,6 +400,12 @@ impl LiveGameState {
     /// reports and quality labels). Bot games return false.
     pub fn live_review(&self) -> bool {
         self.mode.live_review()
+    }
+
+    /// Whether the Hint button is available right now: hints allowed for this
+    /// game, the game is live, and it is the player's turn.
+    pub fn can_hint(&self) -> bool {
+        self.allow_hints && !self.finished() && self.is_player_turn()
     }
 
     /// True once either the rules or the session has decided the game.
@@ -517,6 +539,8 @@ impl LiveGameState {
         }
         self.browse_ply = None;
         self.browse_game = None;
+        self.hint_pending = None;
+        self.hint_arrow = None;
         self.coach.record(record);
         self.error = None;
         self.failures = 0;
@@ -565,6 +589,8 @@ impl LiveGameState {
         }
         self.browse_ply = None;
         self.browse_game = None;
+        self.hint_pending = None;
+        self.hint_arrow = None;
         self.coach.record(record);
         self.error = None;
         self.failures = 0;
@@ -616,6 +642,8 @@ impl LiveGameState {
         self.pending_go = None;
         self.eval_smooth = None;
         self.eval_smooth_at = None;
+        self.hint_pending = None;
+        self.hint_arrow = None;
         self.error = None;
         Ok(())
     }
@@ -1637,7 +1665,21 @@ fn player_row(
 }
 
 fn game_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme) -> Option<GameCommand> {
-    let (ply, saved, plan, book, session, finished, player_turn, can_takeback, confirm, saving) = {
+    let (
+        ply,
+        saved,
+        plan,
+        book,
+        session,
+        finished,
+        player_turn,
+        can_takeback,
+        confirm,
+        saving,
+        can_hint,
+        hint_pending,
+        hint_shown,
+    ) = {
         let state = app.live.as_ref()?;
         (
             state.game.ply(),
@@ -1654,12 +1696,16 @@ fn game_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme) -> O
             state.game.ply() >= 2,
             state.confirm_resign,
             state.save_job.is_some(),
+            state.can_hint(),
+            state.hint_pending.is_some(),
+            state.hint_arrow.is_some(),
         )
     };
 
     let mut command = None;
     let mut confirm_resign = confirm;
     let mut resign_now = false;
+    let mut hint_now = false;
 
     widgets::card(ui, theme, 14.0, |ui| {
         ui.horizontal(|ui| {
@@ -1707,6 +1753,15 @@ fn game_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme) -> O
         }
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
+            // On-demand hint: only exists when setup allowed hints for this
+            // game, and only while it is the player's turn. Never automatic.
+            if can_hint {
+                if hint_pending || hint_shown {
+                    let _ = widgets::disabled_button(ui, theme, "Hint");
+                } else if widgets::button(ui, theme, "Hint", ButtonKind::Secondary).clicked() {
+                    hint_now = true;
+                }
+            }
             let save_label = if saving { "Saving…" } else { "Save game now" };
             if widgets::button(ui, theme, save_label, ButtonKind::Secondary).clicked() && !saving {
                 save_current(app);
@@ -1751,7 +1806,49 @@ fn game_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme) -> O
     if resign_now {
         command = Some(GameCommand::Resign);
     }
+    if hint_now {
+        request_hint(app);
+    }
     command
+}
+
+/// Ask the coach engine for one hint in the current position. Only called
+/// from the Hint button; never scheduled automatically.
+fn request_hint(app: &mut App) {
+    let Some(state) = app.live.as_ref() else {
+        return;
+    };
+    if !state.can_hint() {
+        return;
+    }
+    if state.hint_pending.is_some() || state.hint_arrow.is_some() {
+        return;
+    }
+    if !app.engine.is_ready(EngineRole::Coach) {
+        if let Some(state) = app.live.as_mut() {
+            state.error = Some("the hint engine is still starting".into());
+        }
+        return;
+    }
+    let mut request = AnalyzeRequest::new(0, state.game.start().fen.clone());
+    request.moves = state.game.uci_history();
+    request.movetime_ms = Some(HINT_MOVETIME_MS);
+    request.multipv = Some(1);
+    let hint_ply = state.game.ply();
+    match app.engine.analyze(EngineRole::Coach, request) {
+        Some(id) => {
+            if let Some(state) = app.live.as_mut() {
+                state.hint_pending = Some((id, hint_ply));
+                state.hint_arrow = None;
+                state.error = None;
+            }
+        }
+        None => {
+            if let Some(state) = app.live.as_mut() {
+                state.error = Some("the hint engine is not accepting work".into());
+            }
+        }
+    }
 }
 
 /// The rail's analysis card: Moves, Coach and Lines.
@@ -2346,6 +2443,14 @@ fn coach_overlay(state: &LiveGameState) -> BoardOverlay {
         blindfold: state.blindfold,
         ..BoardOverlay::default()
     };
+    // An on-demand hint arrow, only when this game allowed hints. It is set
+    // by the Hint button and cleared on the next move.
+    if state.allow_hints
+        && !state.finished()
+        && let Some((from, to)) = state.hint_arrow
+    {
+        overlay.arrow = Some((from, to));
+    }
     // Bot games never show live review arrows or move-quality marks.
     if !state.live_review() {
         return overlay;
@@ -2842,16 +2947,43 @@ fn handle_engine_events(app: &mut App) {
                 id,
                 info,
             } => {
-                if state.live_review() && Some(*id) == state.coach.request_id() {
+                let hint = state.hint_pending.is_some_and(|(pending, _)| pending == *id);
+                if !hint && state.live_review() && Some(*id) == state.coach.request_id() {
                     state.coach.feed(info);
                 }
             }
             EngineEvent::BestMove {
                 role: EngineRole::Coach,
                 id,
+                mv,
                 ..
             } => {
-                if state.live_review() && Some(*id) == state.coach.request_id() {
+                let mut handled_hint = false;
+                if let Some((pending, ply)) = state.hint_pending
+                    && pending == *id
+                {
+                    handled_hint = true;
+                    state.hint_pending = None;
+                    if state.allow_hints
+                        && !state.finished()
+                        && state.is_player_turn()
+                        && state.game.ply() == ply
+                        && mv != "0000"
+                        && mv != "(none)"
+                        && let Some(parsed) = chess_core::parse_uci(state.game.position(), mv)
+                    {
+                        if let (Some(from), Some(to)) = (
+                            chess_core::move_from(parsed),
+                            chess_core::move_to(parsed),
+                        ) {
+                            state.hint_arrow = Some((from, to));
+                        }
+                    }
+                }
+                if !handled_hint
+                    && state.live_review()
+                    && Some(*id) == state.coach.request_id()
+                {
                     state.coach.finish(*id);
                 }
             }
@@ -2859,7 +2991,9 @@ fn handle_engine_events(app: &mut App) {
                 role: EngineRole::Coach,
                 id,
             } => {
-                if state.live_review() {
+                if state.hint_pending.is_some_and(|(pending, _)| pending == *id) {
+                    state.hint_pending = None;
+                } else if state.live_review() {
                     state.coach.cancel(*id);
                 }
             }
@@ -2871,7 +3005,9 @@ fn handle_engine_events(app: &mut App) {
                 role: EngineRole::Coach,
                 message,
             } => {
-                if state.live_review() {
+                if state.hint_pending.take().is_some() {
+                    state.error = Some(format!("Hint failed: {message}"));
+                } else if state.live_review() {
                     state.coach.fail(message);
                 }
             }
@@ -3185,6 +3321,8 @@ fn pump_live_io(app: &mut App) {
                 state.browse_game = None;
                 state.eval_smooth = None;
                 state.eval_smooth_at = None;
+                state.hint_pending = None;
+                state.hint_arrow = None;
                 state.marks.clear();
                 state.coach.reset();
                 state.coach.cover(state.game.ply());
@@ -3603,6 +3741,7 @@ mod tests {
             control: TimeControl::PRESETS[2].1,
             handicap: Handicap::default(),
             mode: GameMode::Bot,
+            allow_hints: false,
         });
         assert_eq!(state.player_colour, Color::Black);
         assert!(state.flip);
@@ -3618,6 +3757,7 @@ mod tests {
             control: crate::session::UNTIMED,
             handicap: Handicap::no_queen(Color::White),
             mode: GameMode::Bot,
+            allow_hints: false,
         });
         assert!(state.error.is_none());
         let white_queens = state.game.board().queens() & state.game.board().by_color(Color::White);

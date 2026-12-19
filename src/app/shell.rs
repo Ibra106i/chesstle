@@ -309,6 +309,18 @@ fn draw_game_setup(app: &mut App, ctx: &egui::Context) {
                     .color(theme.text_dim.c()),
                 );
             }
+            ui.add_space(12.0);
+
+            widgets::section_label(ui, &theme, "Hints");
+            ui.add_space(2.0);
+            widgets::toggle(ui, &theme, &mut setup.allow_hints, "Allow hints");
+            ui.label(
+                RichText::new(
+                    "Off by default. When on, a Hint button appears in this game only.",
+                )
+                .font(FontId::proportional(10.5))
+                .color(theme.text_dim.c()),
+            );
             ui.add_space(14.0);
 
             ui.horizontal(|ui| {

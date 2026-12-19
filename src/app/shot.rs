@@ -300,6 +300,7 @@ impl Shotter {
             };
             app.setup = Some(crate::app::GameSetup {
                 mode: crate::ui::screens::live_game::GameMode::Bot,
+                allow_hints: false,
                 bot,
                 colour,
                 control: 2,
