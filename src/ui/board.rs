@@ -80,6 +80,7 @@ type SlideKey = (Option<(Square, Square)>, usize, u64);
 struct PaintGeo {
     rect: Rect,
     side: f32,
+    corner_radius: f32,
     flip: bool,
     ppp: f32,
     theme_key: u64,
@@ -93,11 +94,21 @@ enum LegalMark {
     Ring,
 }
 
+/// Outer corner of the board rounded on a corner square.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Corner {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
 /// Everything that affects one square's painted layers. Comparison against
 /// the cached key decides whether that square is rebuilt this frame.
 #[derive(Clone, PartialEq)]
 struct SquareKey {
     light: bool,
+    corner: Option<Corner>,
     piece: Option<(Color, Role)>,
     hidden: bool,
     blindfold: bool,
@@ -146,6 +157,7 @@ fn theme_paint_key(theme: &Theme) -> u64 {
         theme.warn,
         theme.bad,
         theme.highlight,
+        theme.highlight_selected,
     ] {
         c.0.hash(&mut hasher);
     }
@@ -326,10 +338,13 @@ pub fn show(
     let bucket = pieces.sync_size(ui.ctx(), square * 0.94 * ppp, now_secs);
     let interactive = matches!(mode, Mode::Play { .. });
 
+    // Outer corner rounding for the board (slightly rounded, spec).
+    let corner_radius = (square * 0.09).clamp(2.0, 8.0);
+
     // Board surround, so the board reads as an object rather than a texture.
     painter.rect_filled(
         rect.expand(2.0),
-        CornerRadius::same(6),
+        CornerRadius::same((corner_radius + 2.0).round() as u8),
         theme.border.with_alpha(120),
     );
 
@@ -403,6 +418,7 @@ pub fn show(
     state.paint.begin(PaintGeo {
         rect,
         side,
+        corner_radius,
         flip,
         ppp,
         theme_key: theme_paint_key(theme),
@@ -467,8 +483,16 @@ pub fn show(
                 .filter(|mark| mark.to == sq)
                 .map(|mark| badges::with_alpha(badges::colour(mark.class), FILL_TO_ALPHA))
                 .collect();
+            let corner = match (row, col) {
+                (0, 0) => Some(Corner::TopLeft),
+                (0, 7) => Some(Corner::TopRight),
+                (7, 0) => Some(Corner::BottomLeft),
+                (7, 7) => Some(Corner::BottomRight),
+                _ => None,
+            };
             let key = SquareKey {
                 light,
+                corner,
                 piece,
                 hidden,
                 blindfold: overlay.blindfold,
@@ -494,6 +518,7 @@ pub fn show(
                         &key,
                         cell,
                         square,
+                        corner_radius,
                         ppp,
                         (row == 7).then(|| (b'a' + sq.file() as u8) as char),
                         (col == 0).then(|| sq.rank() as u8 + 1),
@@ -790,7 +815,14 @@ pub fn thumbnail(
                 ),
                 vec2(square, square),
             );
-            painter.rect_filled(cell, CornerRadius::ZERO, base);
+            let corner = match (row, col) {
+                (0, 0) => Some(Corner::TopLeft),
+                (0, 7) => Some(Corner::TopRight),
+                (7, 0) => Some(Corner::BottomLeft),
+                (7, 7) => Some(Corner::BottomRight),
+                _ => None,
+            };
+            painter.add(cell_fill(cell, 3.0, corner, base));
             if let Some((colour, role)) = chess_core::piece_at(board, sq) {
                 draw_piece(
                     painter,
@@ -811,6 +843,50 @@ pub fn thumbnail(
         Stroke::new(1.0, theme.border.c()),
         egui::StrokeKind::Inside,
     );
+}
+
+/// Fill one square, rounding it when it sits at an outer board corner.
+fn cell_fill(cell: Rect, radius: f32, corner: Option<Corner>, colour: Color32) -> Shape {
+    let Some(corner) = corner else {
+        return Shape::rect_filled(cell, CornerRadius::ZERO, colour);
+    };
+    let r = radius.min(cell.width() * 0.5).max(0.0);
+    let (l, t, rg, b) = (cell.left(), cell.top(), cell.right(), cell.bottom());
+    let mut pts = Vec::with_capacity(10);
+    let arc = |cx: f32, cy: f32, start: f32, pts: &mut Vec<Pos2>| {
+        const SEGMENTS: usize = 6;
+        for i in 0..=SEGMENTS {
+            let a = start + std::f32::consts::FRAC_PI_2 * i as f32 / SEGMENTS as f32;
+            pts.push(pos2(cx + r * a.cos(), cy + r * a.sin()));
+        }
+    };
+    match corner {
+        Corner::TopLeft => {
+            arc(l + r, t + r, std::f32::consts::PI, &mut pts);
+            pts.push(pos2(rg, t));
+            pts.push(pos2(rg, b));
+            pts.push(pos2(l, b));
+        }
+        Corner::TopRight => {
+            pts.push(pos2(l, t));
+            arc(rg - r, t + r, -std::f32::consts::FRAC_PI_2, &mut pts);
+            pts.push(pos2(rg, b));
+            pts.push(pos2(l, b));
+        }
+        Corner::BottomRight => {
+            pts.push(pos2(l, t));
+            pts.push(pos2(rg, t));
+            arc(rg - r, b - r, 0.0, &mut pts);
+            pts.push(pos2(l, b));
+        }
+        Corner::BottomLeft => {
+            pts.push(pos2(l, t));
+            pts.push(pos2(rg, t));
+            pts.push(pos2(rg, b));
+            arc(l + r, b - r, std::f32::consts::FRAC_PI_2, &mut pts);
+        }
+    }
+    Shape::convex_polygon(pts, colour, Stroke::NONE)
 }
 
 fn push_text(
@@ -836,6 +912,7 @@ fn build_square_shapes(
     key: &SquareKey,
     cell: Rect,
     square: f32,
+    corner_radius: f32,
     ppp: f32,
     file: Option<char>,
     rank: Option<u8>,
@@ -846,31 +923,20 @@ fn build_square_shapes(
     } else {
         theme.board_dark.c()
     };
-    shapes.push(Shape::rect_filled(cell, CornerRadius::ZERO, base));
+    let cell_shape = |colour: Color32| cell_fill(cell, corner_radius, key.corner, colour);
+    shapes.push(cell_shape(base));
 
     // Move highlights sit over the square colour, not over the piece. Both
     // use the muted highlight token so the move stays readable without
     // competing with the pieces.
     if key.last_move {
-        shapes.push(Shape::rect_filled(
-            cell,
-            CornerRadius::ZERO,
-            theme.highlight.c(),
-        ));
+        shapes.push(cell_shape(theme.highlight.c()));
     }
     if key.selected {
-        shapes.push(Shape::rect_filled(
-            cell,
-            CornerRadius::ZERO,
-            theme.highlight.with_alpha(88),
-        ));
+        shapes.push(cell_shape(theme.highlight_selected.c()));
     }
     if key.premove {
-        shapes.push(Shape::rect_filled(
-            cell,
-            CornerRadius::ZERO,
-            theme.warn.with_alpha(54),
-        ));
+        shapes.push(cell_shape(theme.warn.with_alpha(54)));
         shapes.push(Shape::rect_stroke(
             cell.shrink(1.0),
             CornerRadius::ZERO,
@@ -879,18 +945,10 @@ fn build_square_shapes(
         ));
     }
     if key.hovered {
-        shapes.push(Shape::rect_filled(
-            cell,
-            CornerRadius::ZERO,
-            theme.text.with_alpha(16),
-        ));
+        shapes.push(cell_shape(theme.text.with_alpha(16)));
     }
     if key.check {
-        shapes.push(Shape::rect_filled(
-            cell,
-            CornerRadius::ZERO,
-            theme.bad.with_alpha(120),
-        ));
+        shapes.push(cell_shape(theme.bad.with_alpha(120)));
     }
 
     // Coordinate labels, inside the edge squares.
@@ -926,13 +984,13 @@ fn build_square_shapes(
     // Lesson highlights and classification fills sit over the square and
     // under the pieces, in the same order as the full-board painter.
     for colour in &key.overlay_highlights {
-        shapes.push(Shape::rect_filled(cell, CornerRadius::ZERO, *colour));
+        shapes.push(cell_shape(*colour));
     }
     for colour in &key.mark_from {
-        shapes.push(Shape::rect_filled(cell, CornerRadius::ZERO, *colour));
+        shapes.push(cell_shape(*colour));
     }
     for colour in &key.mark_to {
-        shapes.push(Shape::rect_filled(cell, CornerRadius::ZERO, *colour));
+        shapes.push(cell_shape(*colour));
     }
 
     // Legal move markers: a dot on empty squares, a ring on occupied ones.
