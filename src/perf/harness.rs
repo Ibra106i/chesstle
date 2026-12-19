@@ -1566,7 +1566,7 @@ fn scenario_latency_sidebar(
     let iterations = latency_iterations().max(4);
     for i in 0..iterations {
         let target = if i % 2 == 0 {
-            Route::BotLadder
+            Route::LearnHome
         } else {
             Route::Home
         };

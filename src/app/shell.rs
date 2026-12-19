@@ -7,7 +7,7 @@ use crate::assets::fonts;
 use crate::session::{ColourChoice, Handicap, TimeControl};
 use crate::ui::widgets::{self, ButtonKind};
 
-const SIDEBAR_W: f32 = 236.0;
+const SIDEBAR_W: f32 = 60.0;
 const FOOTER_H: f32 = 30.0;
 
 pub fn draw(app: &mut App, ui: &mut egui::Ui) {
@@ -307,228 +307,388 @@ fn draw_game_setup(app: &mut App, ctx: &egui::Context) {
     }
 }
 
+/// Primary destinations on the icon-only rail. The group lists every route
+/// that lights the entry up.
+struct RailEntry {
+    label: &'static str,
+    icon: &'static str,
+    route: Route,
+    group: &'static [Route],
+}
+
+const PLAY_GROUP: &[Route] = &[
+    Route::LiveGame,
+    Route::LiveGameWood,
+    Route::BotLadder,
+    Route::BotBuilder,
+    Route::Puzzles,
+    Route::Calibration,
+];
+const COACH_GROUP: &[Route] = &[Route::Training, Route::Insights];
+const REVIEW_GROUP: &[Route] = &[
+    Route::GameReview,
+    Route::ReviewQueue,
+    Route::GameCatalog,
+    Route::Accounts,
+];
+const LEARN_GROUP: &[Route] = &[
+    Route::LearnHome,
+    Route::PathwayMap,
+    Route::CourseCreator,
+    Route::LessonPlayer,
+];
+const SETTINGS_GROUP: &[Route] = &[Route::Settings, Route::ThemeEditor];
+
+const RAIL: &[RailEntry] = &[
+    RailEntry {
+        label: "Play",
+        icon: "play",
+        route: Route::LiveGame,
+        group: PLAY_GROUP,
+    },
+    RailEntry {
+        label: "Coach",
+        icon: "route-training",
+        route: Route::Training,
+        group: COACH_GROUP,
+    },
+    RailEntry {
+        label: "Review",
+        icon: "route-game-review",
+        route: Route::GameReview,
+        group: REVIEW_GROUP,
+    },
+    RailEntry {
+        label: "Learn",
+        icon: "route-learn",
+        route: Route::LearnHome,
+        group: LEARN_GROUP,
+    },
+    RailEntry {
+        label: "Settings",
+        icon: "route-settings",
+        route: Route::Settings,
+        group: SETTINGS_GROUP,
+    },
+];
+
+/// Secondary destinations, grouped for the collapsible overflow panel. The
+/// primary rail entries and the legacy wood/theme routes are not repeated.
+const MORE_GROUPS: &[(&str, &[Route])] = &[
+    (
+        "Play",
+        &[
+            Route::BotLadder,
+            Route::BotBuilder,
+            Route::Puzzles,
+            Route::Calibration,
+        ],
+    ),
+    ("Coach", &[Route::Insights]),
+    (
+        "Review",
+        &[Route::ReviewQueue, Route::GameCatalog, Route::Accounts],
+    ),
+    (
+        "Learn",
+        &[Route::PathwayMap, Route::CourseCreator, Route::LessonPlayer],
+    ),
+];
+
 fn draw_sidebar(app: &mut App, ui: &mut egui::Ui) {
     let theme = app.theme().clone();
+    let more_id = egui::Id::unique("sidebar-more-open");
+    let mut more_open = ui
+        .ctx()
+        .data(|d| d.get_temp::<bool>(more_id))
+        .unwrap_or(false);
+
     egui::Panel::left("sidebar")
         .exact_size(SIDEBAR_W)
         .resizable(false)
         .show_separator_line(false)
         .frame(
             egui::Frame::NONE
-                .fill(theme.surface.with_alpha(235))
-                .inner_margin(egui::Margin::same(16)),
+                .fill(theme.surface.c())
+                .stroke(Stroke::new(1.0, theme.border.c()))
+                .inner_margin(egui::Margin::symmetric(0, 10)),
         )
         .show(ui, |ui| {
-            ui.add_space(6.0);
-
-            // Brand block.
-            ui.horizontal(|ui| {
-                let (r, _) = ui.allocate_exact_size(vec2(34.0, 34.0), egui::Sense::hover());
-                ui.painter()
-                    .rect_filled(r, CornerRadius::same(8), theme.accent.with_alpha(28));
-                ui.painter().rect_stroke(
-                    r,
-                    CornerRadius::same(8),
-                    Stroke::new(1.0, theme.accent.with_alpha(120)),
-                    egui::StrokeKind::Inside,
-                );
-                crate::assets::icons::paint(
-                    ui,
-                    "brand",
-                    egui::Rect::from_center_size(r.center(), vec2(22.0, 22.0)),
-                    theme.accent.c(),
-                );
-                ui.vertical(|ui| {
-                    ui.label(
-                        RichText::new("Chesstle")
-                            .font(fonts::heading(15.0))
-                            .color(theme.text.c()),
-                    );
-                    ui.label(
-                        RichText::new("Chess trainer")
-                            .font(FontId::proportional(10.5))
-                            .color(theme.text_dim.c()),
-                    );
-                });
+            let rail_rect = ui.max_rect();
+            ui.ctx().data_mut(|d| {
+                d.insert_temp(egui::Id::unique("sidebar-rail-rect"), rail_rect);
             });
+            ui.spacing_mut().item_spacing.y = 6.0;
+            ui.vertical_centered(|ui| {
+                ui.add_space(4.0);
+                // Brand mark doubles as Home.
+                rail_button(
+                    ui,
+                    app,
+                    &theme,
+                    "Home",
+                    "brand",
+                    app.route == Route::Home,
+                    Some(Route::Home),
+                );
 
-            ui.add_space(18.0);
-            widgets::section_label(ui, &theme, "Train");
+                ui.add_space(12.0);
+                for entry in RAIL {
+                    let active =
+                        app.route == entry.route || entry.group.contains(&app.route);
+                    rail_button(
+                        ui,
+                        app,
+                        &theme,
+                        entry.label,
+                        entry.icon,
+                        active,
+                        Some(entry.route),
+                    );
+                }
 
-            // Nav scrolls when the window is short; the profile card stays
-            // pinned to the bottom of the sidebar.
-            let reserved = 118.0;
-            let nav_height = (ui.available_height() - reserved).max(120.0);
-            egui::ScrollArea::vertical()
-                .id_salt("sidebar-nav")
-                .max_height(nav_height)
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    // Tight vertical rhythm so all 19 routes fit a 920 px
-                    // window, with scrolling kept for shorter ones.
-                    ui.spacing_mut().item_spacing.y = 2.0;
-                    for route in Route::SUPPLIED {
-                        nav_item(app, ui, route, true);
-                        // The catalog is the library side of Accounts & Import,
-                        // so it sits next to it rather than under "Learn".
-                        if route == Route::Accounts {
-                            nav_item(app, ui, Route::GameCatalog, true);
-                        }
-                    }
+                // Push the overflow toggle and profile avatar to the bottom.
+                let bottom_reserve = 104.0;
+                if ui.available_height() > bottom_reserve + 8.0 {
+                    ui.add_space(ui.available_height() - bottom_reserve);
+                }
 
-                    ui.add_space(12.0);
-                    widgets::section_label(ui, &theme, "Learn");
-                    for route in Route::ADDITIONAL {
-                        if route != Route::GameCatalog {
-                            nav_item(app, ui, route, true);
-                        }
-                    }
-                });
+                if rail_button(ui, app, &theme, "More", "more", more_open, None).clicked() {
+                    more_open = !more_open;
+                }
+                ui.add_space(4.0);
 
-            ui.add_space(6.0);
-            if widgets::button_with_icon(ui, &theme, "play", "New game", ButtonKind::Primary)
-                .clicked()
-            {
-                app.open_game_setup(app.opponent.clone(), ui.ctx());
-            }
-            ui.add_space(6.0);
-            widgets::divider(ui, &theme);
-            ui.add_space(6.0);
-
-            // Active profile card opens the switcher.
-            if let Some(p) = app.active_profile().cloned() {
-                let fill = theme.surface_2.with_alpha(90);
+                // Active profile avatar opens the switcher.
+                let (initial, profile_name) = app
+                    .active_profile()
+                    .map(|p| {
+                        (
+                            p.avatar.chars().next().unwrap_or('P').to_string(),
+                            p.name.clone(),
+                        )
+                    })
+                    .unwrap_or_else(|| ("P".into(), "Profile".into()));
                 let (rect, resp) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), 52.0), egui::Sense::click());
-                ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
+                    ui.allocate_exact_size(vec2(38.0, 38.0), egui::Sense::click());
+                let radius = CornerRadius::same(19);
+                ui.painter().rect_filled(
+                    rect,
+                    radius,
+                    if resp.hovered() {
+                        theme.surface_3.c()
+                    } else {
+                        theme.surface_2.c()
+                    },
+                );
                 ui.painter().rect_stroke(
                     rect,
-                    CornerRadius::same(8),
-                    Stroke::new(1.0, theme.border.c()),
+                    radius,
+                    Stroke::new(
+                        1.0,
+                        if app.profile_menu_open {
+                            theme.accent.c()
+                        } else {
+                            theme.border.c()
+                        },
+                    ),
                     egui::StrokeKind::Inside,
                 );
-                let avatar = egui::Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(36.0, 36.0));
-                ui.painter().rect_filled(
-                    avatar,
-                    CornerRadius::same(8),
-                    theme.accent.with_alpha(30),
-                );
                 ui.painter().text(
-                    avatar.center(),
+                    rect.center(),
                     Align2::CENTER_CENTER,
-                    p.avatar.chars().next().unwrap_or('P').to_string(),
-                    fonts::heading(15.0),
-                    theme.accent.c(),
-                );
-                ui.painter().text(
-                    rect.min + vec2(54.0, 14.0),
-                    Align2::LEFT_CENTER,
-                    &p.name,
-                    FontId::proportional(13.5),
+                    initial,
+                    fonts::heading(14.0),
                     theme.text.c(),
                 );
-                ui.painter().text(
-                    rect.min + vec2(54.0, 32.0),
-                    Align2::LEFT_CENTER,
-                    "Switch profile",
-                    FontId::proportional(10.5),
-                    theme.text_dim.c(),
-                );
-                crate::assets::icons::paint(
-                    ui,
-                    "swap",
-                    egui::Rect::from_center_size(
-                        egui::pos2(rect.right() - 16.0, rect.center().y),
-                        vec2(16.0, 16.0),
-                    ),
-                    theme.text_dim.c(),
-                );
+                let resp = resp.on_hover_ui(|ui| {
+                    ui.label(
+                        RichText::new(format!("{profile_name} · Switch profile"))
+                            .font(FontId::proportional(12.0))
+                            .color(theme.text.c()),
+                    );
+                });
                 if resp.clicked() {
                     app.profile_menu_open = !app.profile_menu_open;
                     app.rename_seeded = false;
                     app.delete_confirm = None;
                 }
-            }
-
-            ui.add_space(8.0);
-            if app.show_route_index {
-                ui.label(
-                    RichText::new(format!(
-                        "{} routes",
-                        Route::SUPPLIED.len() + Route::ADDITIONAL.len()
-                    ))
-                    .font(fonts::mono(10.0))
-                    .color(theme.text_dim.c()),
-                );
-            }
+            });
         });
-}
 
-fn nav_item(app: &mut App, ui: &mut egui::Ui, route: Route, compact: bool) {
-    let theme = app.theme().clone();
-    let selected = app.route == route;
-    let h = if compact { 30.0 } else { 34.0 };
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), egui::Sense::click());
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(more_id, more_open));
 
-    if selected {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(6), theme.accent.with_alpha(26));
-        // Left accent bar.
-        let bar = egui::Rect::from_min_size(rect.min + vec2(0.0, 7.0), vec2(3.0, h - 14.0));
-        ui.painter()
-            .rect_filled(bar, CornerRadius::same(2), theme.accent.c());
-    } else if resp.hovered() {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(6), theme.text.with_alpha(10));
+    if !more_open {
+        return;
     }
 
-    let fg = if selected {
-        theme.accent.c()
-    } else {
-        theme.text_dim.c()
-    };
-    let icon_rect = egui::Rect::from_center_size(rect.min + vec2(22.0, h / 2.0), vec2(16.0, 16.0));
-    crate::assets::icons::paint(ui, route_icon(route), icon_rect, fg);
+    let ctx = ui.ctx().clone();
+    let screen = ctx.content_rect();
+    let rail_rect: egui::Rect = ctx
+        .data(|d| d.get_temp(egui::Id::unique("sidebar-rail-rect")))
+        .unwrap_or(egui::Rect::NOTHING);
+    let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+    let mut chosen: Option<Route> = None;
+    let panel = egui::Area::new(egui::Id::unique("sidebar-more-panel"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(egui::pos2(SIDEBAR_W, 0.0))
+        .show(&ctx, |ui| {
+            egui::Frame::NONE
+                .fill(theme.surface.c())
+                .stroke(Stroke::new(1.0, theme.border.c()))
+                .inner_margin(egui::Margin::same(10))
+                .show(ui, |ui| {
+                    ui.set_width(212.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt("sidebar-more-scroll")
+                        .max_height((screen.height() - 20.0).max(120.0))
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            for (group, routes) in MORE_GROUPS {
+                                widgets::section_label(ui, &theme, group);
+                                ui.add_space(2.0);
+                                for route in *routes {
+                                    if more_item(ui, &theme, *route, app.route == *route) {
+                                        chosen = Some(*route);
+                                    }
+                                }
+                                ui.add_space(8.0);
+                            }
+                        });
+                });
+        });
+    let pointer = ctx.input(|i| i.pointer.interact_pos());
+    if ctx.input(|i| i.pointer.any_click())
+        && pointer.is_some_and(|p| {
+            !panel.response.rect.contains(p) && !rail_rect.contains(p)
+        })
+    {
+        close = true;
+    }
+    if let Some(route) = chosen {
+        crate::perf::latency::start_from_frame_input(crate::perf::latency::Kind::SidebarClick);
+        app.navigate(route, &ctx);
+        crate::perf::latency::reflect(crate::perf::latency::Kind::SidebarClick);
+        close = true;
+    }
+    if close {
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(more_id, false));
+    }
+}
+
+fn more_item(
+    ui: &mut egui::Ui,
+    theme: &crate::theme::Theme,
+    route: Route,
+    selected: bool,
+) -> bool {
+    let (rect, resp) =
+        ui.allocate_exact_size(vec2(ui.available_width(), 30.0), egui::Sense::click());
+    if selected {
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::same(theme.radius as u8),
+            theme.surface_3.c(),
+        );
+        ui.painter().rect_stroke(
+            rect,
+            CornerRadius::same(theme.radius as u8),
+            Stroke::new(1.0, theme.accent.with_alpha(110)),
+            egui::StrokeKind::Inside,
+        );
+    } else if resp.hovered() {
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::same(theme.radius as u8),
+            theme.text.with_alpha(10),
+        );
+    }
     ui.painter().text(
-        rect.min + vec2(38.0, h / 2.0),
+        rect.left_center() + vec2(10.0, 0.0),
         Align2::LEFT_CENTER,
         route.title(),
-        FontId::proportional(12.5),
+        FontId::proportional(12.0),
         if selected {
-            theme.text.c()
+            theme.accent.c()
         } else {
             theme.text_dim.c()
         },
     );
-
-    // Reference keeps the additional Learn surfaces out of the main list; the
-    // eyebrow marks them as secondary.
-    if Route::ADDITIONAL.contains(&route) {
-        ui.painter().text(
-            egui::pos2(rect.right() - 12.0, rect.center().y),
-            Align2::RIGHT_CENTER,
-            "new",
-            FontId::proportional(9.5),
-            theme.text_dim.c(),
-        );
-    }
-
-    ui.ctx().data_mut(|d| {
-        d.insert_temp(egui::Id::unique(("nav-item-rect", route)), rect);
-    });
-    if resp.clicked() {
-        crate::perf::latency::start_from_frame_input(crate::perf::latency::Kind::SidebarClick);
-        app.navigate(route, ui.ctx());
-        crate::perf::latency::reflect(crate::perf::latency::Kind::SidebarClick);
-    }
     if resp.has_focus() {
         ui.painter().rect_stroke(
             rect,
-            CornerRadius::same(6),
+            CornerRadius::same(theme.radius as u8),
             Stroke::new(2.0, theme.accent_highlight.c()),
             egui::StrokeKind::Inside,
         );
     }
+    resp.clicked()
+}
+
+fn rail_button(
+    ui: &mut egui::Ui,
+    app: &mut App,
+    theme: &crate::theme::Theme,
+    label: &str,
+    icon: &str,
+    active: bool,
+    route: Option<Route>,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(44.0, 44.0), egui::Sense::click());
+    let radius = CornerRadius::same(6);
+    if active {
+        ui.painter().rect_filled(rect, radius, theme.accent.with_alpha(30));
+        let bar = egui::Rect::from_min_size(
+            rect.min + vec2(0.0, 11.0),
+            vec2(2.5, 22.0),
+        );
+        ui.painter()
+            .rect_filled(bar, CornerRadius::same(2), theme.accent.c());
+    } else if resp.hovered() {
+        ui.painter()
+            .rect_filled(rect, radius, theme.text.with_alpha(12));
+    }
+
+    let fg = if active {
+        theme.accent.c()
+    } else if resp.hovered() {
+        theme.text.c()
+    } else {
+        theme.text_dim.c()
+    };
+    let icon_rect = egui::Rect::from_center_size(rect.center(), vec2(20.0, 20.0));
+    crate::assets::icons::paint(ui, icon, icon_rect, fg);
+
+    if let Some(route) = route {
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(egui::Id::unique(("nav-item-rect", route)), rect);
+        });
+    }
+
+    let resp = resp.on_hover_ui(|ui| {
+        ui.label(
+            RichText::new(label)
+                .font(FontId::proportional(12.0))
+                .color(theme.text.c()),
+        );
+    });
+    if resp.has_focus() {
+        ui.painter().rect_stroke(
+            rect,
+            radius,
+            Stroke::new(2.0, theme.accent_highlight.c()),
+            egui::StrokeKind::Inside,
+        );
+    }
+    if resp.clicked()
+        && let Some(route) = route
+    {
+        crate::perf::latency::start_from_frame_input(crate::perf::latency::Kind::SidebarClick);
+        app.navigate(route, ui.ctx());
+        crate::perf::latency::reflect(crate::perf::latency::Kind::SidebarClick);
+    }
+    resp
 }
 
 fn draw_topbar(app: &mut App, ui: &mut egui::Ui) {
@@ -880,27 +1040,3 @@ pub fn page_header(
     ui.add_space(18.0);
 }
 
-/// The bespoke route icon for each screen.
-fn route_icon(route: Route) -> &'static str {
-    match route {
-        Route::Home => "route-home",
-        Route::BotLadder => "route-bot-ladder",
-        Route::LiveGame => "route-live-game",
-        Route::GameReview => "route-game-review",
-        Route::Accounts => "route-accounts",
-        Route::Insights => "route-insights",
-        Route::Puzzles => "route-puzzles",
-        Route::BotBuilder => "route-bot-builder",
-        Route::Training => "route-training",
-        Route::Settings => "route-settings",
-        Route::LiveGameWood => "route-live-game",
-        Route::ThemeEditor => "route-theme-editor",
-        Route::LearnHome => "route-learn",
-        Route::PathwayMap => "route-pathway",
-        Route::CourseCreator => "route-course-creator",
-        Route::LessonPlayer => "route-lesson",
-        Route::Calibration => "route-calibration",
-        Route::ReviewQueue => "route-review-queue",
-        Route::GameCatalog => "route-game-catalog",
-    }
-}
