@@ -16,7 +16,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     // before the theme visuals were applied, so it would otherwise fall back to
     // egui's default dark panel colour.
     app.theme()
-        .paint_background(ui.painter(), ui.max_rect());
+        .paint_background(ui.ctx(), ui.painter(), ui.max_rect());
 
     crate::shortcuts::handle(app, ui.ctx());
     draw_sidebar(app, ui);
@@ -34,11 +34,25 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
             .max_rect(content_rect)
             .layout(egui::Layout::top_down(egui::Align::Min)),
     );
-    egui::ScrollArea::vertical()
-        .auto_shrink([false, false])
-        .show(&mut content, |ui| {
-            route_content(app, ui);
-        });
+    let scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
+    #[cfg(feature = "capture-tool")]
+    let scroll = match crate::capture::scroll_offset() {
+        Some(offset) => scroll.vertical_scroll_offset(offset),
+        None => scroll,
+    };
+    #[cfg(feature = "capture-tool")]
+    let pin_scroll_height = crate::capture::scroll_offset().is_some();
+    scroll.show(&mut content, |ui| {
+        route_content(app, ui);
+        // Capture frames use a fixed offset, so pin the scroll extent above the
+        // natural content height. This keeps the scrollbar thumb geometry the
+        // same across runs even when off-screen content height shifts by a
+        // pixel; the visible layout is unchanged.
+        #[cfg(feature = "capture-tool")]
+        if pin_scroll_height {
+            ui.set_min_height(4000.0);
+        }
+    });
 
     draw_profile_menu(app, ui.ctx());
     crate::shortcuts::draw_sheet(app, ui.ctx());
@@ -805,33 +819,41 @@ fn draw_footer(app: &mut App, ui: &mut egui::Ui) {
                 let dim = theme.text_dim.c();
                 let small = fonts::mono(10.5);
 
-                if app.monitor.available() && !snap.stale() {
-                    ui.label(RichText::new("RAM").font(small.clone()).color(dim));
-                    ui.label(
-                        RichText::new(format!(
-                            "{:.0} MB / {:.1} GB",
-                            snap.ram_used as f64 / 1024.0 / 1024.0,
-                            snap.ram_total_gb()
-                        ))
-                        .font(small.clone())
-                        .color(theme.text.c()),
-                    );
-                    ui.label(RichText::new("·").font(small.clone()).color(dim));
-                    ui.label(RichText::new("CPU").font(small.clone()).color(dim));
-                    ui.label(
-                        RichText::new(format!("{:.0}%", snap.cpu))
+                // Live host metrics change every frame and reveal the capture
+                // machine; screenshots leave them out.
+                #[cfg(feature = "capture-tool")]
+                let capture_active = crate::capture::is_active();
+                #[cfg(not(feature = "capture-tool"))]
+                let capture_active = false;
+                if !capture_active {
+                    if app.monitor.available() && !snap.stale() {
+                        ui.label(RichText::new("RAM").font(small.clone()).color(dim));
+                        ui.label(
+                            RichText::new(format!(
+                                "{:.0} MB / {:.1} GB",
+                                snap.ram_used as f64 / 1024.0 / 1024.0,
+                                snap.ram_total_gb()
+                            ))
                             .font(small.clone())
                             .color(theme.text.c()),
-                    );
-                } else {
-                    ui.label(
-                        RichText::new("system metrics unavailable")
-                            .font(small.clone())
-                            .color(dim),
-                    );
-                }
+                        );
+                        ui.label(RichText::new("·").font(small.clone()).color(dim));
+                        ui.label(RichText::new("CPU").font(small.clone()).color(dim));
+                        ui.label(
+                            RichText::new(format!("{:.0}%", snap.cpu))
+                                .font(small.clone())
+                                .color(theme.text.c()),
+                        );
+                    } else {
+                        ui.label(
+                            RichText::new("system metrics unavailable")
+                                .font(small.clone())
+                                .color(dim),
+                        );
+                    }
 
-                ui.label(RichText::new("·").font(small.clone()).color(dim));
+                    ui.label(RichText::new("·").font(small.clone()).color(dim));
+                }
 
                 let (engine_text, engine_colour) = match &app.engine_status {
                     crate::app::EngineStatus::Found { label, .. } => {

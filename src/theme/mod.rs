@@ -186,11 +186,12 @@ impl Theme {
         Color32::from_rgb(0x11, 0x11, 0x11)
     }
 
-    /// Paint the single static background: a deep black diagonal with a
-    /// silvery liquid sheen — layered static silver sweeps and one brighter
-    /// specular ribbon. Built as small constant meshes (no texture, no blur,
-    /// no animation), so it costs the same every frame.
-    pub fn paint_background(&self, painter: &egui::Painter, rect: egui::Rect) {
+    /// Paint the background: a deep black diagonal with a silvery liquid
+    /// sheen whose ribbons and bloom drift toward the cursor. The cursor
+    /// position is eased in egui memory (~140 ms response) so the sheen glides
+    /// instead of snapping, and the gradient itself stays fixed. Constant-size
+    /// meshes only: no texture, blur or per-pixel work.
+    pub fn paint_background(&self, ctx: &egui::Context, painter: &egui::Painter, rect: egui::Rect) {
         let mid = self.bg.mix(self.bg_to, 0.5);
         let mut mesh = egui::Mesh::default();
         // TL is the near-black end, BR the dark end; TR and BL are the
@@ -203,14 +204,22 @@ impl Theme {
         mesh.add_triangle(2, 1, 3);
         painter.add(egui::Shape::mesh(mesh));
 
+        // Cursor influence, normalised to [-1, 1] around the window centre.
+        let (cursor, settled) = self.cursor_influence(ctx, rect);
+        let cx = cursor.x.clamp(-1.0, 1.0);
+        let cy = cursor.y.clamp(-1.0, 1.0);
+
         // Liquid silver: broad soft sweep, a soft counter-sweep lower right,
-        // and a narrow bright specular ribbon riding the main diagonal.
+        // and a narrow bright specular ribbon riding the main diagonal. The
+        // specular ribbon leans toward the pointer and brightens as it nears.
         let angle = 32.0_f32.to_radians();
         let dir = egui::vec2(angle.cos(), angle.sin());
         let perp = egui::vec2(-angle.sin(), angle.cos());
         let centre = rect.center();
         let half_len = rect.size().length();
         let height = rect.height();
+        let width = rect.width().max(1.0);
+        let reach = (cy * 0.65 + cx * 0.35).clamp(-1.0, 1.0);
         let paint_band = |offset: f32, half_width: f32, colour: Rgba, peak: f32, falloff: f32| {
             let peak_alpha = colour.0[3] as f32 * peak;
             let mut band = egui::Mesh::default();
@@ -233,21 +242,32 @@ impl Theme {
             }
             painter.add(egui::Shape::mesh(band));
         };
+        let shift = reach * height * 0.16;
         // Narrow, tightly-fallen silver sweeps: black stays dominant and the
         // silver reads as glossy liquid ribbons rather than a grey wash.
-        paint_band(-height * 0.10, (rect.width() * 0.16).max(110.0), self.streak, 0.72, 4.6);
-        // Brighter narrow specular ribbon riding the diagonal.
-        paint_band(-height * 0.20, (rect.width() * 0.048).max(32.0), self.sheen_bright, 1.0, 4.2);
-        // Faint counter-ribbon lower right so the liquid reads as layered.
-        paint_band(height * 0.20, (rect.width() * 0.05).max(34.0), self.streak, 0.5, 4.8);
+        paint_band(-height * 0.10 + shift * 0.45, (width * 0.16).max(110.0), self.streak, 0.72, 4.6);
+        // Brighter narrow specular ribbon riding the diagonal, leaning toward
+        // the pointer.
+        paint_band(-height * 0.20 + shift, (width * 0.048).max(32.0), self.sheen_bright, 1.0, 4.2);
+        // Faint counter-ribbon on the other side, drifting opposite so the
+        // sheen reads as layered liquid.
+        paint_band(height * 0.20 - shift * 0.55, (width * 0.05).max(34.0), self.streak, 0.5, 4.8);
         // A hair-thin secondary gleam just below the main ribbon.
-        paint_band(-height * 0.275, (rect.width() * 0.016).max(12.0), self.sheen_bright, 0.62, 5.0);
-        // Soft silver bloom in the top-left corner, like light on mercury.
-        let bloom_centre = egui::pos2(rect.left() + rect.width() * 0.10, rect.top() + rect.height() * 0.04);
-        let bloom_radius = (rect.width() * 0.34).max(260.0);
+        paint_band(-height * 0.275 + shift * 0.8, (width * 0.016).max(12.0), self.sheen_bright, 0.62, 5.0);
+
+        // Soft silver bloom that sits at the top-left by default and follows
+        // the cursor, like light on mercury.
+        let home = egui::pos2(rect.left() + width * 0.10, rect.top() + rect.height() * 0.04);
+        let target = egui::pos2(
+            rect.left() + width * (0.5 + 0.42 * cx),
+            rect.top() + rect.height() * (0.5 + 0.42 * cy),
+        );
+        let bloom_weight = 0.55 + 0.45 * (0.5 + 0.5 * reach);
+        let bloom_centre = home.lerp(target, 0.6);
+        let bloom_radius = (width * 0.34).max(260.0);
         let mut bloom = egui::Mesh::default();
         const RING: usize = 20;
-        bloom.colored_vertex(bloom_centre, self.streak.with_alpha(20));
+        bloom.colored_vertex(bloom_centre, self.streak.with_alpha((20.0 * bloom_weight).round() as u8));
         for i in 0..RING {
             let a = std::f32::consts::TAU * i as f32 / RING as f32;
             bloom.colored_vertex(
@@ -256,10 +276,71 @@ impl Theme {
             );
         }
         for i in 0..RING {
-            let next = (i + 1).rem_euclid(RING);
+            let next = (i + 1) % RING;
             bloom.add_triangle(0, 1 + i as u32, 1 + next as u32);
         }
         painter.add(egui::Shape::mesh(bloom));
+
+        // A smaller, brighter glint right at the eased cursor position, so the
+        // sheen visibly responds where the pointer is.
+        let glint = egui::pos2(
+            rect.left() + width * (0.5 + 0.46 * cx),
+            rect.top() + rect.height() * (0.5 + 0.46 * cy),
+        );
+        let glint_radius = (width * 0.13).max(110.0);
+        let mut halo = egui::Mesh::default();
+        halo.colored_vertex(glint, self.sheen_bright.with_alpha(26));
+        for i in 0..RING {
+            let a = std::f32::consts::TAU * i as f32 / RING as f32;
+            halo.colored_vertex(
+                glint + egui::vec2(a.cos(), a.sin()) * glint_radius,
+                self.sheen_bright.with_alpha(0),
+            );
+        }
+        for i in 0..RING {
+            let next = (i + 1) % RING;
+            halo.add_triangle(0, 1 + i as u32, 1 + next as u32);
+        }
+        painter.add(egui::Shape::mesh(halo));
+
+        // Keep repainting while the eased cursor is still catching up.
+        if !settled {
+            ctx.request_repaint();
+        }
+    }
+
+    /// Eased cursor position relative to the window centre, in [-1, 1] on
+    /// each axis, plus whether the easing has settled. The target is the
+    /// pointer when over the window, or the centre of the screen otherwise.
+    fn cursor_influence(&self, ctx: &egui::Context, rect: egui::Rect) -> (egui::Pos2, bool) {
+        let centre = rect.center();
+        let half = egui::vec2(rect.width().max(1.0) * 0.5, rect.height().max(1.0) * 0.5);
+        let pointer = ctx.input(|i| i.pointer.hover_pos().or(i.pointer.interact_pos()));
+        let target = match pointer {
+            Some(p) => egui::pos2(
+                ((p.x - centre.x) / half.x).clamp(-1.0, 1.0),
+                ((p.y - centre.y) / half.y).clamp(-1.0, 1.0),
+            ),
+            None => egui::pos2(0.0, 0.0),
+        };
+        let now = ctx.input(|i| i.time);
+        let id = egui::Id::unique("bg-cursor-ease");
+        let (mut pos, mut last) = ctx
+            .data(|d| d.get_temp::<(egui::Pos2, f64)>(id))
+            .unwrap_or((target, now));
+        let dt = (now - last).clamp(0.0, 0.1) as f32;
+        last = now;
+        // Exponential ease; ~140 ms to close most of the gap.
+        let k = 1.0 - (-dt / 0.11).exp();
+        pos.x += (target.x - pos.x) * k;
+        pos.y += (target.y - pos.y) * k;
+        let remaining = (target - pos).length();
+        let settled = remaining < 0.002;
+        if settled {
+            pos = target;
+        }
+        ctx.data_mut(|d| d.insert_temp(id, (pos, last)));
+        (pos, settled)
     }
 
     /// Push the theme into egui so stock widgets respect the flat monochrome tokens.
