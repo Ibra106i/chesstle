@@ -1,8 +1,9 @@
-//! Shared flat monochrome components.
+//! Shared monochrome components matching the dark minimal reference.
 //!
-//! Surfaces are flat dark-grey fills with a hairline border and a thin corner
-//! radius. There are no gradients, glows, shadows or glass effects: depth comes
-//! from the surface steps and a 1 px border.
+//! Surfaces are near-black fills with a hairline border and a generous radius;
+//! primary actions are white pills with dark text, secondary actions are dark
+//! pills with a faint rim. Depth comes from the surface steps and the border —
+//! no shadows or glass effects.
 
 use egui::{
     Align2, Color32, CornerRadius, FontId, Response, RichText, Sense, Stroke, Ui, pos2, vec2,
@@ -42,7 +43,7 @@ pub fn card_sized<R>(
     add: impl FnOnce(&mut Ui) -> R,
 ) -> R {
     let _span = tracing::trace_span!("glass_card").entered();
-    let radius = theme.radius.clamp(0.0, 8.0);
+    let radius = theme.radius.clamp(0.0, 20.0);
     let frame = egui::Frame::NONE
         .fill(panel_fill(theme))
         .stroke(Stroke::new(1.0, theme.border.c()))
@@ -117,7 +118,9 @@ fn button_frame_state(
     state: ButtonVisualState,
 ) -> CornerRadius {
     let p = ui.painter();
-    let cr = CornerRadius::same(6);
+    // Buttons are full capsules, as in the reference navigation and actions.
+    let pill = (rect.height() * 0.5).round().clamp(0.0, 255.0) as u8;
+    let cr = CornerRadius::same(pill);
     let hovered = state != ButtonVisualState::Normal;
     let pressed = state == ButtonVisualState::Pressed;
     match kind {
@@ -130,17 +133,9 @@ fn button_frame_state(
                 theme.accent.c()
             };
             p.rect_filled(rect, cr, fill);
-            p.rect_stroke(
-                rect,
-                cr,
-                Stroke::new(1.0, theme.border.c()),
-                egui::StrokeKind::Inside,
-            );
         }
         ButtonKind::Secondary => {
-            let fill = if pressed {
-                theme.surface_3.c()
-            } else if hovered {
+            let fill = if hovered || pressed {
                 theme.surface_3.c()
             } else {
                 theme.surface_2.c()
@@ -149,7 +144,14 @@ fn button_frame_state(
             p.rect_stroke(
                 rect,
                 cr,
-                Stroke::new(1.0, if hovered { theme.text_dim.c() } else { theme.border.c() }),
+                Stroke::new(
+                    1.0,
+                    if hovered {
+                        theme.text_dim.with_alpha(170)
+                    } else {
+                        theme.border.with_alpha(220)
+                    },
+                ),
                 egui::StrokeKind::Inside,
             );
         }
@@ -163,15 +165,18 @@ fn button_frame_state(
             }
         }
         ButtonKind::Danger => {
-            p.rect_filled(
-                rect,
-                cr,
-                theme.surface_3.c(),
-            );
+            p.rect_filled(rect, cr, theme.surface_2.c());
             p.rect_stroke(
                 rect,
                 cr,
-                Stroke::new(1.0, theme.bad.with_alpha(180)),
+                Stroke::new(
+                    1.0,
+                    if hovered {
+                        theme.bad.c()
+                    } else {
+                        theme.bad.with_alpha(140)
+                    },
+                ),
                 egui::StrokeKind::Inside,
             );
         }
@@ -182,7 +187,7 @@ fn button_frame_state(
 fn focus_outline(ui: &Ui, theme: &Theme, rect: egui::Rect, radius: u8) {
     ui.painter().rect_stroke(
         rect.expand(2.0),
-        CornerRadius::same(radius.saturating_add(2).min(8)),
+        CornerRadius::same(radius.saturating_add(2).min(24)),
         Stroke::new(2.0, theme.accent_highlight.c()),
         egui::StrokeKind::Outside,
     );
@@ -196,7 +201,7 @@ pub fn button(ui: &mut Ui, theme: &Theme, label: &str, kind: ButtonKind) -> Resp
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_owned(), font.clone(), text_colour);
-    let pad = vec2(15.0, 9.0);
+    let pad = vec2(19.0, 10.0);
     let size = galley.size() + pad * 2.0;
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let cr = button_frame(ui, theme, rect, &response, kind);
@@ -223,7 +228,7 @@ pub fn button_preview(
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_owned(), font, text_colour);
-    let size = galley.size() + vec2(22.0, 14.0);
+    let size = galley.size() + vec2(26.0, 14.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
     button_frame_state(ui, theme, rect, kind, state);
     ui.painter()
@@ -237,9 +242,9 @@ pub fn disabled_button(ui: &mut Ui, theme: &Theme, label: &str) -> Response {
     let font = fonts::heading(13.0);
     let colour = theme.text_dim.c().gamma_multiply(0.7);
     let galley = ui.painter().layout_no_wrap(label.to_owned(), font, colour);
-    let size = galley.size() + vec2(30.0, 18.0);
+    let size = galley.size() + vec2(38.0, 20.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-    let cr = CornerRadius::same(theme.radius as u8);
+    let cr = CornerRadius::same((size.y * 0.5).round() as u8);
     ui.painter().rect_filled(rect, cr, theme.surface_2.c());
     ui.painter().rect_stroke(
         rect,
@@ -269,7 +274,7 @@ pub fn button_with_icon(
     let icon_px = 16.0;
     let gap = 7.0;
     let content_w = icon_px + gap + galley.size().x;
-    let pad = vec2(14.0, 9.0);
+    let pad = vec2(18.0, 10.0);
     let size = vec2(content_w + pad.x * 2.0, galley.size().y + pad.y * 2.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let cr = button_frame(ui, theme, rect, &response, kind);
@@ -315,18 +320,17 @@ pub fn icon_button(
 
 /// Small rounded label, used for statuses and counts.
 pub fn chip(ui: &mut Ui, theme: &Theme, text: &str, colour: Color32) -> Response {
-    let _ = theme;
     let galley = ui
         .painter()
         .layout_no_wrap(text.to_owned(), FontId::proportional(11.0), colour);
-    let size = galley.size() + vec2(12.0, 5.0);
+    let size = galley.size() + vec2(14.0, 6.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-    ui.painter()
-        .rect_filled(rect, CornerRadius::same(4), colour.gamma_multiply(0.16));
+    let pill = CornerRadius::same((size.y * 0.5).round() as u8);
+    ui.painter().rect_filled(rect, pill, theme.surface_2.c());
     ui.painter().rect_stroke(
         rect,
-        CornerRadius::same(4),
-        Stroke::new(1.0, colour.gamma_multiply(0.45)),
+        pill,
+        Stroke::new(1.0, theme.border.with_alpha(220)),
         egui::StrokeKind::Inside,
     );
     ui.painter()
@@ -391,10 +395,10 @@ pub fn segmented_width(
         .fold(0.0f32, f32::max);
     let seg_w = (preferred / count).max(widest + 18.0);
     let total_w = (seg_w * count).min(available);
-    let h = 30.0;
+    let h = 32.0;
     let (rect, _) = ui.allocate_exact_size(vec2(total_w, h), Sense::hover());
-    let cr = CornerRadius::same(theme.radius as u8);
-    ui.painter().rect_filled(rect, cr, theme.bg.c());
+    let cr = CornerRadius::same((h * 0.5).round() as u8);
+    ui.painter().rect_filled(rect, cr, theme.surface.c());
     ui.painter().rect_stroke(
         rect,
         cr,
@@ -408,26 +412,20 @@ pub fn segmented_width(
             pos2(rect.left() + seg_w * i as f32 + 2.0, rect.top() + 2.0),
             vec2(seg_w - 4.0, h - 4.0),
         );
+        let seg_cr = CornerRadius::same(((h - 4.0) * 0.5).round() as u8);
         let resp = ui.interact(seg, id.with(i), Sense::click());
         if resp.clicked() && *selected != i {
             *selected = i;
             changed = true;
         }
         if *selected == i {
-            ui.painter()
-                .rect_filled(seg, CornerRadius::same(3), theme.surface_3.c());
-            ui.painter().rect_stroke(
-                seg,
-                CornerRadius::same(3),
-                Stroke::new(1.0, theme.accent.with_alpha(120)),
-                egui::StrokeKind::Inside,
-            );
+            ui.painter().rect_filled(seg, seg_cr, theme.accent.c());
         } else if resp.hovered() {
             ui.painter()
-                .rect_filled(seg, CornerRadius::same(3), theme.text.with_alpha(10));
+                .rect_filled(seg, seg_cr, theme.text.with_alpha(10));
         }
         let colour = if *selected == i {
-            theme.accent.c()
+            theme.on_accent()
         } else {
             theme.text_dim.c()
         };
@@ -462,7 +460,7 @@ pub fn selectable_row(ui: &mut Ui, theme: &Theme, selected: bool, label: &str) -
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    let cr = CornerRadius::same(theme.radius as u8);
+    let cr = CornerRadius::same(theme.radius.min(8.0) as u8);
     if selected {
         ui.painter().rect_filled(rect, cr, theme.surface_3.c());
         ui.painter().rect_stroke(
@@ -609,8 +607,8 @@ fn text_field_sized_inner(
     // top of it. Painting the fill after adding the widget would cover the
     // typed text and the hint, leaving an apparently empty field.
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-    let corner = CornerRadius::same(theme.radius as u8);
-    ui.painter().rect_filled(rect, corner, theme.bg.c());
+    let corner = CornerRadius::same(theme.radius.min(10.0) as u8);
+    ui.painter().rect_filled(rect, corner, theme.surface.c());
     ui.painter().rect_stroke(
         rect,
         corner,
@@ -663,8 +661,8 @@ pub fn text_area(
     let row_height = ui.fonts_mut(|f| f.row_height(&font));
     let height = row_height * rows as f32 + margin.sum().y;
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-    let corner = CornerRadius::same(theme.radius as u8);
-    ui.painter().rect_filled(rect, corner, theme.bg.c());
+    let corner = CornerRadius::same(theme.radius.min(10.0) as u8);
+    ui.painter().rect_filled(rect, corner, theme.surface.c());
     ui.painter().rect_stroke(
         rect,
         corner,
@@ -714,7 +712,7 @@ pub fn text_button(
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    let cr = CornerRadius::same(theme.radius as u8);
+    let cr = CornerRadius::same(theme.radius.min(8.0) as u8);
     if active {
         ui.painter().rect_filled(rect, cr, theme.surface_3.c());
         ui.painter().rect_stroke(

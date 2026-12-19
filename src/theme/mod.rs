@@ -1,8 +1,9 @@
 //! Single monochrome design-token system.
 //!
 //! Every colour the application paints comes from [`Theme`]. There is one
-//! shipped theme: dark greys, soft white for primary actions and selection,
-//! and a muted grey board. No user themes, presets, skins or glass effects.
+//! shipped theme: a near-black canvas with a faint static top glow, dark
+//! hairline-bordered surfaces, white pill primary actions and a muted grey
+//! board. No user themes, presets or skins.
 
 use egui::Color32;
 
@@ -96,18 +97,18 @@ impl Theme {
         let grey = |v: u8| Rgba::rgb(v, v, v);
         Self {
             name: "Monochrome".into(),
-            bg: Rgba::rgb(0x0B, 0x0B, 0x0C),
-            bg_to: Rgba::rgb(0x1E, 0x1F, 0x22),
-            surface: Rgba::rgb(0x14, 0x15, 0x18),
-            surface_2: Rgba::rgb(0x1B, 0x1C, 0x20),
-            surface_3: Rgba::rgb(0x24, 0x26, 0x2B),
-            border: Rgba::rgb(0x32, 0x34, 0x3A),
-            accent: grey(0xE6),
-            accent_hover: grey(0xCF),
-            accent_highlight: grey(0xF2),
-            accent_deep: grey(0xA8),
-            text: grey(0xE8),
-            text_dim: grey(0x98),
+            bg: Rgba::rgb(0x05, 0x05, 0x06),
+            bg_to: Rgba::rgb(0x0B, 0x0B, 0x0D),
+            surface: Rgba::rgb(0x0D, 0x0D, 0x0F),
+            surface_2: Rgba::rgb(0x14, 0x14, 0x17),
+            surface_3: Rgba::rgb(0x1D, 0x1D, 0x21),
+            border: Rgba::rgb(0x24, 0x24, 0x28),
+            accent: grey(0xF5),
+            accent_hover: grey(0xD9),
+            accent_highlight: grey(0xFF),
+            accent_deep: grey(0xB8),
+            text: grey(0xF2),
+            text_dim: grey(0x8C),
             board_light: Rgba::rgb(0xBE, 0xC1, 0xC5),
             board_dark: Rgba::rgb(0x7C, 0x80, 0x87),
             highlight: Rgba::from_rgba(0xE6, 0xE6, 0xE6, 54),
@@ -126,7 +127,7 @@ impl Theme {
                 grey(CLASS_SHADES[8]),
                 grey(CLASS_SHADES[9]),
             ],
-            radius: 4.0,
+            radius: 14.0,
         }
     }
 
@@ -135,7 +136,8 @@ impl Theme {
         Color32::from_rgb(0x11, 0x11, 0x11)
     }
 
-    /// Paint the single static background gradient (no animation, blur or shadow).
+    /// Paint the single static background: a near-black vertical gradient with
+    /// a faint, diffuse glow near the top — no animation, blur or shadows.
     pub fn paint_background(&self, painter: &egui::Painter, rect: egui::Rect) {
         let mut mesh = egui::Mesh::default();
         mesh.colored_vertex(rect.left_top(), self.bg.c());
@@ -145,6 +147,29 @@ impl Theme {
         mesh.add_triangle(0, 1, 2);
         mesh.add_triangle(2, 1, 3);
         painter.add(egui::Shape::mesh(mesh));
+
+        // Static radial glow: a triangle fan fading from a faint grey at the
+        // centre to fully transparent at the rim. Cheap and constant, so it
+        // never re-tessellates or animates.
+        let centre = egui::pos2(rect.center().x, rect.top() + rect.height() * 0.12);
+        let radius = (rect.width() * 0.62).max(320.0);
+        let inner = egui::Color32::from_rgba_unmultiplied(180, 180, 190, 22);
+        let outer = egui::Color32::from_rgba_unmultiplied(180, 180, 190, 0);
+        let mut glow = egui::Mesh::default();
+        glow.colored_vertex(centre, inner);
+        const SEGMENTS: usize = 28;
+        for i in 0..SEGMENTS {
+            let a = std::f32::consts::TAU * i as f32 / SEGMENTS as f32;
+            glow.colored_vertex(
+                centre + egui::vec2(a.cos(), a.sin()) * radius,
+                outer,
+            );
+        }
+        for i in 0..SEGMENTS {
+            let next = (i + 1) % SEGMENTS;
+            glow.add_triangle(0, 1 + i as u32, 1 + next as u32);
+        }
+        painter.add(egui::Shape::mesh(glow));
     }
 
     /// Push the theme into egui so stock widgets respect the flat monochrome tokens.
@@ -193,7 +218,7 @@ mod tests {
         assert!(!t.surface.is_near_white());
         assert!(!t.surface_2.is_near_white());
         assert!(!t.surface_3.is_near_white());
-        assert!((t.radius - 4.0).abs() < 0.01);
+        assert!((t.radius - 14.0).abs() < 0.01);
         let mut tokens: Vec<(&str, super::Rgba)> = vec![
             ("bg", t.bg),
             ("bg_to", t.bg_to),
@@ -231,7 +256,7 @@ mod tests {
     #[test]
     fn primary_button_uses_dark_text() {
         let t = super::Theme::mono();
-        assert_eq!(t.accent.c(), egui::Color32::from_rgb(0xE6, 0xE6, 0xE6));
+        assert_eq!(t.accent.c(), egui::Color32::from_rgb(0xF5, 0xF5, 0xF5));
         assert_eq!(t.on_accent(), egui::Color32::from_rgb(0x11, 0x11, 0x11));
     }
 

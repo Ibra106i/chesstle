@@ -87,7 +87,7 @@ fn draw_game_setup(app: &mut App, ctx: &egui::Context) {
                     egui::Frame::NONE
                         .fill(theme.surface.c())
                         .stroke(Stroke::new(1.0, theme.border.c()))
-                        .corner_radius(CornerRadius::same(8))
+                        .corner_radius(CornerRadius::same(theme.radius.min(20.0) as u8))
                         .inner_margin(egui::Margin::same(18)),
                 )
                 .show(ctx, |ui| {
@@ -115,8 +115,8 @@ fn draw_game_setup(app: &mut App, ctx: &egui::Context) {
             egui::Frame::NONE
                 .fill(theme.surface.c())
                 .stroke(Stroke::new(1.0, theme.border.c()))
-                .corner_radius(CornerRadius::same(8))
-                .inner_margin(egui::Margin::same(18)),
+                .corner_radius(CornerRadius::same(theme.radius.min(20.0) as u8))
+                .inner_margin(egui::Margin::same(20)),
         )
         .show(ctx, |ui| {
             ui.set_width(360.0);
@@ -409,8 +409,8 @@ fn draw_sidebar(app: &mut App, ui: &mut egui::Ui) {
         .show_separator_line(false)
         .frame(
             egui::Frame::NONE
-                .fill(theme.surface.c())
-                .stroke(Stroke::new(1.0, theme.border.c()))
+                .fill(theme.bg.c())
+                .stroke(Stroke::new(1.0, theme.border.with_alpha(170)))
                 .inner_margin(egui::Margin::symmetric(0, 10)),
         )
         .show(ui, |ui| {
@@ -636,18 +636,29 @@ fn rail_button(
     route: Option<Route>,
 ) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(44.0, 44.0), egui::Sense::click());
-    let radius = CornerRadius::same(6);
+    // Rounded squircle tile, echoing the reference rail: a dark gradient face
+    // with a fine rim when active.
+    let radius = CornerRadius::same(14);
     if active {
-        ui.painter().rect_filled(rect, radius, theme.accent.with_alpha(30));
-        let bar = egui::Rect::from_min_size(
-            rect.min + vec2(0.0, 11.0),
-            vec2(2.5, 22.0),
+        let mut mesh = egui::Mesh::default();
+        let top = theme.surface_3.c().gamma_multiply(1.15);
+        let bottom = theme.surface_2.c();
+        mesh.colored_vertex(rect.left_top(), top);
+        mesh.colored_vertex(rect.right_top(), top);
+        mesh.colored_vertex(rect.left_bottom(), bottom);
+        mesh.colored_vertex(rect.right_bottom(), bottom);
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(2, 1, 3);
+        ui.painter().add(egui::Shape::mesh(mesh));
+        ui.painter().rect_stroke(
+            rect,
+            radius,
+            Stroke::new(1.0, theme.accent.with_alpha(95)),
+            egui::StrokeKind::Inside,
         );
-        ui.painter()
-            .rect_filled(bar, CornerRadius::same(2), theme.accent.c());
     } else if resp.hovered() {
         ui.painter()
-            .rect_filled(rect, radius, theme.text.with_alpha(12));
+            .rect_filled(rect, radius, theme.text.with_alpha(9));
     }
 
     let fg = if active {
@@ -698,7 +709,7 @@ fn draw_topbar(app: &mut App, ui: &mut egui::Ui) {
         .show_separator_line(false)
         .frame(
             egui::Frame::NONE
-                .fill(theme.bg.c().gamma_multiply(1.4))
+                .fill(egui::Color32::TRANSPARENT)
                 .inner_margin(egui::Margin::symmetric(24, 10)),
         )
         .show(ui, |ui| {
@@ -736,7 +747,7 @@ fn draw_footer(app: &mut App, ui: &mut egui::Ui) {
         .show_separator_line(false)
         .frame(
             egui::Frame::NONE
-                .fill(theme.bg.c().gamma_multiply(1.5))
+                .fill(theme.bg.c())
                 .inner_margin(egui::Margin::symmetric(20, 4)),
         )
         .show(ui, |ui| {
