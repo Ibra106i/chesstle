@@ -1,9 +1,9 @@
 //! Single monochrome design-token system.
 //!
-//! Every colour the application paints comes from [`Theme`]. There is one
-//! shipped theme: a near-black canvas with a faint static top glow, dark
-//! hairline-bordered surfaces, white pill primary actions and a muted grey
-//! board. No user themes, presets or skins.
+//! Every colour, radius and stroke the application paints comes from
+//! [`Theme`]. There is one shipped theme: a near-black diagonal gradient with
+//! a very faint static light streak, dark hairline-bordered surfaces, a soft
+//! white primary action and a muted grey board. No accents, presets or skins.
 
 use egui::Color32;
 
@@ -34,6 +34,20 @@ impl Rgba {
         Color32::from_rgba_unmultiplied(r, g, b, a)
     }
 
+    /// Linear blend between two token colours, alpha ignored (both opaque).
+    pub fn mix(self, other: Self, t: f32) -> Self {
+        let t = t.clamp(0.0, 1.0);
+        let blend = |a: u8, b: u8| -> u8 {
+            (a as f32 + (b as f32 - a as f32) * t).round().clamp(0.0, 255.0) as u8
+        };
+        Self([
+            blend(self.0[0], other.0[0]),
+            blend(self.0[1], other.0[1]),
+            blend(self.0[2], other.0[2]),
+            blend(self.0[3], other.0[3]),
+        ])
+    }
+
     /// Same colour with a different alpha.
     pub fn with_alpha(self, a: u8) -> Color32 {
         let [r, g, b, _] = self.0;
@@ -52,6 +66,14 @@ impl Rgba {
 /// the same neutral palette.
 pub const CLASS_SHADES: [u8; 10] = [0xF2, 0xDC, 0xE6, 0xC6, 0xB4, 0x9C, 0xCE, 0xD6, 0xA8, 0x88];
 
+/// Floating left rail: 68 px container, inset 8 px from the window edge. The
+/// slot is what the content layout reserves; the container floats inside it.
+pub const RAIL_W: f32 = 68.0;
+pub const RAIL_INSET: f32 = 8.0;
+pub const RAIL_SLOT_W: f32 = RAIL_W + 2.0 * RAIL_INSET;
+/// Active rail tile and its corner radius (spec: 44–48 px, radius 12–14).
+pub const RAIL_TILE: f32 = 46.0;
+
 /// The one and only Chesstle theme.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
@@ -65,6 +87,14 @@ pub struct Theme {
     pub surface_3: Rgba,
     /// Hairline borders on surfaces and controls.
     pub border: Rgba,
+    /// Secondary button fill and its 1 px outline (normal and hover).
+    pub secondary: Rgba,
+    pub secondary_border: Rgba,
+    pub secondary_border_hover: Rgba,
+    /// 1 px top-edge highlight allowed on raised surfaces and the rail.
+    pub top_highlight: Rgba,
+    /// Very faint static diagonal light streak (alpha under 6%).
+    pub streak: Rgba,
     /// Soft-white active/selected/primary token.
     pub accent: Rgba,
     pub accent_hover: Rgba,
@@ -72,10 +102,14 @@ pub struct Theme {
     pub accent_deep: Rgba,
     pub text: Rgba,
     pub text_dim: Rgba,
-    /// Muted grey board squares.
+    /// Muted grey board squares and translucent monochrome highlights.
     pub board_light: Rgba,
     pub board_dark: Rgba,
     pub highlight: Rgba,
+    pub highlight_selected: Rgba,
+    /// Polished-silver chrome ring around the active rail tile.
+    pub ring_bright: Rgba,
+    pub ring_dim: Rgba,
     /// Neutral status shades (no saturated accents).
     pub good: Rgba,
     pub warn: Rgba,
@@ -84,6 +118,9 @@ pub struct Theme {
     pub class: [Rgba; 10],
     /// Panel and control corner radius in points.
     pub radius: f32,
+    /// Rail container and active-tile corner radii.
+    pub rail_radius: f32,
+    pub tile_radius: f32,
 }
 
 impl Default for Theme {
@@ -97,21 +134,29 @@ impl Theme {
         let grey = |v: u8| Rgba::rgb(v, v, v);
         Self {
             name: "Monochrome".into(),
-            bg: Rgba::rgb(0x05, 0x05, 0x06),
-            bg_to: Rgba::rgb(0x0B, 0x0B, 0x0D),
-            surface: Rgba::rgb(0x0D, 0x0D, 0x0F),
-            surface_2: Rgba::rgb(0x14, 0x14, 0x17),
-            surface_3: Rgba::rgb(0x1D, 0x1D, 0x21),
-            border: Rgba::rgb(0x24, 0x24, 0x28),
-            accent: grey(0xF5),
-            accent_hover: grey(0xD9),
-            accent_highlight: grey(0xFF),
+            bg: Rgba::rgb(0x0A, 0x0A, 0x0B),
+            bg_to: Rgba::rgb(0x1C, 0x1D, 0x20),
+            surface: Rgba::rgb(0x13, 0x14, 0x16),
+            surface_2: Rgba::rgb(0x1A, 0x1B, 0x1E),
+            surface_3: Rgba::rgb(0x22, 0x23, 0x27),
+            border: Rgba::rgb(0x2C, 0x2D, 0x31),
+            secondary: Rgba::rgb(0x14, 0x15, 0x17),
+            secondary_border: Rgba::rgb(0x3A, 0x3B, 0x40),
+            secondary_border_hover: Rgba::rgb(0x6A, 0x6B, 0x70),
+            top_highlight: Rgba::from_rgba(255, 255, 255, 20),
+            streak: Rgba::from_rgba(230, 230, 235, 11),
+            accent: grey(0xE6),
+            accent_hover: grey(0xCF),
+            accent_highlight: grey(0xF2),
             accent_deep: grey(0xB8),
-            text: grey(0xF2),
-            text_dim: grey(0x8C),
-            board_light: Rgba::rgb(0xBE, 0xC1, 0xC5),
-            board_dark: Rgba::rgb(0x7C, 0x80, 0x87),
-            highlight: Rgba::from_rgba(0xE6, 0xE6, 0xE6, 54),
+            text: grey(0xE6),
+            text_dim: Rgba::rgb(0x8A, 0x8B, 0x90),
+            board_light: Rgba::rgb(0xB9, 0xBB, 0xC0),
+            board_dark: Rgba::rgb(0x5B, 0x5D, 0x63),
+            highlight: Rgba::from_rgba(0xE6, 0xE6, 0xE6, 42),
+            highlight_selected: Rgba::from_rgba(0xE6, 0xE6, 0xE6, 78),
+            ring_bright: grey(0xFF),
+            ring_dim: grey(0xB8),
             good: grey(0xBA),
             warn: grey(0xCC),
             bad: grey(0xE0),
@@ -128,6 +173,8 @@ impl Theme {
                 grey(CLASS_SHADES[9]),
             ],
             radius: 14.0,
+            rail_radius: 22.0,
+            tile_radius: 13.0,
         }
     }
 
@@ -136,40 +183,54 @@ impl Theme {
         Color32::from_rgb(0x11, 0x11, 0x11)
     }
 
-    /// Paint the single static background: a near-black vertical gradient with
-    /// a faint, diffuse glow near the top — no animation, blur or shadows.
+    /// Paint the single static background: a diagonal gradient from near-black
+    /// top-left to dark grey bottom-right plus one very faint diagonal light
+    /// streak (under 5% white). Built as tiny constant meshes — no animation,
+    /// blur or shadows.
     pub fn paint_background(&self, painter: &egui::Painter, rect: egui::Rect) {
+        let mid = self.bg.mix(self.bg_to, 0.5);
         let mut mesh = egui::Mesh::default();
+        // TL is the near-black end, BR the dark-grey end; TR and BL are the
+        // midpoint, which makes the bilinear interpolation run diagonally.
         mesh.colored_vertex(rect.left_top(), self.bg.c());
-        mesh.colored_vertex(rect.right_top(), self.bg.c());
-        mesh.colored_vertex(rect.left_bottom(), self.bg_to.c());
+        mesh.colored_vertex(rect.right_top(), mid.c());
+        mesh.colored_vertex(rect.left_bottom(), mid.c());
         mesh.colored_vertex(rect.right_bottom(), self.bg_to.c());
         mesh.add_triangle(0, 1, 2);
         mesh.add_triangle(2, 1, 3);
         painter.add(egui::Shape::mesh(mesh));
 
-        // Static radial glow: a triangle fan fading from a faint grey at the
-        // centre to fully transparent at the rim. Cheap and constant, so it
-        // never re-tessellates or animates.
-        let centre = egui::pos2(rect.center().x, rect.top() + rect.height() * 0.12);
-        let radius = (rect.width() * 0.62).max(320.0);
-        let inner = egui::Color32::from_rgba_unmultiplied(180, 180, 190, 22);
-        let outer = egui::Color32::from_rgba_unmultiplied(180, 180, 190, 0);
-        let mut glow = egui::Mesh::default();
-        glow.colored_vertex(centre, inner);
-        const SEGMENTS: usize = 28;
-        for i in 0..SEGMENTS {
-            let a = std::f32::consts::TAU * i as f32 / SEGMENTS as f32;
-            glow.colored_vertex(
-                centre + egui::vec2(a.cos(), a.sin()) * radius,
-                outer,
-            );
+        // One soft static light band at 30 degrees, fading to zero at both
+        // edges. 16 vertices, no texture, no per-frame allocation beyond the
+        // mesh; maximum opacity is under 5%.
+        let angle = 30.0_f32.to_radians();
+        let dir = egui::vec2(angle.cos(), angle.sin());
+        let perp = egui::vec2(-angle.sin(), angle.cos());
+        let centre = rect.center();
+        let half_len = rect.size().length();
+        let half_width = (rect.width() * 0.20).max(120.0);
+        let peak = self.streak.0[3] as f32;
+        let mut band = egui::Mesh::default();
+        const STEPS: usize = 8;
+        let mut prev: Option<u32> = None;
+        for i in 0..=STEPS {
+            let t = -1.0 + 2.0 * i as f32 / STEPS as f32;
+            let off = t * half_width;
+            let fall = (-3.2 * t * t).exp();
+            let col = self
+                .streak
+                .with_alpha((peak * fall).round().clamp(0.0, 255.0) as u8);
+            let a = band.vertices.len() as u32;
+            band.colored_vertex(centre + dir * half_len + perp * off, col);
+            let b = band.vertices.len() as u32;
+            band.colored_vertex(centre - dir * half_len + perp * off, col);
+            if let Some(p) = prev {
+                band.add_triangle(p, a, p + 1);
+                band.add_triangle(p + 1, a, b);
+            }
+            prev = Some(a);
         }
-        for i in 0..SEGMENTS {
-            let next = (i + 1) % SEGMENTS;
-            glow.add_triangle(0, 1 + i as u32, 1 + next as u32);
-        }
-        painter.add(egui::Shape::mesh(glow));
+        painter.add(egui::Shape::mesh(band));
     }
 
     /// Push the theme into egui so stock widgets respect the flat monochrome tokens.
@@ -219,6 +280,8 @@ mod tests {
         assert!(!t.surface_2.is_near_white());
         assert!(!t.surface_3.is_near_white());
         assert!((t.radius - 14.0).abs() < 0.01);
+        assert!((t.rail_radius - 22.0).abs() < 0.01);
+        assert!((t.tile_radius - 13.0).abs() < 0.01);
         let mut tokens: Vec<(&str, super::Rgba)> = vec![
             ("bg", t.bg),
             ("bg_to", t.bg_to),
@@ -226,6 +289,11 @@ mod tests {
             ("surface_2", t.surface_2),
             ("surface_3", t.surface_3),
             ("border", t.border),
+            ("secondary", t.secondary),
+            ("secondary_border", t.secondary_border),
+            ("secondary_border_hover", t.secondary_border_hover),
+            ("top_highlight", t.top_highlight),
+            ("streak", t.streak),
             ("accent", t.accent),
             ("accent_hover", t.accent_hover),
             ("accent_highlight", t.accent_highlight),
@@ -235,6 +303,9 @@ mod tests {
             ("board_light", t.board_light),
             ("board_dark", t.board_dark),
             ("highlight", t.highlight),
+            ("highlight_selected", t.highlight_selected),
+            ("ring_bright", t.ring_bright),
+            ("ring_dim", t.ring_dim),
             ("good", t.good),
             ("warn", t.warn),
             ("bad", t.bad),
@@ -256,7 +327,7 @@ mod tests {
     #[test]
     fn primary_button_uses_dark_text() {
         let t = super::Theme::mono();
-        assert_eq!(t.accent.c(), egui::Color32::from_rgb(0xF5, 0xF5, 0xF5));
+        assert_eq!(t.accent.c(), egui::Color32::from_rgb(0xE6, 0xE6, 0xE6));
         assert_eq!(t.on_accent(), egui::Color32::from_rgb(0x11, 0x11, 0x11));
     }
 

@@ -42,7 +42,7 @@ pub fn card_sized<R>(
     min_height: Option<f32>,
     add: impl FnOnce(&mut Ui) -> R,
 ) -> R {
-    let _span = tracing::trace_span!("glass_card").entered();
+    let _span = tracing::trace_span!("card_frame").entered();
     let radius = theme.radius.clamp(0.0, 20.0);
     let frame = egui::Frame::NONE
         .fill(panel_fill(theme))
@@ -58,7 +58,20 @@ pub fn card_sized<R>(
         }
         add(ui)
     });
-    let _ = radius;
+    // One very subtle 1 px top-edge highlight on raised surfaces; flat stroke
+    // only, no shadow or blur.
+    let rect = inner.response.rect;
+    if rect.width() > 24.0 {
+        let inset = radius + 2.0;
+        let y = rect.top() + 1.0;
+        ui.painter().line_segment(
+            [
+                egui::pos2(rect.left() + inset, y),
+                egui::pos2(rect.right() - inset, y),
+            ],
+            Stroke::new(1.0, theme.top_highlight.c()),
+        );
+    }
     inner.inner
 }
 
@@ -135,21 +148,16 @@ fn button_frame_state(
             p.rect_filled(rect, cr, fill);
         }
         ButtonKind::Secondary => {
-            let fill = if hovered || pressed {
-                theme.surface_3.c()
-            } else {
-                theme.surface_2.c()
-            };
-            p.rect_filled(rect, cr, fill);
+            p.rect_filled(rect, cr, theme.secondary.c());
             p.rect_stroke(
                 rect,
                 cr,
                 Stroke::new(
                     1.0,
-                    if hovered {
-                        theme.text_dim.with_alpha(170)
+                    if hovered || pressed {
+                        theme.secondary_border_hover.c()
                     } else {
-                        theme.border.with_alpha(220)
+                        theme.secondary_border.c()
                     },
                 ),
                 egui::StrokeKind::Inside,
@@ -195,7 +203,7 @@ fn focus_outline(ui: &Ui, theme: &Theme, rect: egui::Rect, radius: u8) {
 
 /// Button with distinct hover, pressed and focused states.
 pub fn button(ui: &mut Ui, theme: &Theme, label: &str, kind: ButtonKind) -> Response {
-    let _span = tracing::trace_span!("glass_button").entered();
+    let _span = tracing::trace_span!("button_frame").entered();
     let font = fonts::heading(13.0);
     let text_colour = button_text_colour(theme, kind);
     let galley = ui
@@ -213,29 +221,6 @@ pub fn button(ui: &mut Ui, theme: &Theme, label: &str, kind: ButtonKind) -> Resp
     response
 }
 
-/// Static button rendering at a fixed visual state for the Theme Editor
-/// preview. It uses the same frame painter as live buttons, so the preview
-/// cannot drift from the real normal, hover and pressed styles.
-pub fn button_preview(
-    ui: &mut Ui,
-    theme: &Theme,
-    label: &str,
-    kind: ButtonKind,
-    state: ButtonVisualState,
-) -> Response {
-    let font = fonts::heading(12.0);
-    let text_colour = button_text_colour(theme, kind);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), font, text_colour);
-    let size = galley.size() + vec2(26.0, 14.0);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-    button_frame_state(ui, theme, rect, kind, state);
-    ui.painter()
-        .galley(rect.center() - galley.size() / 2.0, galley, text_colour);
-    response
-}
-
 /// Button drawn in the disabled state. It is not focusable and not clickable,
 /// so the caller shows the reason beside it.
 pub fn disabled_button(ui: &mut Ui, theme: &Theme, label: &str) -> Response {
@@ -245,7 +230,7 @@ pub fn disabled_button(ui: &mut Ui, theme: &Theme, label: &str) -> Response {
     let size = galley.size() + vec2(38.0, 20.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
     let cr = CornerRadius::same((size.y * 0.5).round() as u8);
-    ui.painter().rect_filled(rect, cr, theme.surface_2.c());
+    ui.painter().rect_filled(rect, cr, theme.secondary.c());
     ui.painter().rect_stroke(
         rect,
         cr,
@@ -265,7 +250,7 @@ pub fn button_with_icon(
     label: &str,
     kind: ButtonKind,
 ) -> Response {
-    let _span = tracing::trace_span!("glass_button").entered();
+    let _span = tracing::trace_span!("button_frame").entered();
     let font = fonts::heading(13.0);
     let text_colour = button_text_colour(theme, kind);
     let galley = ui
@@ -306,7 +291,7 @@ pub fn icon_button(
     label: &str,
     kind: ButtonKind,
 ) -> Response {
-    let _span = tracing::trace_span!("glass_icon_button").entered();
+    let _span = tracing::trace_span!("icon_button_frame").entered();
     let text_colour = button_text_colour(theme, kind);
     let (rect, response) = ui.allocate_exact_size(vec2(34.0, 30.0), Sense::click());
     let cr = button_frame(ui, theme, rect, &response, kind);
@@ -548,7 +533,7 @@ pub fn divider(ui: &mut Ui, theme: &Theme) {
 /// A single-line input painted to match the glass surfaces.
 ///
 /// The stock text edit sits on egui's own background, which reads as a hole in
-/// the royal-black panels; this paints our own fill, hairline and focus ring.
+/// the dark surfaces; this paints our own fill, hairline and focus ring.
 /// `secret` masks the text, for an API token.
 pub fn text_field(
     ui: &mut Ui,
