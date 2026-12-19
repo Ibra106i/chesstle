@@ -5,8 +5,16 @@ use egui::{Align2, CornerRadius, FontId, RichText, Stroke, vec2};
 use crate::app::{App, Route};
 use crate::assets::fonts;
 use crate::session::{ColourChoice, Handicap, TimeControl};
-use crate::theme::{RAIL_INSET, RAIL_SLOT_W, RAIL_TILE};
+use crate::theme::{
+    DRAWER_CLOSE_S, DRAWER_CONTENT_GAP, DRAWER_GAP, DRAWER_HEADER_H, DRAWER_MARKER_H,
+    DRAWER_MARKER_INSET, DRAWER_MARKER_W, DRAWER_OPEN_S, DRAWER_PAD_X, DRAWER_PAD_Y,
+    DRAWER_ROW_GAP, DRAWER_ROW_H, DRAWER_ROW_PAD_X, DRAWER_ROW_RADIUS, DRAWER_SCROLLBAR_MIN_H,
+    DRAWER_SCROLLBAR_THIN_W, DRAWER_SCROLLBAR_W, DRAWER_SCROLL_BOTTOM, DRAWER_SECTION_GAP,
+    DRAWER_SLIDE, DRAWER_W, RAIL_INSET, RAIL_SLOT_W, RAIL_TILE, RAIL_W,
+};
 use crate::ui::widgets::{self, ButtonKind};
+use egui::containers::scroll_area::ScrollBarVisibility;
+use egui::style::ScrollStyle;
 
 const FOOTER_H: f32 = 30.0;
 
@@ -20,15 +28,27 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
 
     crate::shortcuts::handle(app, ui.ctx());
     draw_sidebar(app, ui);
-    draw_topbar(app, ui);
-    draw_footer(app, ui);
+    let drawer_progress = ui
+        .ctx()
+        .data(|d| d.get_temp::<f32>(egui::Id::unique("sidebar-drawer-progress")).unwrap_or(0.0));
+    draw_topbar(app, ui, drawer_progress);
+    draw_footer(app, ui, drawer_progress);
 
     // Whatever the panels leave behind is the content area. The rect is taken
     // explicitly so the inner layout cannot shrink-wrap its cards.
     let pad = 28.0;
-    let content_rect = ui
+    let mut content_rect = ui
         .available_rect_before_wrap()
         .shrink2(egui::vec2(pad, pad));
+    if drawer_progress > 0.0 {
+        // Keep the page header and screen content clear of the open drawer so
+        // the overlay never covers them; the offset follows the same eased
+        // animation as the drawer itself.
+        let avoid_left = drawer_avoid_left(ui.ctx());
+        let extra = ((avoid_left - content_rect.left()).max(0.0) * drawer_progress)
+            .min((content_rect.width() - 180.0).max(0.0));
+        content_rect.min.x += extra;
+    }
     let mut content = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(content_rect)
@@ -428,6 +448,51 @@ const MORE_GROUPS: &[(&str, &[Route])] = &[
     ),
 ];
 
+/// Persistent state for the rail's side drawer: linear animation progress,
+/// keyboard focus and a one-frame request to scroll the focused row into view.
+#[derive(Clone, Copy)]
+struct DrawerState {
+    t: f32,
+    last_time: f64,
+    focus: Option<usize>,
+    scroll_to_focus: bool,
+    was_open: bool,
+}
+
+fn ease_out_cubic(t: f32) -> f32 {
+    let inv = 1.0 - t.clamp(0.0, 1.0);
+    1.0 - inv * inv * inv
+}
+
+fn drawer_left() -> f32 {
+    RAIL_INSET + RAIL_W + DRAWER_GAP
+}
+
+fn drawer_width(screen: egui::Rect) -> f32 {
+    (screen.right() - RAIL_INSET - drawer_left())
+        .max(0.0)
+        .min(DRAWER_W)
+}
+
+fn drawer_avoid_left(ctx: &egui::Context) -> f32 {
+    drawer_left() + drawer_width(ctx.content_rect()) + DRAWER_CONTENT_GAP
+}
+
+fn total_more_entries() -> usize {
+    MORE_GROUPS.iter().map(|(_, routes)| routes.len()).sum()
+}
+
+fn route_at(index: usize) -> Option<Route> {
+    let mut offset = 0usize;
+    for (_, routes) in MORE_GROUPS {
+        if index < offset + routes.len() {
+            return Some(routes[index - offset]);
+        }
+        offset += routes.len();
+    }
+    None
+}
+
 fn draw_sidebar(app: &mut App, ui: &mut egui::Ui) {
     let theme = app.theme().clone();
     let more_id = egui::Id::unique("sidebar-more-open");
@@ -595,53 +660,215 @@ fn draw_sidebar(app: &mut App, ui: &mut egui::Ui) {
     ui.ctx()
         .data_mut(|d| d.insert_temp(more_id, more_open));
 
-    if !more_open {
+    let ctx = ui.ctx().clone();
+    let now = ctx.input(|i| i.time);
+    let state_id = egui::Id::unique("sidebar-drawer-state");
+    let mut state = ctx
+        .data(|d| d.get_temp::<DrawerState>(state_id))
+        .unwrap_or(DrawerState {
+            t: 0.0,
+            last_time: now,
+            focus: Some(0),
+            scroll_to_focus: false,
+            was_open: false,
+        });
+    if more_open && !state.was_open {
+        state.focus = Some(0);
+        state.scroll_to_focus = true;
+    }
+    state.was_open = more_open;
+    let dt = (now - state.last_time).clamp(0.0, 0.1) as f32;
+    state.last_time = now;
+    let target = if more_open { 1.0 } else { 0.0 };
+    let duration = if target > state.t {
+        DRAWER_OPEN_S
+    } else {
+        DRAWER_CLOSE_S
+    };
+    let step = if duration > 0.0 { dt / duration } else { 1.0 };
+    if state.t < target {
+        state.t = (state.t + step).min(target);
+    } else if state.t > target {
+        state.t = (state.t - step).max(target);
+    }
+    if (state.t - target).abs() > f32::EPSILON {
+        ctx.request_repaint();
+    }
+    let eased = ease_out_cubic(state.t);
+    ctx.data_mut(|d| {
+        d.insert_temp(egui::Id::unique("sidebar-drawer-progress"), eased);
+    });
+
+    if state.t <= 0.0001 {
+        if !more_open {
+            state.focus = None;
+        }
+        ctx.data_mut(|d| d.insert_temp(state_id, state));
         return;
     }
 
-    let ctx = ui.ctx().clone();
-    let screen = ctx.content_rect();
+    let total = total_more_entries();
+    if more_open {
+        if state.focus.is_none_or(|f| f >= total) {
+            state.focus = if total > 0 { Some(0) } else { None };
+        }
+        let down = ctx.input_mut(|i| {
+            i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)
+        });
+        let up = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp));
+        if (down || up) && total > 0 {
+            let current = state.focus.unwrap_or(0);
+            let next = if down {
+                (current + 1) % total
+            } else {
+                (current + total - 1) % total
+            };
+            state.focus = Some(next);
+            state.scroll_to_focus = true;
+        }
+    }
+    let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+    let mut chosen: Option<Route> = None;
+    if more_open {
+        let enter = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+        if enter
+            && let Some(route) = state.focus.and_then(route_at)
+        {
+            chosen = Some(route);
+        }
+    }
+
     let rail_rect: egui::Rect = ctx
         .data(|d| d.get_temp(egui::Id::unique("sidebar-rail-rect")))
         .unwrap_or(egui::Rect::NOTHING);
-    let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-    let mut chosen: Option<Route> = None;
-    let panel = egui::Area::new(egui::Id::unique("sidebar-more-panel"))
-        .order(egui::Order::Foreground)
-        .fixed_pos(egui::pos2(RAIL_SLOT_W, 0.0))
-        .show(&ctx, |ui| {
-            egui::Frame::NONE
-                .fill(theme.surface.c())
-                .stroke(Stroke::new(1.0, theme.border.c()))
-                .corner_radius(CornerRadius::same(theme.radius.min(20.0) as u8))
-                .inner_margin(egui::Margin::same(10))
-                .show(ui, |ui| {
-                    ui.set_width(212.0);
-                    egui::ScrollArea::vertical()
-                        .id_salt("sidebar-more-scroll")
-                        .max_height((screen.height() - 20.0).max(120.0))
-                        .show(ui, |ui| {
-                            ui.spacing_mut().item_spacing.y = 2.0;
-                            for (group, routes) in MORE_GROUPS {
-                                widgets::section_label(ui, &theme, group);
-                                ui.add_space(2.0);
-                                for route in *routes {
-                                    if more_item(ui, &theme, *route, app.route == *route) {
-                                        chosen = Some(*route);
-                                    }
+    let screen = ctx.content_rect();
+    let width = drawer_width(screen);
+    let height = (rail_rect.bottom() - rail_rect.top()).max(0.0);
+    let target_rect = egui::Rect::from_min_size(
+        egui::pos2(drawer_left(), rail_rect.top()),
+        vec2(width, height),
+    );
+    let slide = (1.0 - eased) * DRAWER_SLIDE;
+    let anim_rect = target_rect.translate(vec2(-slide, 0.0));
+    let mut panel_rect = target_rect;
+    let focused_index = state.focus;
+    let scroll_focus = state.scroll_to_focus;
+
+    if width > 1.0 && height > 1.0 {
+        let panel = egui::Area::new(egui::Id::unique("sidebar-more-panel"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(anim_rect.min)
+            .constrain(false)
+            .interactable(more_open)
+            .show(&ctx, |ui| {
+                ui.set_opacity(eased);
+                let (rect, _) = ui.allocate_exact_size(anim_rect.size(), egui::Sense::hover());
+                let corner = CornerRadius::same(
+                    theme.rail_radius.round().clamp(0.0, 255.0) as u8,
+                );
+                ui.painter().rect_filled(rect, corner, theme.surface.c());
+                ui.painter().rect_stroke(
+                    rect,
+                    corner,
+                    Stroke::new(1.0, theme.border.c()),
+                    egui::StrokeKind::Inside,
+                );
+                let highlight_inset = theme.rail_radius + 2.0;
+                if rect.width() > highlight_inset * 2.0 {
+                    ui.painter().line_segment(
+                        [
+                            egui::pos2(rect.left() + highlight_inset, rect.top() + 1.0),
+                            egui::pos2(rect.right() - highlight_inset, rect.top() + 1.0),
+                        ],
+                        Stroke::new(1.0, theme.top_highlight.c()),
+                    );
+                }
+
+                let inner = rect.shrink2(vec2(DRAWER_PAD_X, DRAWER_PAD_Y));
+                let mut content = ui.new_child(
+                    egui::UiBuilder::new()
+                        .id_salt("sidebar-more-content")
+                        .max_rect(inner)
+                        .layout(egui::Layout::top_down(egui::Align::Min)),
+                );
+                content.set_opacity(eased);
+                {
+                    let style = content.style_mut();
+                    style.spacing.item_spacing = vec2(0.0, DRAWER_ROW_GAP);
+                    style.spacing.scroll = ScrollStyle {
+                        floating: true,
+                        bar_width: DRAWER_SCROLLBAR_W,
+                        floating_width: DRAWER_SCROLLBAR_THIN_W,
+                        floating_allocated_width: 0.0,
+                        handle_min_length: DRAWER_SCROLLBAR_MIN_H,
+                        foreground_color: false,
+                        dormant_background_opacity: 0.0,
+                        active_background_opacity: 0.0,
+                        interact_background_opacity: 0.18,
+                        dormant_handle_opacity: 0.0,
+                        active_handle_opacity: 0.45,
+                        interact_handle_opacity: 0.85,
+                        ..Default::default()
+                    };
+                    style.visuals.widgets.inactive.bg_fill = theme.border.c();
+                    style.visuals.widgets.hovered.bg_fill = theme.text_dim.c();
+                    style.visuals.widgets.active.bg_fill = theme.accent_deep.c();
+                }
+
+                let mut index = 0usize;
+                egui::ScrollArea::vertical()
+                    .id_salt("sidebar-more-scroll")
+                    .max_height(inner.height())
+                    .auto_shrink([false, false])
+                    .scroll_bar_visibility(ScrollBarVisibility::VisibleWhenNeeded)
+                    .show(&mut content, |ui| {
+                        ui.set_width(ui.available_width());
+                        for (group_index, (group, routes)) in MORE_GROUPS.iter().enumerate() {
+                            let (header_rect, _) = ui.allocate_exact_size(
+                                vec2(ui.available_width(), DRAWER_HEADER_H),
+                                egui::Sense::hover(),
+                            );
+                            ui.painter().text(
+                                egui::pos2(
+                                    header_rect.left() + DRAWER_ROW_PAD_X,
+                                    header_rect.center().y,
+                                ),
+                                Align2::LEFT_CENTER,
+                                group.to_uppercase(),
+                                fonts::heading(10.0),
+                                theme.text_dim.c(),
+                            );
+                            for route in *routes {
+                                let focused = focused_index == Some(index);
+                                if more_item(
+                                    ui,
+                                    &theme,
+                                    *route,
+                                    app.route == *route,
+                                    focused,
+                                    scroll_focus && focused,
+                                ) {
+                                    chosen = Some(*route);
                                 }
-                                ui.add_space(8.0);
+                                index += 1;
                             }
-                        });
-                });
-        });
-    let pointer = ctx.input(|i| i.pointer.interact_pos());
-    if ctx.input(|i| i.pointer.any_click())
-        && pointer.is_some_and(|p| {
-            !panel.response.rect.contains(p) && !rail_rect.contains(p)
-        })
-    {
-        close = true;
+                            if group_index + 1 < MORE_GROUPS.len() {
+                                ui.add_space((DRAWER_SECTION_GAP - DRAWER_ROW_GAP).max(0.0));
+                            }
+                        }
+                        ui.add_space(DRAWER_SCROLL_BOTTOM);
+                    });
+            });
+        panel_rect = panel.response.rect;
+    }
+
+    if more_open {
+        let pointer = ctx.input(|i| i.pointer.interact_pos());
+        if ctx.input(|i| i.pointer.any_click())
+            && pointer.is_some_and(|p| !panel_rect.contains(p) && !rail_rect.contains(p))
+        {
+            close = true;
+        }
     }
     if let Some(route) = chosen {
         crate::perf::latency::start_from_frame_input(crate::perf::latency::Kind::SidebarClick);
@@ -650,9 +877,14 @@ fn draw_sidebar(app: &mut App, ui: &mut egui::Ui) {
         close = true;
     }
     if close {
-        ui.ctx()
-            .data_mut(|d| d.insert_temp(more_id, false));
+        more_open = false;
+        ctx.request_repaint();
     }
+    state.scroll_to_focus = false;
+    ctx.data_mut(|d| {
+        d.insert_temp(state_id, state);
+        d.insert_temp(more_id, more_open);
+    });
 }
 
 fn more_item(
@@ -660,44 +892,53 @@ fn more_item(
     theme: &crate::theme::Theme,
     route: Route,
     selected: bool,
+    focused: bool,
+    scroll_into_view: bool,
 ) -> bool {
-    let (rect, resp) =
-        ui.allocate_exact_size(vec2(ui.available_width(), 30.0), egui::Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(
+        vec2(ui.available_width(), DRAWER_ROW_H),
+        egui::Sense::click(),
+    );
+    if scroll_into_view {
+        ui.scroll_to_rect(rect, Some(egui::Align::Center));
+    }
+    let corner = CornerRadius::same(DRAWER_ROW_RADIUS.round().clamp(0.0, 255.0) as u8);
     if selected {
-        ui.painter().rect_filled(
-            rect,
-            CornerRadius::same(theme.radius as u8),
-            theme.surface_3.c(),
+        ui.painter()
+            .rect_filled(rect, corner, theme.accent.with_alpha(22));
+        let marker = egui::Rect::from_min_size(
+            egui::pos2(
+                rect.left() + DRAWER_MARKER_INSET,
+                rect.center().y - DRAWER_MARKER_H * 0.5,
+            ),
+            vec2(DRAWER_MARKER_W, DRAWER_MARKER_H),
         );
-        ui.painter().rect_stroke(
-            rect,
-            CornerRadius::same(theme.radius as u8),
-            Stroke::new(1.0, theme.accent.with_alpha(110)),
-            egui::StrokeKind::Inside,
+        ui.painter().rect_filled(
+            marker,
+            CornerRadius::same((DRAWER_MARKER_W * 0.5).round().clamp(0.0, 255.0) as u8),
+            theme.accent.c(),
         );
     } else if resp.hovered() {
-        ui.painter().rect_filled(
-            rect,
-            CornerRadius::same(theme.radius as u8),
-            theme.text.with_alpha(10),
-        );
+        ui.painter().rect_filled(rect, corner, theme.surface_2.c());
     }
     ui.painter().text(
-        rect.left_center() + vec2(10.0, 0.0),
+        egui::pos2(rect.left() + DRAWER_ROW_PAD_X, rect.center().y),
         Align2::LEFT_CENTER,
         route.title(),
         FontId::proportional(12.0),
         if selected {
             theme.accent.c()
+        } else if resp.hovered() {
+            theme.text.c()
         } else {
             theme.text_dim.c()
         },
     );
-    if resp.has_focus() {
+    if focused || resp.has_focus() {
         ui.painter().rect_stroke(
             rect,
-            CornerRadius::same(theme.radius as u8),
-            Stroke::new(2.0, theme.accent_highlight.c()),
+            corner,
+            Stroke::new(1.0, theme.accent_highlight.with_alpha(140)),
             egui::StrokeKind::Inside,
         );
     }
@@ -785,7 +1026,7 @@ fn rail_button(
     resp
 }
 
-fn draw_topbar(app: &mut App, ui: &mut egui::Ui) {
+fn draw_topbar(app: &mut App, ui: &mut egui::Ui, drawer_progress: f32) {
     let theme = app.theme().clone();
     egui::Panel::top("topbar")
         .exact_size(58.0)
@@ -797,6 +1038,13 @@ fn draw_topbar(app: &mut App, ui: &mut egui::Ui) {
         )
         .show(ui, |ui| {
             ui.horizontal(|ui| {
+                if drawer_progress > 0.0 {
+                    let base_left = RAIL_SLOT_W + 24.0;
+                    let extra = ((drawer_avoid_left(ui.ctx()) - base_left).max(0.0)
+                        * drawer_progress)
+                        .min((ui.available_width() - 140.0).max(0.0));
+                    ui.add_space(extra);
+                }
                 ui.label(
                     RichText::new(app.route.eyebrow())
                         .font(fonts::heading(10.5))
@@ -822,7 +1070,7 @@ fn draw_topbar(app: &mut App, ui: &mut egui::Ui) {
         });
 }
 
-fn draw_footer(app: &mut App, ui: &mut egui::Ui) {
+fn draw_footer(app: &mut App, ui: &mut egui::Ui, drawer_progress: f32) {
     let theme = app.theme().clone();
     let snap = app.monitor.snapshot();
     egui::Panel::bottom("footer")
@@ -835,6 +1083,13 @@ fn draw_footer(app: &mut App, ui: &mut egui::Ui) {
         )
         .show(ui, |ui| {
             ui.horizontal(|ui| {
+                if drawer_progress > 0.0 {
+                    let base_left = RAIL_SLOT_W + 20.0;
+                    let extra = ((drawer_avoid_left(ui.ctx()) - base_left).max(0.0)
+                        * drawer_progress)
+                        .min((ui.available_width() - 120.0).max(0.0));
+                    ui.add_space(extra);
+                }
                 let dim = theme.text_dim.c();
                 let small = fonts::mono(10.5);
 
