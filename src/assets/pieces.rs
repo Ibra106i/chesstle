@@ -117,6 +117,9 @@ pub struct PieceArt {
     /// resized; finished bitmaps are uploaded on the next frame.
     render_rx: Option<RenderRx>,
     render_generation: u64,
+    /// Bumped whenever the texture set or its contents change, so callers can
+    /// cache painted squares keyed by this revision.
+    revision: u64,
     /// Bucket currently requested from the worker, to avoid respawning it
     /// every frame before the bitmaps land.
     render_requested: Option<u32>,
@@ -146,6 +149,7 @@ impl PieceArt {
             sources: None,
             render_rx: None,
             render_generation: 0,
+            revision: 0,
             render_requested: None,
         }
     }
@@ -163,6 +167,13 @@ impl PieceArt {
         self.render_rx = None;
         self.render_requested = None;
         self.render_generation = self.render_generation.wrapping_add(1);
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// Monotonic revision of the texture contents. It changes when the source
+    /// set is swapped or a render batch finishes uploading.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// Upload finished piece bitmaps from the worker thread.
@@ -178,6 +189,7 @@ impl PieceArt {
         if generation != self.render_generation {
             return;
         }
+        let mut uploaded = false;
         for (colour, role, image) in images {
             let key = (colour, role, bucket);
             if self.textures.contains_key(&key) {
@@ -190,6 +202,10 @@ impl PieceArt {
                 TextureOptions::LINEAR,
             );
             self.textures.insert(key, handle);
+            uploaded = true;
+        }
+        if uploaded {
+            self.revision = self.revision.wrapping_add(1);
         }
         // Switch to the freshly rendered bucket only once it is complete, so
         // resizing never flashes an empty board.

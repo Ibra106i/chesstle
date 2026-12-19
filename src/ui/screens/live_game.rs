@@ -1,7 +1,6 @@
-//! Screen 3 and Screen 11: Live Game, in the active theme.
+//! Screen 3 and Screen 11: Live Game, in the single monochrome theme.
 //!
-//! One implementation serves both routes: Royal Black and Wood differ only in
-//! theme tokens, never in gameplay code. The opponent's every move is a real
+//! One implementation serves both routes. The opponent's every move is a real
 //! Stockfish search result; nothing on the board is simulated.
 //!
 //! Step 2 scope: a legal game against the full-strength engine, move history,
@@ -35,6 +34,46 @@ use crate::ui::widgets::{self, ButtonKind};
 /// The engine accepts a draw offer only when its own search is this close to
 /// level. Anything else is declined with the evaluation it actually reached.
 const DRAW_THRESHOLD_CP: i32 = 50;
+
+/// Shell chrome used to derive the board size from the window itself rather
+/// than from the scroll viewport, so the board never jumps when panel content
+/// changes. These mirror `app::shell`.
+const SIDEBAR_W: f32 = 60.0;
+const TOPBAR_H: f32 = 58.0;
+const FOOTER_H: f32 = 30.0;
+const PAGE_PAD: f32 = 28.0;
+/// Leave room for a vertical scrollbar so the two columns always fit.
+const SCROLLBAR_SAFE: f32 = 10.0;
+
+/// Fixed board-card slots. Every row is allocated at its own height, so a
+/// status, error, notice or eval-bar change never moves the board.
+const BOARD_CARD_PAD: f32 = 14.0;
+const BOARD_CHIP_H: f32 = 34.0;
+const BOARD_NOTICE_H: f32 = 18.0;
+const BOARD_STATUS_H: f32 = 18.0;
+const BOARD_ERROR_H: f32 = 16.0;
+const BOARD_INPUT_H: f32 = 34.0;
+const BOARD_FEN_H: f32 = 16.0;
+const BOARD_GAP: f32 = 8.0;
+const BOARD_SMALL_GAP: f32 = 4.0;
+const EVAL_BAR_W: f32 = 14.0;
+const EVAL_BAR_GAP: f32 = 6.0;
+/// Card padding plus every fixed row and gap, excluding the square itself.
+const BOARD_CARD_CHROME: f32 = 2.0 * BOARD_CARD_PAD
+    + BOARD_CHIP_H
+    + 2.0
+    + BOARD_NOTICE_H
+    + BOARD_GAP
+    + BOARD_GAP
+    + BOARD_STATUS_H
+    + BOARD_ERROR_H
+    + 6.0
+    + BOARD_INPUT_H
+    + BOARD_SMALL_GAP
+    + BOARD_FEN_H;
+
+/// Fixed player row height so the thinking slot can toggle without resizing.
+const PLAYER_ROW_H: f32 = 52.0;
 
 /// How the caller wants a new game started.
 pub struct LiveStart {
@@ -658,6 +697,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, wood: bool) {
         },
     };
 
+    let header_top = ui.cursor().top();
     page_header(ui, &theme, title, &subtitle, |ui| {
         if widgets::button(ui, &theme, "New game", ButtonKind::Primary).clicked() {
             let bot = app.opponent.clone();
@@ -679,27 +719,46 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, wood: bool) {
             export_pgn(app, ui);
         }
     });
+    let header_h = (ui.cursor().top() - header_top).max(0.0);
 
-    // The board takes the height it needs; the right rail stays readable at
-    // 1080 px and above, matching the reference proportions.
-    let total_w = ui.available_width();
-    let rail_w = (total_w * 0.30).clamp(300.0, 380.0);
-    let left_w = (total_w - rail_w - widgets::GAP).max(320.0);
-    let body_h = (ui.available_height() - 10.0).max(440.0);
-    // Measured chrome around the square: chips above, status and FEN below,
-    // plus card padding, total 136 px. Sizing against it keeps the whole card
-    // visible instead of clipping the FEN into the footer.
-    let board_side = (left_w.min(body_h - 146.0)).clamp(240.0, 820.0);
+    // Size the board from the window and the fixed shell chrome, never from
+    // scroll-viewport content. The right rail is a narrow fixed-width column
+    // and the board card reserves every slot around the square, so nothing
+    // inside the game can change the square's size or position between moves.
+    let window = ui.ctx().content_rect();
+    let total_w =
+        (window.width() - SIDEBAR_W - 2.0 * PAGE_PAD - SCROLLBAR_SAFE).max(320.0);
+    let total_h =
+        (window.height() - TOPBAR_H - FOOTER_H - 2.0 * PAGE_PAD - header_h).max(260.0);
+    let rail_w = 300.0_f32.min((total_w * 0.34).max(230.0));
+    let max_side_w = (total_w
+        - rail_w
+        - widgets::GAP
+        - 2.0 * BOARD_CARD_PAD
+        - EVAL_BAR_W
+        - EVAL_BAR_GAP)
+        .max(160.0);
+    let max_side_h = (total_h - BOARD_CARD_CHROME).max(160.0);
+    let board_side = max_side_h.min(max_side_w);
+    // The board card hugs the square and its reserved eval-bar slot; the card
+    // and narrow rail are centred together as one group in the window.
+    let card_w = 2.0 * BOARD_CARD_PAD + EVAL_BAR_W + EVAL_BAR_GAP + board_side;
+    let group_w = card_w + widgets::GAP + rail_w;
+    let offset = ((total_w - group_w) * 0.5).max(0.0);
 
     let mut action = None;
     let mut command = None;
     ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.add_space(offset);
         ui.vertical(|ui| {
-            ui.set_width(left_w);
+            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.set_width(card_w);
             board_card(app, ui, &theme, board_side, &mut action);
         });
         ui.add_space(widgets::GAP);
         ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
             ui.set_width(rail_w);
             players_card(app, ui, &theme, &opponent);
             ui.add_space(widgets::GAP);
@@ -942,69 +1001,76 @@ fn board_card(
         overlay.arrow = None;
         overlay.marks.clear();
     }
-    let opponent_pending =
-        !state.finished() && !state.is_player_turn() && state.browse_ply.is_none();
     let mut reset_pending = false;
     let mut typed_submit = false;
 
-    widgets::card(ui, theme, 14.0, |ui| {
+    widgets::card(ui, theme, BOARD_CARD_PAD, |ui| {
+        // Every slot below is allocated at a fixed height, so height never
+        // depends on the content currently inside it.
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let inner_w = ui.available_width();
         let mut flip_now = false;
         let mut toggle_blindfold = false;
-        ui.horizontal(|ui| {
-            widgets::chip(
-                ui,
-                theme,
-                &format!(
-                    "{} · {}",
-                    state.control.label(),
-                    if state.bot_id.is_some() {
-                        "Ladder game"
-                    } else {
-                        "Engine game"
-                    }
-                ),
-                theme.text_dim.c(),
-            );
-            if state.coach.show_eval
-                && let Some(text) = eval_chip(state)
-            {
-                widgets::chip(ui, theme, &text, theme.text_dim.c());
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let move_number = state.game.ply() / 2 + 1;
+        ui.allocate_ui_with_layout(
+            vec2(inner_w, BOARD_CHIP_H),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
                 widgets::chip(
                     ui,
                     theme,
-                    &format!("move {move_number} · {}", state.result()),
+                    &format!(
+                        "{} · {}",
+                        state.control.label(),
+                        if state.bot_id.is_some() {
+                            "Ladder game"
+                        } else {
+                            "Engine game"
+                        }
+                    ),
                     theme.text_dim.c(),
                 );
-                if widgets::button(ui, theme, "Reset", ButtonKind::Ghost).clicked() {
-                    reset_pending = true;
-                }
-                if widgets::button(
-                    ui,
-                    theme,
-                    if state.blindfold {
-                        "Show pieces"
-                    } else {
-                        "Blindfold"
-                    },
-                    if state.blindfold {
-                        ButtonKind::Secondary
-                    } else {
-                        ButtonKind::Ghost
-                    },
-                )
-                .clicked()
+                if state.coach.show_eval
+                    && let Some(text) = eval_chip(state)
                 {
-                    toggle_blindfold = true;
+                    widgets::chip(ui, theme, &text, theme.text_dim.c());
                 }
-                if widgets::button_with_icon(ui, theme, "flip", "Flip", ButtonKind::Ghost).clicked()
-                {
-                    flip_now = true;
-                }
-            });
-        });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let move_number = state.game.ply() / 2 + 1;
+                    widgets::chip(
+                        ui,
+                        theme,
+                        &format!("move {move_number} · {}", state.result()),
+                        theme.text_dim.c(),
+                    );
+                    if widgets::button(ui, theme, "Reset", ButtonKind::Ghost).clicked() {
+                        reset_pending = true;
+                    }
+                    if widgets::button(
+                        ui,
+                        theme,
+                        if state.blindfold {
+                            "Show pieces"
+                        } else {
+                            "Blindfold"
+                        },
+                        if state.blindfold {
+                            ButtonKind::Secondary
+                        } else {
+                            ButtonKind::Ghost
+                        },
+                    )
+                    .clicked()
+                    {
+                        toggle_blindfold = true;
+                    }
+                    if widgets::button_with_icon(ui, theme, "flip", "Flip", ButtonKind::Ghost)
+                        .clicked()
+                    {
+                        flip_now = true;
+                    }
+                });
+            },
+        );
         if flip_now {
             state.flip = !state.flip;
         }
@@ -1012,127 +1078,164 @@ fn board_card(
             state.blindfold = !state.blindfold;
             state.board.cancel_interaction();
         }
-        if state.blindfold {
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new(
-                    "Blindfold: pieces hidden. Click squares blind or type a move below.",
-                )
-                .font(egui::FontId::proportional(11.0))
-                .color(theme.accent.c()),
-            );
-        }
-        if let Some(ply) = state.browse_ply {
-            ui.add_space(4.0);
-            widgets::card(ui, theme, 8.0, |ui| {
-                ui.label(
-                    RichText::new(format!(
-                        "Browsing move {ply} of {} · read-only · press End or play on to return to the game",
-                        state.game.ply()
-                    ))
-                    .font(egui::FontId::proportional(11.0))
-                    .color(theme.text_dim.c()),
-                );
-            });
-        }
-        ui.add_space(8.0);
 
-        let size = side.min(ui.available_width()).max(240.0);
+        ui.add_space(2.0);
+        // Reserved notice slot: blindfold warning or history-browse banner.
+        let notice = if let Some(ply) = state.browse_ply {
+            Some(format!(
+                "Browsing move {ply} of {} · read-only · press End or play on to return to the game",
+                state.game.ply()
+            ))
+        } else if state.blindfold {
+            Some("Blindfold: pieces hidden. Click squares blind or type a move below.".to_string())
+        } else {
+            None
+        };
+        ui.allocate_ui_with_layout(
+            vec2(inner_w, BOARD_NOTICE_H),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                if let Some(text) = notice {
+                    let colour = if state.blindfold {
+                        theme.accent.c()
+                    } else {
+                        theme.text_dim.c()
+                    };
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(text)
+                                .font(egui::FontId::proportional(11.0))
+                                .color(colour),
+                        )
+                        .truncate(),
+                    );
+                }
+            },
+        );
+        ui.add_space(BOARD_GAP);
+
         let show_eval_bar = state.coach.show_eval
             && state
                 .coach
                 .eval_at(state.game.ply())
                 .and_then(|e| e.score())
                 .is_some();
-        let bar_w = if show_eval_bar { 16.0 } else { 0.0 };
-        let row_w = size + if show_eval_bar { bar_w + 6.0 } else { 0.0 };
-        ui.horizontal(|ui| {
-            let pad = ((ui.available_width() - row_w) * 0.5).max(0.0);
-            ui.add_space(pad);
-            if show_eval_bar {
-                eval_bar(ui, theme, state, size);
-                ui.add_space(6.0);
-            }
-            if let Some(ply) = state.browse_ply
-                && state.browse_game.as_ref().map(|(p, _)| *p) != Some(ply)
-            {
-                let game = state.game.position_at(ply);
-                state.browse_game = Some((ply, game));
-            }
-            let shown = match state.browse_ply {
-                Some(_) => state
-                    .browse_game
-                    .as_ref()
-                    .map(|(_, game)| game)
-                    .unwrap_or(&state.game),
-                None => &state.game,
-            };
-            let (_, got) = board::show(
-                ui,
-                theme,
-                &mut state.pieces,
-                shown,
-                state.flip,
-                size,
-                &mut state.board,
-                &overlay,
-                mode,
-            );
-            if got.is_some() {
-                *action = got;
-            }
-        });
-
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            let status = status_line(state);
-            let colour = if state.error.is_some() {
-                theme.bad.c()
-            } else {
-                theme.text.c()
-            };
-            ui.label(
-                RichText::new(status)
-                    .font(fonts::heading(12.5))
-                    .color(colour),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if opponent_pending {
-                    ui.spinner();
-                }
-            });
-        });
-        if let Some(err) = &state.error {
-            ui.label(
-                RichText::new(err)
-                    .font(egui::FontId::proportional(11.5))
-                    .color(theme.bad.c()),
-            );
+        if let Some(ply) = state.browse_ply
+            && state.browse_game.as_ref().map(|(p, _)| *p) != Some(ply)
+        {
+            let game = state.game.position_at(ply);
+            state.browse_game = Some((ply, game));
         }
+        ui.allocate_ui_with_layout(
+            vec2(inner_w, side),
+            egui::Layout::left_to_right(egui::Align::Min),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                // The eval bar slot is always allocated, whether a score is
+                // available or the bar is hidden, so the board never shifts.
+                eval_bar(ui, theme, state, side, show_eval_bar);
+                ui.add_space(EVAL_BAR_GAP);
+                let shown = match state.browse_ply {
+                    Some(_) => state
+                        .browse_game
+                        .as_ref()
+                        .map(|(_, game)| game)
+                        .unwrap_or(&state.game),
+                    None => &state.game,
+                };
+                let (_, got) = board::show(
+                    ui,
+                    theme,
+                    &mut state.pieces,
+                    shown,
+                    state.flip,
+                    side,
+                    &mut state.board,
+                    &overlay,
+                    mode,
+                );
+                if got.is_some() {
+                    *action = got;
+                }
+            },
+        );
+
+        ui.add_space(BOARD_GAP);
+        ui.allocate_ui_with_layout(
+            vec2(inner_w, BOARD_STATUS_H),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                let status = status_line(state);
+                let colour = if state.error.is_some() {
+                    theme.bad.c()
+                } else {
+                    theme.text.c()
+                };
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(status)
+                            .font(fonts::heading(12.5))
+                            .color(colour),
+                    )
+                    .truncate(),
+                );
+            },
+        );
+        // Reserved error slot: an error never pushes the field or FEN down.
+        ui.allocate_ui_with_layout(
+            vec2(inner_w, BOARD_ERROR_H),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                if let Some(err) = &state.error {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(err)
+                                .font(egui::FontId::proportional(11.5))
+                                .color(theme.bad.c()),
+                        )
+                        .truncate(),
+                    );
+                }
+            },
+        );
 
         ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            let field_w = (ui.available_width() - 78.0).max(120.0);
-            let response = widgets::text_field_sized(
-                ui,
-                theme,
-                &mut state.typed_move,
-                "Type a move: e2e4 or Nf3",
-                false,
-                field_w,
-            );
-            if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                typed_submit = true;
-            }
-            if widgets::button(ui, theme, "Move", ButtonKind::Secondary).clicked() {
-                typed_submit = true;
-            }
-        });
-        ui.add_space(4.0);
-        ui.label(
-            RichText::new(state.game.fen())
-                .font(fonts::mono(10.5))
-                .color(theme.text_dim.c()),
+        ui.allocate_ui_with_layout(
+            vec2(inner_w, BOARD_INPUT_H),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let field_w = (inner_w - 70.0).max(120.0);
+                let response = widgets::text_field_sized(
+                    ui,
+                    theme,
+                    &mut state.typed_move,
+                    "Type a move: e2e4 or Nf3",
+                    false,
+                    field_w,
+                );
+                if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    typed_submit = true;
+                }
+                if widgets::button(ui, theme, "Move", ButtonKind::Secondary).clicked() {
+                    typed_submit = true;
+                }
+            },
+        );
+        ui.add_space(BOARD_SMALL_GAP);
+        ui.allocate_ui_with_layout(
+            vec2(inner_w, BOARD_FEN_H),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(state.game.fen())
+                            .font(fonts::mono(10.5))
+                            .color(theme.text_dim.c()),
+                    )
+                    .truncate(),
+                );
+            },
         );
     });
     if typed_submit {
@@ -1172,6 +1275,7 @@ fn players_card(
     let timed = !state.clock.is_untimed();
     let engine_to_move = !state.finished() && state.game.turn() == engine_colour;
     let player_to_move = !state.finished() && state.game.turn() == state.player_colour;
+    let engine_thinking = engine_to_move && state.thinking;
     let clock = |colour: Color| {
         if timed {
             Some(state.clock.display(colour))
@@ -1185,6 +1289,7 @@ fn players_card(
     let engine_flagged = timed && state.clock.remaining(engine_colour) <= 0;
 
     widgets::card(ui, theme, 14.0, |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
         if state.flip {
             player_row(
                 ui,
@@ -1192,6 +1297,7 @@ fn players_card(
                 &player,
                 "You",
                 player_to_move,
+                false,
                 player_clock.as_deref(),
                 player_flagged,
             );
@@ -1204,6 +1310,7 @@ fn players_card(
                 &engine_name,
                 &engine_detail,
                 engine_to_move,
+                engine_thinking,
                 engine_clock.as_deref(),
                 engine_flagged,
             );
@@ -1214,6 +1321,7 @@ fn players_card(
                 &engine_name,
                 &engine_detail,
                 engine_to_move,
+                engine_thinking,
                 engine_clock.as_deref(),
                 engine_flagged,
             );
@@ -1226,6 +1334,7 @@ fn players_card(
                 &player,
                 "You",
                 player_to_move,
+                false,
                 player_clock.as_deref(),
                 player_flagged,
             );
@@ -1262,59 +1371,121 @@ fn detail_for(app: &App) -> String {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn player_row(
     ui: &mut egui::Ui,
     theme: &crate::theme::Theme,
     name: &str,
     detail: &str,
     to_move: bool,
+    thinking: bool,
     time: Option<&str>,
     flagged: bool,
 ) {
-    ui.horizontal(|ui| {
-        let (rect, _) = ui.allocate_exact_size(vec2(30.0, 30.0), egui::Sense::hover());
-        ui.painter()
-            .circle_filled(rect.center(), 14.0, theme.accent.with_alpha(24));
-        ui.painter().circle_stroke(
-            rect.center(),
-            14.0,
-            egui::Stroke::new(1.0, theme.accent.with_alpha(120)),
-        );
-        let initials: String = name
-            .split_whitespace()
-            .filter_map(|w| w.chars().find(|c| c.is_alphabetic()))
-            .take(2)
-            .collect();
-        ui.painter().text(
-            rect.center(),
-            egui::Align2::CENTER_CENTER,
-            initials.to_uppercase(),
-            fonts::heading(11.0),
-            theme.accent.c(),
-        );
-        ui.vertical(|ui| {
-            ui.label(
-                RichText::new(name)
-                    .font(fonts::heading(13.0))
-                    .color(theme.text.c()),
+    let total_w = ui.available_width();
+    let clock_w = if time.is_some() { 64.0 } else { 0.0 };
+    let mid_w = (total_w
+        - 30.0
+        - 10.0
+        - if time.is_some() { clock_w + 10.0 } else { 0.0 })
+    .max(60.0);
+    ui.allocate_ui_with_layout(
+        vec2(total_w, PLAYER_ROW_H),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
+            let (rect, _) = ui.allocate_exact_size(vec2(30.0, 30.0), egui::Sense::hover());
+            ui.painter()
+                .circle_filled(rect.center(), 14.0, theme.accent.with_alpha(24));
+            ui.painter().circle_stroke(
+                rect.center(),
+                14.0,
+                egui::Stroke::new(1.0, theme.accent.with_alpha(120)),
             );
-            ui.label(
-                RichText::new(detail)
-                    .font(fonts::mono(9.5))
-                    .color(theme.text_dim.c()),
+            let initials: String = name
+                .split_whitespace()
+                .filter_map(|w| w.chars().find(|c| c.is_alphabetic()))
+                .take(2)
+                .collect();
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                initials.to_uppercase(),
+                fonts::heading(11.0),
+                theme.accent.c(),
             );
-            ui.label(
-                RichText::new(if to_move { "To move" } else { "Waiting" })
-                    .font(egui::FontId::proportional(10.5))
-                    .color(if to_move {
-                        theme.text.c()
-                    } else {
-                        theme.text_dim.c()
-                    }),
+            ui.allocate_ui_with_layout(
+                vec2(mid_w, PLAYER_ROW_H),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.allocate_ui_with_layout(
+                        vec2(mid_w, 18.0),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(name)
+                                        .font(fonts::heading(13.0))
+                                        .color(theme.text.c()),
+                                )
+                                .truncate(),
+                            );
+                        },
+                    );
+                    ui.allocate_ui_with_layout(
+                        vec2(mid_w, 14.0),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(detail)
+                                        .font(fonts::mono(9.5))
+                                        .color(theme.text_dim.c()),
+                                )
+                                .truncate(),
+                            );
+                        },
+                    );
+                    // Reserved status/thinking slot: same height and width
+                    // whether the opponent is thinking or not.
+                    ui.allocate_ui_with_layout(
+                        vec2(mid_w, 16.0),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.spacing_mut().item_spacing.x = 5.0;
+                            let (dot_rect, _) =
+                                ui.allocate_exact_size(vec2(8.0, 16.0), egui::Sense::hover());
+                            if thinking {
+                                let t = ui.input(|i| i.time);
+                                let pulse = 0.5 + 0.5 * (t * 4.0).sin() as f32;
+                                ui.painter().circle_filled(
+                                    dot_rect.center(),
+                                    3.0,
+                                    theme.accent.with_alpha((90.0 + 130.0 * pulse) as u8),
+                                );
+                                ui.ctx().request_repaint_after(Duration::from_millis(60));
+                            }
+                            let (label, colour) = if thinking {
+                                ("Opponent is thinking…".to_string(), theme.text.c())
+                            } else if to_move {
+                                ("To move".to_string(), theme.text.c())
+                            } else {
+                                ("Waiting".to_string(), theme.text_dim.c())
+                            };
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(label)
+                                        .font(egui::FontId::proportional(10.5))
+                                        .color(colour),
+                                )
+                                .truncate(),
+                            );
+                        },
+                    );
+                },
             );
-        });
-        if let Some(time) = time {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if let Some(time) = time {
                 let colour = if flagged {
                     theme.bad.c()
                 } else if to_move {
@@ -1322,10 +1493,19 @@ fn player_row(
                 } else {
                     theme.text_dim.c()
                 };
-                ui.label(RichText::new(time).font(fonts::mono(17.0)).color(colour));
-            });
-        }
-    });
+                ui.allocate_ui_with_layout(
+                    vec2(clock_w, PLAYER_ROW_H),
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| {
+                        ui.add(
+                            egui::Label::new(RichText::new(time).font(fonts::mono(17.0)).color(colour))
+                                .truncate(),
+                        );
+                    },
+                );
+            }
+        },
+    );
 }
 
 fn game_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme) -> Option<GameCommand> {
@@ -1891,60 +2071,67 @@ fn eval_bar(
     theme: &crate::theme::Theme,
     state: &mut LiveGameState,
     height: f32,
+    show: bool,
 ) {
-    let Some(score) = state
-        .coach
-        .eval_at(state.game.ply())
-        .and_then(|e| e.score())
-    else {
-        return;
-    };
-    let target = white_eval_share(score, state.game.turn());
-    let now = ui.input(|i| i.time);
-    let dt = state
-        .eval_smooth_at
-        .map(|t| (now - t).max(0.0))
-        .unwrap_or(1.0);
-    let share = smooth_eval_share(state.eval_smooth, target, dt);
-    state.eval_smooth = Some(share);
-    state.eval_smooth_at = Some(now);
-    if (share - target).abs() > 0.001 {
-        ui.ctx().request_repaint_after(Duration::from_millis(16));
-    } else {
-        state.eval_smooth = Some(target);
-    }
-    let (dark_side, light_side) = eval_bar_colours(theme);
-    let (rect, _) = ui.allocate_exact_size(vec2(14.0, height), egui::Sense::hover());
-    let painter = ui.painter();
+    // Always allocate the slot first so hiding the bar never moves the board.
+    let (rect, _) = ui.allocate_exact_size(vec2(EVAL_BAR_W, height), egui::Sense::hover());
     let radius = egui::CornerRadius::same(4);
-    painter.rect_filled(rect, radius, theme.bg.c());
-    let split = rect.bottom() - rect.height() * share;
-    if split > rect.top() + 1.0 {
-        painter.rect_filled(
-            egui::Rect::from_min_max(rect.min, egui::pos2(rect.right(), split)),
-            radius,
-            dark_side,
+    let mut painted = false;
+    if show
+        && let Some(score) = state
+            .coach
+            .eval_at(state.game.ply())
+            .and_then(|e| e.score())
+    {
+        let target = white_eval_share(score, state.game.turn());
+        let now = ui.input(|i| i.time);
+        let dt = state
+            .eval_smooth_at
+            .map(|t| (now - t).max(0.0))
+            .unwrap_or(1.0);
+        let share = smooth_eval_share(state.eval_smooth, target, dt);
+        state.eval_smooth = Some(share);
+        state.eval_smooth_at = Some(now);
+        if (share - target).abs() > 0.001 {
+            ui.ctx().request_repaint_after(Duration::from_millis(16));
+        } else {
+            state.eval_smooth = Some(target);
+        }
+        let (dark_side, light_side) = eval_bar_colours(theme);
+        let painter = ui.painter();
+        let split = rect.bottom() - rect.height() * share;
+        if split > rect.top() + 1.0 {
+            painter.rect_filled(
+                egui::Rect::from_min_max(rect.min, egui::pos2(rect.right(), split)),
+                radius,
+                dark_side,
+            );
+        }
+        if split < rect.bottom() - 1.0 {
+            painter.rect_filled(
+                egui::Rect::from_min_max(egui::pos2(rect.left(), split), rect.max),
+                radius,
+                light_side,
+            );
+        }
+        painter.line_segment(
+            [
+                egui::pos2(rect.left(), rect.center().y),
+                egui::pos2(rect.right(), rect.center().y),
+            ],
+            egui::Stroke::new(1.0, theme.accent.with_alpha(90)),
         );
+        painted = true;
     }
-    if split < rect.bottom() - 1.0 {
-        painter.rect_filled(
-            egui::Rect::from_min_max(egui::pos2(rect.left(), split), rect.max),
-            radius,
-            light_side,
-        );
+    let painter = ui.painter();
+    if !painted {
+        painter.rect_filled(rect, radius, theme.bg.c());
     }
     painter.rect_stroke(
         rect,
         radius,
         egui::Stroke::new(1.0, theme.border.c()),
         egui::StrokeKind::Inside,
-    );
-    painter.line_segment(
-        [
-            egui::pos2(rect.left(), rect.center().y),
-            egui::pos2(rect.right(), rect.center().y),
-        ],
-        egui::Stroke::new(1.0, theme.accent.with_alpha(90)),
     );
 }
 
@@ -2592,9 +2779,6 @@ fn status_line(state: &LiveGameState) -> String {
     }
     if state.game.is_check() {
         return format!("{} is in check", colour_name(state.game.turn()));
-    }
-    if state.thinking {
-        return "Opponent is thinking…".to_string();
     }
     if state.is_player_turn() {
         "Your move".to_string()

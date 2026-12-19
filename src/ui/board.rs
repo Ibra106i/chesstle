@@ -5,7 +5,7 @@
 //! the game, never its own copy of it: every move you can see is a move that
 //! exists in `chess_core::Game`.
 
-use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, pos2, vec2};
 
 use crate::assets::fonts;
 use crate::assets::pieces::PieceArt;
@@ -66,10 +66,91 @@ pub struct BoardState {
     /// to so a repeated frame never restarts it.
     slide: Option<SlideAnim>,
     slide_key: Option<SlideKey>,
+    /// Cached painted shapes for each of the 64 squares. A move only dirties
+    /// the squares whose content, highlight or marker changed.
+    paint: PaintCache,
 }
 
 /// What the slide animation is anchored to: last move, ply and position hash.
 type SlideKey = (Option<(Square, Square)>, usize, u64);
+
+/// Board-wide geometry and resources. When any of these change every square
+/// is rebuilt; during a game they stay constant and only dirty squares are.
+#[derive(Clone, Copy, PartialEq)]
+struct PaintGeo {
+    rect: Rect,
+    side: f32,
+    flip: bool,
+    ppp: f32,
+    theme_key: u64,
+    art_rev: u64,
+    art_bucket: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LegalMark {
+    Dot,
+    Ring,
+}
+
+/// Everything that affects one square's painted layers. Comparison against
+/// the cached key decides whether that square is rebuilt this frame.
+#[derive(Clone, PartialEq)]
+struct SquareKey {
+    light: bool,
+    piece: Option<(Color, Role)>,
+    hidden: bool,
+    blindfold: bool,
+    last_move: bool,
+    selected: bool,
+    premove: bool,
+    hovered: bool,
+    check: bool,
+    legal: Option<LegalMark>,
+    overlay_highlights: Vec<Color32>,
+    mark_from: Vec<Color32>,
+    mark_to: Vec<Color32>,
+}
+
+#[derive(Clone, Default)]
+struct SquareCache {
+    key: Option<SquareKey>,
+    shapes: Vec<Shape>,
+}
+
+#[derive(Default)]
+struct PaintCache {
+    geo: Option<PaintGeo>,
+    squares: Vec<SquareCache>,
+    #[cfg(test)]
+    rebuilds: usize,
+}
+
+impl PaintCache {
+    fn begin(&mut self, geo: PaintGeo) {
+        if self.geo != Some(geo) || self.squares.len() != 64 {
+            self.geo = Some(geo);
+            self.squares = vec![SquareCache::default(); 64];
+        }
+    }
+}
+
+fn theme_paint_key(theme: &Theme) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for c in [
+        theme.board_light,
+        theme.board_dark,
+        theme.accent,
+        theme.text,
+        theme.warn,
+        theme.bad,
+        theme.highlight,
+    ] {
+        c.0.hash(&mut hasher);
+    }
+    hasher.finish()
+}
 
 /// Piece slide-in animation: the moving piece eases from its old square to its
 /// new one over `SLIDE_SECONDS`. Dragging is never delayed by this.
@@ -242,7 +323,7 @@ pub fn show(
     let grid = chess_core::squares(flip);
     let ppp = ui.ctx().pixels_per_point();
     let now_secs = ui.input(|i| i.time);
-    pieces.sync_size(ui.ctx(), square * 0.94 * ppp, now_secs);
+    let bucket = pieces.sync_size(ui.ctx(), square * 0.94 * ppp, now_secs);
     let interactive = matches!(mode, Mode::Play { .. });
 
     // Board surround, so the board reads as an object rather than a texture.
@@ -314,8 +395,23 @@ pub fn show(
         _ => Vec::new(),
     };
 
+    // Square cache: only squares whose key changed are rebuilt. Everything
+    // else reuses the shapes built on an earlier frame, so a move updates the
+    // two moved squares (plus any highlight or marker they touched) instead of
+    // recomputing all 64 squares.
+    state.paint.begin(PaintGeo {
+        rect,
+        side,
+        flip,
+        ppp,
+        theme_key: theme_paint_key(theme),
+        art_rev: pieces.revision(),
+        art_bucket: bucket,
+    });
+    let dragging = response.dragged();
     for (row, grid_row) in grid.iter().enumerate() {
         for (col, &sq) in grid_row.iter().enumerate() {
+            let idx = row * 8 + col;
             let cell = Rect::from_min_size(
                 pos2(
                     rect.left() + col as f32 * square,
@@ -324,168 +420,113 @@ pub fn show(
                 vec2(square, square),
             );
             let light = (col + row) % 2 == 0;
-            let base = if light {
-                theme.board_light.c()
-            } else {
-                theme.board_dark.c()
-            };
-            painter.rect_filled(cell, CornerRadius::ZERO, base);
-
-            // Move highlights sit over the square colour, not over the piece.
-            if let Some((from, to)) = state.last_move
-                && (sq == from || sq == to)
-            {
-                painter.rect_filled(cell, CornerRadius::ZERO, theme.accent.with_alpha(46));
-            }
-            if state.selected == Some(sq) {
-                painter.rect_filled(cell, CornerRadius::ZERO, theme.accent.with_alpha(92));
-            }
-            // A queued premove reads as a lighter, dashed-feeling highlight.
-            if let Some((from, to)) = state.premove
-                && (sq == from || sq == to)
-            {
-                painter.rect_filled(cell, CornerRadius::ZERO, theme.warn.with_alpha(54));
-                painter.rect_stroke(
-                    cell.shrink(1.0),
-                    CornerRadius::ZERO,
-                    Stroke::new(1.5, theme.warn.with_alpha(170)),
-                    egui::StrokeKind::Inside,
-                );
-            }
-            if hovered_square == Some(sq) && interactive {
-                painter.rect_filled(cell, CornerRadius::ZERO, theme.text.with_alpha(16));
-            }
-            if king_square.and_then(|c| king_of(game, c)) == Some(sq) {
-                painter.rect_filled(cell, CornerRadius::ZERO, theme.bad.with_alpha(120));
-            }
-
-            // Coordinate labels, inside the edge squares.
-            let label_colour = if light {
-                theme.board_dark.c()
-            } else {
-                theme.board_light.c()
-            };
-            if row == 7 {
-                let file = (b'a' + sq.file() as u8) as char;
-                painter.text(
-                    cell.left_bottom() + vec2(4.0, -3.0),
-                    Align2::LEFT_BOTTOM,
-                    file,
-                    fonts::mono((square * 0.17).clamp(8.0, 12.0)),
-                    label_colour,
-                );
-            }
-            if col == 0 {
-                let rank = sq.rank() as u8 + 1;
-                painter.text(
-                    cell.left_top() + vec2(4.0, 3.0),
-                    Align2::LEFT_TOP,
-                    rank.to_string(),
-                    fonts::mono((square * 0.17).clamp(8.0, 12.0)),
-                    label_colour,
-                );
-            }
-        }
-    }
-
-    // Lesson square highlights sit over the squares and under the pieces.
-    for mark in &overlay.highlights {
-        if let Some(cell) = cell_of(rect, square, grid, mark.square) {
-            painter.rect_filled(
-                cell,
-                CornerRadius::ZERO,
-                overlay_colour(theme, mark.colour).with_alpha(96),
-            );
-        }
-    }
-
-    // Classification fills sit above the board squares and last-move gold and
-    // below the pieces: destination ~55% alpha, from-square ~30%.
-    for mark in &overlay.marks {
-        if let Some(from) = mark.from
-            && let Some(cell) = cell_of(rect, square, grid, from)
-        {
-            painter.rect_filled(
-                cell,
-                CornerRadius::ZERO,
-                badges::with_alpha(badges::colour(mark.class), FILL_FROM_ALPHA),
-            );
-        }
-    }
-    for mark in &overlay.marks {
-        if let Some(cell) = cell_of(rect, square, grid, mark.to) {
-            painter.rect_filled(
-                cell,
-                CornerRadius::ZERO,
-                badges::with_alpha(badges::colour(mark.class), FILL_TO_ALPHA),
-            );
-        }
-    }
-
-    // Legal move markers: a dot on empty squares, a ring on occupied ones.
-    for mv in &legal_targets {
-        let Some(to) = chess_core::move_to(*mv) else {
-            continue;
-        };
-        let Some(cell) = cell_of(rect, square, grid, to) else {
-            continue;
-        };
-        let occupied = chess_core::piece_at(game.board(), to).is_some();
-        if occupied || matches!(mv, Move::EnPassant { .. }) {
-            painter.circle_stroke(
-                cell.center(),
-                square * 0.42,
-                Stroke::new(square * 0.055, theme.accent.with_alpha(150)),
-            );
-        } else {
-            painter.circle_filled(cell.center(), square * 0.115, theme.accent.with_alpha(150));
-        }
-    }
-
-    // Pieces. The dragged piece is drawn last, under the pointer. Blindfold
-    // mode skips every piece and the slide animation.
-    if !overlay.blindfold {
-        for (row, grid_row) in grid.iter().enumerate() {
-            for (col, &sq) in grid_row.iter().enumerate() {
-                let Some((colour, role)) = chess_core::piece_at(game.board(), sq) else {
-                    continue;
-                };
-                if state.drag_piece.is_some() && state.drag_from == Some(sq) && response.dragged() {
-                    continue;
+            let piece = chess_core::piece_at(game.board(), sq);
+            let hidden = overlay.blindfold
+                || (state.drag_piece.is_some()
+                    && state.drag_from == Some(sq)
+                    && dragging)
+                || sliding_from_to == Some(sq)
+                || piece.is_none();
+            let last_move = state
+                .last_move
+                .is_some_and(|(from, to)| sq == from || sq == to);
+            let selected = state.selected == Some(sq);
+            let premove = state
+                .premove
+                .is_some_and(|(from, to)| sq == from || sq == to);
+            let hovered = hovered_square == Some(sq) && interactive;
+            let check = king_square.and_then(|c| king_of(game, c)) == Some(sq);
+            let legal = legal_targets.iter().find_map(|mv| {
+                let to = chess_core::move_to(*mv)?;
+                if to != sq {
+                    return None;
                 }
-                if sliding_from_to == Some(sq) {
-                    continue;
+                let occupied = chess_core::piece_at(game.board(), to).is_some();
+                Some(if occupied || matches!(mv, Move::EnPassant { .. }) {
+                    LegalMark::Ring
+                } else {
+                    LegalMark::Dot
+                })
+            });
+            let overlay_highlights: Vec<Color32> = overlay
+                .highlights
+                .iter()
+                .filter(|mark| mark.square == sq)
+                .map(|mark| overlay_colour(theme, mark.colour).with_alpha(96))
+                .collect();
+            let mark_from: Vec<Color32> = overlay
+                .marks
+                .iter()
+                .filter(|mark| mark.from == Some(sq))
+                .map(|mark| badges::with_alpha(badges::colour(mark.class), FILL_FROM_ALPHA))
+                .collect();
+            let mark_to: Vec<Color32> = overlay
+                .marks
+                .iter()
+                .filter(|mark| mark.to == sq)
+                .map(|mark| badges::with_alpha(badges::colour(mark.class), FILL_TO_ALPHA))
+                .collect();
+            let key = SquareKey {
+                light,
+                piece,
+                hidden,
+                blindfold: overlay.blindfold,
+                last_move,
+                selected,
+                premove,
+                hovered,
+                check,
+                legal,
+                overlay_highlights,
+                mark_from,
+                mark_to,
+            };
+            let mut rebuilt = false;
+            {
+                let cache = &mut state.paint.squares[idx];
+                if cache.key.as_ref() != Some(&key) {
+                    cache.shapes = build_square_shapes(
+                        &painter,
+                        theme,
+                        pieces,
+                        ui.ctx(),
+                        &key,
+                        cell,
+                        square,
+                        ppp,
+                        (row == 7).then(|| (b'a' + sq.file() as u8) as char),
+                        (col == 0).then(|| sq.rank() as u8 + 1),
+                    );
+                    cache.key = Some(key);
+                    rebuilt = true;
                 }
-                let cell = Rect::from_min_size(
-                    pos2(
-                        rect.left() + col as f32 * square,
-                        rect.top() + row as f32 * square,
-                    ),
-                    vec2(square, square),
-                );
-                draw_piece(
-                    &painter,
-                    pieces,
-                    ui.ctx(),
-                    (colour, role),
-                    cell,
-                    square,
-                    ppp,
-                );
             }
+            #[cfg(test)]
+            if rebuilt {
+                state.paint.rebuilds += 1;
+            }
+            let _ = rebuilt;
         }
-        if let Some((colour, role, centre)) = slide_draw {
-            let cell = Rect::from_center_size(centre, vec2(square, square));
-            draw_piece(
-                &painter,
-                pieces,
-                ui.ctx(),
-                (colour, role),
-                cell,
-                square,
-                ppp,
-            );
+    }
+    for cache in &state.paint.squares {
+        for shape in &cache.shapes {
+            painter.add(shape.clone());
         }
+    }
+
+    if !overlay.blindfold
+        && let Some((colour, role, centre)) = slide_draw
+    {
+        let cell = Rect::from_center_size(centre, vec2(square, square));
+        draw_piece(
+            &painter,
+            pieces,
+            ui.ctx(),
+            (colour, role),
+            cell,
+            square,
+            ppp,
+        );
     }
 
     // Coach and lesson arrows. They are drawn after the pieces and before
@@ -759,26 +800,185 @@ pub fn thumbnail(
     );
 }
 
-fn draw_piece(
+fn push_text(
+    shapes: &mut Vec<Shape>,
     painter: &egui::Painter,
+    pos: Pos2,
+    anchor: Align2,
+    text: String,
+    font: egui::FontId,
+    colour: Color32,
+) {
+    let galley = painter.layout_no_wrap(text, font, colour);
+    let rect = anchor.anchor_size(pos, galley.size());
+    shapes.push(Shape::galley(rect.min, galley, colour));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_square_shapes(
+    painter: &egui::Painter,
+    theme: &Theme,
+    pieces: &mut PieceArt,
+    ctx: &egui::Context,
+    key: &SquareKey,
+    cell: Rect,
+    square: f32,
+    ppp: f32,
+    file: Option<char>,
+    rank: Option<u8>,
+) -> Vec<Shape> {
+    let mut shapes = Vec::with_capacity(8);
+    let base = if key.light {
+        theme.board_light.c()
+    } else {
+        theme.board_dark.c()
+    };
+    shapes.push(Shape::rect_filled(cell, CornerRadius::ZERO, base));
+
+    // Move highlights sit over the square colour, not over the piece.
+    if key.last_move {
+        shapes.push(Shape::rect_filled(
+            cell,
+            CornerRadius::ZERO,
+            theme.accent.with_alpha(46),
+        ));
+    }
+    if key.selected {
+        shapes.push(Shape::rect_filled(
+            cell,
+            CornerRadius::ZERO,
+            theme.accent.with_alpha(92),
+        ));
+    }
+    if key.premove {
+        shapes.push(Shape::rect_filled(
+            cell,
+            CornerRadius::ZERO,
+            theme.warn.with_alpha(54),
+        ));
+        shapes.push(Shape::rect_stroke(
+            cell.shrink(1.0),
+            CornerRadius::ZERO,
+            Stroke::new(1.5, theme.warn.with_alpha(170)),
+            egui::StrokeKind::Inside,
+        ));
+    }
+    if key.hovered {
+        shapes.push(Shape::rect_filled(
+            cell,
+            CornerRadius::ZERO,
+            theme.text.with_alpha(16),
+        ));
+    }
+    if key.check {
+        shapes.push(Shape::rect_filled(
+            cell,
+            CornerRadius::ZERO,
+            theme.bad.with_alpha(120),
+        ));
+    }
+
+    // Coordinate labels, inside the edge squares.
+    let label_colour = if key.light {
+        theme.board_dark.c()
+    } else {
+        theme.board_light.c()
+    };
+    let label_font = fonts::mono((square * 0.17).clamp(8.0, 12.0));
+    if let Some(file) = file {
+        push_text(
+            &mut shapes,
+            painter,
+            cell.left_bottom() + vec2(4.0, -3.0),
+            Align2::LEFT_BOTTOM,
+            file.to_string(),
+            label_font.clone(),
+            label_colour,
+        );
+    }
+    if let Some(rank) = rank {
+        push_text(
+            &mut shapes,
+            painter,
+            cell.left_top() + vec2(4.0, 3.0),
+            Align2::LEFT_TOP,
+            rank.to_string(),
+            label_font,
+            label_colour,
+        );
+    }
+
+    // Lesson highlights and classification fills sit over the square and
+    // under the pieces, in the same order as the full-board painter.
+    for colour in &key.overlay_highlights {
+        shapes.push(Shape::rect_filled(cell, CornerRadius::ZERO, *colour));
+    }
+    for colour in &key.mark_from {
+        shapes.push(Shape::rect_filled(cell, CornerRadius::ZERO, *colour));
+    }
+    for colour in &key.mark_to {
+        shapes.push(Shape::rect_filled(cell, CornerRadius::ZERO, *colour));
+    }
+
+    // Legal move markers: a dot on empty squares, a ring on occupied ones.
+    match key.legal {
+        Some(LegalMark::Ring) => shapes.push(Shape::circle_stroke(
+            cell.center(),
+            square * 0.42,
+            Stroke::new(square * 0.055, theme.accent.with_alpha(150)),
+        )),
+        Some(LegalMark::Dot) => shapes.push(Shape::circle_filled(
+            cell.center(),
+            square * 0.115,
+            theme.accent.with_alpha(150),
+        )),
+        None => {}
+    }
+
+    // Pieces. Blindfold hides every piece; drag and slide hide only the
+    // square they lift the piece from.
+    if let Some(piece) = key.piece
+        && !key.hidden
+        && !key.blindfold
+        && let Some(shape) = piece_shape(pieces, ctx, piece, cell, square, ppp)
+    {
+        shapes.push(shape);
+    }
+    shapes
+}
+
+fn piece_shape(
     pieces: &mut PieceArt,
     ctx: &egui::Context,
     (colour, role): (Color, Role),
     cell: Rect,
     square: f32,
     ppp: f32,
-) {
+) -> Option<Shape> {
     let target = square * 0.94;
-    if let Some(texture) = pieces.texture(ctx, colour, role, target * ppp) {
-        let image = Rect::from_center_size(cell.center(), vec2(target, target));
-        // Near-white warm tint: textures are multiplied by this mask, so the
-        // pieces keep their artwork colours without a pure white screen value.
-        painter.image(
-            texture.id(),
-            image,
-            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-            Color32::from_rgb(248, 244, 235),
-        );
+    let texture = pieces.texture(ctx, colour, role, target * ppp)?;
+    let image = Rect::from_center_size(cell.center(), vec2(target, target));
+    // Near-white warm tint: textures are multiplied by this mask, so the
+    // pieces keep their artwork colours without a pure white screen value.
+    Some(Shape::image(
+        texture.id(),
+        image,
+        Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+        Color32::from_rgb(248, 244, 235),
+    ))
+}
+
+fn draw_piece(
+    painter: &egui::Painter,
+    pieces: &mut PieceArt,
+    ctx: &egui::Context,
+    piece: (Color, Role),
+    cell: Rect,
+    square: f32,
+    ppp: f32,
+) {
+    if let Some(shape) = piece_shape(pieces, ctx, piece, cell, square, ppp) {
+        painter.add(shape);
     }
 }
 
