@@ -4283,6 +4283,43 @@ mod tests {
     }
 
     #[test]
+    fn automatic_draws_finish_the_live_game_with_a_reason() {
+        use chess_core::GameEnd;
+        // Stalemate: black is not in check and has no legal move.
+        let mut state = LiveGameState::new();
+        state.game = Game::from_fen("7k/5Q2/6K1/8/8/8/8/8 b - - 0 1").unwrap();
+        assert_eq!(state.game.end(), Some(GameEnd::Stalemate));
+        assert!(state.finished());
+        assert_eq!(state.result(), "1/2-1/2");
+        assert!(status_line(&state).contains("Stalemate"), "{}", status_line(&state));
+
+        // Insufficient material: bare kings.
+        let mut state = LiveGameState::new();
+        state.game = Game::from_fen("8/8/8/4k3/8/8/8/4K3 w - - 0 1").unwrap();
+        assert_eq!(state.game.end(), Some(GameEnd::InsufficientMaterial));
+        assert!(state.finished());
+        assert_eq!(state.result(), "1/2-1/2");
+
+        // Threefold repetition from the initial position.
+        let mut state = LiveGameState::new();
+        for mv in [
+            "g1f3", "g8f6", "f3g1", "f6g8", "g1f3", "g8f6", "f3g1", "f6g8",
+        ] {
+            state.game.play_uci(mv).unwrap();
+        }
+        assert_eq!(state.game.end(), Some(GameEnd::ThreefoldRepetition));
+        assert!(state.finished());
+        assert!(status_line(&state).contains("Threefold"), "{}", status_line(&state));
+
+        // Fifty-move rule from the halfmove clock.
+        let mut state = LiveGameState::new();
+        state.game = Game::from_fen("8/8/8/4k3/8/8/8/4K1R1 w - - 100 80").unwrap();
+        assert_eq!(state.game.end(), Some(GameEnd::FiftyMoveRule));
+        assert!(state.finished());
+        assert_eq!(state.result(), "1/2-1/2");
+    }
+
+    #[test]
     fn a_player_move_ticks_the_draw_offer_cooldown() {
         let mut state = LiveGameState::new();
         state.draw_cooldown = 2;
