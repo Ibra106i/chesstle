@@ -66,6 +66,8 @@ pub struct BoardState {
     /// to so a repeated frame never restarts it.
     slide: Option<SlideAnim>,
     slide_key: Option<SlideKey>,
+    /// An illegal drag returning to its home square over `SNAP_SECONDS`.
+    snap_back: Option<SnapBack>,
     /// Cached painted shapes for each of the 64 squares. A move only dirties
     /// the squares whose content, highlight or marker changed.
     paint: PaintCache,
@@ -178,6 +180,19 @@ struct SlideAnim {
 /// Piece slide duration in seconds (spec: 120–150 ms ease-out).
 pub(crate) const SLIDE_SECONDS: f64 = 0.135;
 
+/// Illegal-drop snap-back duration in seconds.
+pub(crate) const SNAP_SECONDS: f64 = 0.10;
+
+/// A dragged piece that was dropped on an illegal square easing back home.
+#[derive(Clone, Copy, Debug)]
+struct SnapBack {
+    from: Square,
+    piece: (Color, Role),
+    /// Where the pointer released the piece.
+    start: Pos2,
+    started: f64,
+}
+
 /// Cubic ease-out: fast start, soft landing. `t` is clamped to 0..=1.
 pub(crate) fn slide_ease(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
@@ -231,6 +246,7 @@ impl BoardState {
         self.selected = None;
         self.drag_from = None;
         self.drag_piece = None;
+        self.snap_back = None;
         self.pending_promotion = None;
         self.premove = None;
     }
@@ -400,6 +416,23 @@ pub fn show(
         }
     }
 
+    // An illegal drop eases the piece back to its home square over 100 ms.
+    let mut snap_draw: Option<(Color, Role, Pos2, bool)> = None;
+    let mut snapping_from: Option<Square> = None;
+    if let Some(snap) = state.snap_back {
+        let t = (((now - snap.started).max(0.0)) / SNAP_SECONDS).clamp(0.0, 1.0) as f32;
+        if t >= 1.0 {
+            state.snap_back = None;
+        } else if let Some(home) = cell_of(rect, square, grid, snap.from) {
+            snapping_from = Some(snap.from);
+            let centre = snap.start + (home.center() - snap.start) * slide_ease(t);
+            snap_draw = Some((snap.piece.0, snap.piece.1, centre, is_light_square(snap.from)));
+            ui.ctx().request_repaint();
+        } else {
+            state.snap_back = None;
+        }
+    }
+
     let king_square = if game.is_check() {
         Some(game.turn())
     } else {
@@ -443,6 +476,7 @@ pub fn show(
                     && state.drag_from == Some(sq)
                     && dragging)
                 || sliding_from_to == Some(sq)
+                || snapping_from == Some(sq)
                 || piece.is_none();
             let last_move = state
                 .last_move
@@ -556,6 +590,22 @@ pub fn show(
         );
     }
 
+    if !overlay.blindfold
+        && let Some((colour, role, centre, light)) = snap_draw
+    {
+        let cell = Rect::from_center_size(centre, vec2(square, square));
+        draw_piece(
+            &painter,
+            pieces,
+            ui.ctx(),
+            (colour, role),
+            cell,
+            square * 1.04,
+            ppp,
+            Some(light),
+        );
+    }
+
     // Coach and lesson arrows. They are drawn after the pieces and before
     // badges so a badge on the destination square stays readable on top.
     let paint_arrow = |from: Square, to: Square, colour: crate::theme::Rgba| {
@@ -637,6 +687,7 @@ pub fn show(
                 state.selected = Some(from);
                 state.drag_from = Some(from);
                 state.drag_piece = Some((colour, role));
+                state.snap_back = None;
                 crate::perf::latency::reflect(crate::perf::latency::Kind::DragStart);
             }
 
@@ -683,6 +734,17 @@ pub fn show(
                     if matches!(action, Some(BoardAction::Move { .. })) {
                         crate::perf::latency::reflect(crate::perf::latency::Kind::DropPlaced);
                     }
+                }
+                if action.is_none()
+                    && let (Some(from), Some(p), Some(piece)) =
+                        (state.drag_from, pointer, state.drag_piece)
+                {
+                    state.snap_back = Some(SnapBack {
+                        from,
+                        piece,
+                        start: p,
+                        started: now,
+                    });
                 }
                 state.drag_from = None;
                 state.drag_piece = None;
@@ -951,13 +1013,14 @@ fn build_square_shapes(
         shapes.push(cell_shape(theme.bad.with_alpha(120)));
     }
 
-    // Coordinate labels, inside the edge squares.
+    // Coordinate labels, inside the edge squares: 11–12 px and low contrast
+    // so they orient the board without competing with the pieces.
     let label_colour = if key.light {
-        theme.board_dark.c()
+        theme.board_dark.with_alpha(175)
     } else {
-        theme.board_light.c()
+        theme.board_light.with_alpha(155)
     };
-    let label_font = fonts::mono((square * 0.17).clamp(8.0, 12.0));
+    let label_font = fonts::mono((square * 0.17).clamp(11.0, 12.0));
     if let Some(file) = file {
         push_text(
             &mut shapes,
@@ -1309,6 +1372,21 @@ mod tests {
         assert!(state.slide.is_none());
         state.clear();
         assert!(state.last_move.is_none());
+    }
+
+    #[test]
+    fn illegal_drop_snaps_back_in_100_ms() {
+        assert_eq!(SNAP_SECONDS, 0.10);
+        assert!(SNAP_SECONDS < SLIDE_SECONDS);
+        let mut state = BoardState::default();
+        state.snap_back = Some(SnapBack {
+            from: Square::E2,
+            piece: (Color::White, Role::Pawn),
+            start: pos2(0.0, 100.0),
+            started: 5.0,
+        });
+        state.cancel_interaction();
+        assert!(state.snap_back.is_none());
     }
 
     #[test]
