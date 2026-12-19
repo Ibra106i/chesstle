@@ -5,9 +5,9 @@ use egui::{Align2, CornerRadius, FontId, RichText, Stroke, vec2};
 use crate::app::{App, Route};
 use crate::assets::fonts;
 use crate::session::{ColourChoice, Handicap, TimeControl};
+use crate::theme::{RAIL_INSET, RAIL_SLOT_W, RAIL_TILE};
 use crate::ui::widgets::{self, ButtonKind};
 
-const SIDEBAR_W: f32 = 60.0;
 const FOOTER_H: f32 = 30.0;
 
 pub fn draw(app: &mut App, ui: &mut egui::Ui) {
@@ -373,7 +373,7 @@ const RAIL: &[RailEntry] = &[
 ];
 
 /// Secondary destinations, grouped for the collapsible overflow panel. The
-/// primary rail entries and the legacy wood/theme routes are not repeated.
+/// primary rail entries and the legacy settings/theme routes are not repeated.
 const MORE_GROUPS: &[(&str, &[Route])] = &[
     (
         "Play",
@@ -404,115 +404,159 @@ fn draw_sidebar(app: &mut App, ui: &mut egui::Ui) {
         .unwrap_or(false);
 
     egui::Panel::left("sidebar")
-        .exact_size(SIDEBAR_W)
+        .exact_size(RAIL_SLOT_W)
         .resizable(false)
         .show_separator_line(false)
-        .frame(
-            egui::Frame::NONE
-                .fill(theme.bg.c())
-                .stroke(Stroke::new(1.0, theme.border.with_alpha(170)))
-                .inner_margin(egui::Margin::symmetric(0, 10)),
-        )
+        .frame(egui::Frame::NONE.fill(egui::Color32::TRANSPARENT))
         .show(ui, |ui| {
-            let rail_rect = ui.max_rect();
+            let slot = ui.max_rect();
+            // Floating rail container: inset from the window edge, raised dark
+            // surface, hairline border and a barely visible top highlight.
+            let rail_rect = egui::Rect::from_min_max(
+                egui::pos2(slot.left() + RAIL_INSET, slot.top() + RAIL_INSET),
+                egui::pos2(slot.right() - RAIL_INSET, slot.bottom() - RAIL_INSET),
+            );
+            let radius = CornerRadius::same(theme.rail_radius.round().clamp(0.0, 255.0) as u8);
+            let painter = ui.painter();
+            painter.rect_filled(rail_rect, radius, theme.surface.c());
+            painter.rect_stroke(
+                rail_rect,
+                radius,
+                Stroke::new(1.0, theme.border.c()),
+                egui::StrokeKind::Inside,
+            );
+            let inset = theme.rail_radius + 2.0;
+            painter.line_segment(
+                [
+                    egui::pos2(rail_rect.left() + inset, rail_rect.top() + 1.0),
+                    egui::pos2(rail_rect.right() - inset, rail_rect.top() + 1.0),
+                ],
+                Stroke::new(1.0, theme.top_highlight.c()),
+            );
             ui.ctx().data_mut(|d| {
                 d.insert_temp(egui::Id::unique("sidebar-rail-rect"), rail_rect);
             });
-            ui.spacing_mut().item_spacing.y = 6.0;
-            ui.vertical_centered(|ui| {
-                ui.add_space(4.0);
-                // Brand mark doubles as Home.
+
+            let mut rail = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt("rail-inner")
+                    .max_rect(rail_rect.shrink2(egui::vec2(0.0, 10.0)))
+                    .layout(egui::Layout::top_down(egui::Align::Center)),
+            );
+            rail.spacing_mut().item_spacing.y = 4.0;
+            rail.add_space(4.0);
+            // Brand mark doubles as Home.
+            rail_button(
+                &mut rail,
+                app,
+                &theme,
+                "Home",
+                "brand",
+                app.route == Route::Home,
+                Some(Route::Home),
+            );
+            rail.add_space(10.0);
+            for entry in RAIL {
+                if entry.route == Route::Settings {
+                    continue;
+                }
+                let active = app.route == entry.route || entry.group.contains(&app.route);
                 rail_button(
-                    ui,
+                    &mut rail,
                     app,
                     &theme,
-                    "Home",
-                    "brand",
-                    app.route == Route::Home,
-                    Some(Route::Home),
+                    entry.label,
+                    entry.icon,
+                    active,
+                    Some(entry.route),
                 );
+            }
 
-                ui.add_space(12.0);
-                for entry in RAIL {
-                    let active =
-                        app.route == entry.route || entry.group.contains(&app.route);
-                    rail_button(
-                        ui,
-                        app,
-                        &theme,
-                        entry.label,
-                        entry.icon,
-                        active,
-                        Some(entry.route),
-                    );
-                }
+            // Bottom cluster: overflow, hairline divider, Settings, profile.
+            let bottom_reserve = 180.0;
+            if rail.available_height() > bottom_reserve + 4.0 {
+                rail.add_space(rail.available_height() - bottom_reserve);
+            }
+            if rail_button(&mut rail, app, &theme, "More", "more", more_open, None).clicked() {
+                more_open = !more_open;
+            }
+            let (divider_rect, _) =
+                rail.allocate_exact_size(egui::vec2(34.0, 11.0), egui::Sense::hover());
+            rail.painter().line_segment(
+                [
+                    egui::pos2(divider_rect.center().x - 17.0, divider_rect.center().y),
+                    egui::pos2(divider_rect.center().x + 17.0, divider_rect.center().y),
+                ],
+                Stroke::new(1.0, theme.border.c()),
+            );
+            if let Some(settings) = RAIL.iter().find(|e| e.route == Route::Settings) {
+                let active = app.route == settings.route || settings.group.contains(&app.route);
+                rail_button(
+                    &mut rail,
+                    app,
+                    &theme,
+                    settings.label,
+                    settings.icon,
+                    active,
+                    Some(settings.route),
+                );
+            }
+            rail.add_space(4.0);
 
-                // Push the overflow toggle and profile avatar to the bottom.
-                let bottom_reserve = 104.0;
-                if ui.available_height() > bottom_reserve + 8.0 {
-                    ui.add_space(ui.available_height() - bottom_reserve);
-                }
-
-                if rail_button(ui, app, &theme, "More", "more", more_open, None).clicked() {
-                    more_open = !more_open;
-                }
-                ui.add_space(4.0);
-
-                // Active profile avatar opens the switcher.
-                let (initial, profile_name) = app
-                    .active_profile()
-                    .map(|p| {
-                        (
-                            p.avatar.chars().next().unwrap_or('P').to_string(),
-                            p.name.clone(),
-                        )
-                    })
-                    .unwrap_or_else(|| ("P".into(), "Profile".into()));
-                let (rect, resp) =
-                    ui.allocate_exact_size(vec2(38.0, 38.0), egui::Sense::click());
-                let radius = CornerRadius::same(19);
-                ui.painter().rect_filled(
-                    rect,
-                    radius,
-                    if resp.hovered() {
-                        theme.surface_3.c()
+            // Active profile avatar opens the switcher.
+            let (initial, profile_name) = app
+                .active_profile()
+                .map(|p| {
+                    (
+                        p.avatar.chars().next().unwrap_or('P').to_string(),
+                        p.name.clone(),
+                    )
+                })
+                .unwrap_or_else(|| ("P".into(), "Profile".into()));
+            let (rect, resp) =
+                rail.allocate_exact_size(egui::vec2(38.0, 38.0), egui::Sense::click());
+            let avatar_radius = CornerRadius::same(19);
+            rail.painter().rect_filled(
+                rect,
+                avatar_radius,
+                if resp.hovered() {
+                    theme.surface_3.c()
+                } else {
+                    theme.surface_2.c()
+                },
+            );
+            rail.painter().rect_stroke(
+                rect,
+                avatar_radius,
+                Stroke::new(
+                    1.0,
+                    if app.profile_menu_open {
+                        theme.accent.c()
                     } else {
-                        theme.surface_2.c()
+                        theme.border.c()
                     },
+                ),
+                egui::StrokeKind::Inside,
+            );
+            rail.painter().text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                initial,
+                fonts::heading(14.0),
+                theme.text.c(),
+            );
+            let resp = resp.on_hover_ui(|ui| {
+                ui.label(
+                    RichText::new(format!("{profile_name} · Switch profile"))
+                        .font(FontId::proportional(12.0))
+                        .color(theme.text.c()),
                 );
-                ui.painter().rect_stroke(
-                    rect,
-                    radius,
-                    Stroke::new(
-                        1.0,
-                        if app.profile_menu_open {
-                            theme.accent.c()
-                        } else {
-                            theme.border.c()
-                        },
-                    ),
-                    egui::StrokeKind::Inside,
-                );
-                ui.painter().text(
-                    rect.center(),
-                    Align2::CENTER_CENTER,
-                    initial,
-                    fonts::heading(14.0),
-                    theme.text.c(),
-                );
-                let resp = resp.on_hover_ui(|ui| {
-                    ui.label(
-                        RichText::new(format!("{profile_name} · Switch profile"))
-                            .font(FontId::proportional(12.0))
-                            .color(theme.text.c()),
-                    );
-                });
-                if resp.clicked() {
-                    app.profile_menu_open = !app.profile_menu_open;
-                    app.rename_seeded = false;
-                    app.delete_confirm = None;
-                }
             });
+            if resp.clicked() {
+                app.profile_menu_open = !app.profile_menu_open;
+                app.rename_seeded = false;
+                app.delete_confirm = None;
+            }
         });
 
     ui.ctx()
@@ -531,11 +575,12 @@ fn draw_sidebar(app: &mut App, ui: &mut egui::Ui) {
     let mut chosen: Option<Route> = None;
     let panel = egui::Area::new(egui::Id::unique("sidebar-more-panel"))
         .order(egui::Order::Foreground)
-        .fixed_pos(egui::pos2(SIDEBAR_W, 0.0))
+        .fixed_pos(egui::pos2(RAIL_SLOT_W, 0.0))
         .show(&ctx, |ui| {
             egui::Frame::NONE
                 .fill(theme.surface.c())
                 .stroke(Stroke::new(1.0, theme.border.c()))
+                .corner_radius(CornerRadius::same(theme.radius.min(20.0) as u8))
                 .inner_margin(egui::Margin::same(10))
                 .show(ui, |ui| {
                     ui.set_width(212.0);
@@ -635,40 +680,45 @@ fn rail_button(
     active: bool,
     route: Option<Route>,
 ) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(44.0, 44.0), egui::Sense::click());
-    // Rounded squircle tile, echoing the reference rail: a dark gradient face
-    // with a fine rim when active.
-    let radius = CornerRadius::same(14);
-    if active {
-        let mut mesh = egui::Mesh::default();
-        let top = theme.surface_3.c().gamma_multiply(1.15);
-        let bottom = theme.surface_2.c();
-        mesh.colored_vertex(rect.left_top(), top);
-        mesh.colored_vertex(rect.right_top(), top);
-        mesh.colored_vertex(rect.left_bottom(), bottom);
-        mesh.colored_vertex(rect.right_bottom(), bottom);
-        mesh.add_triangle(0, 1, 2);
-        mesh.add_triangle(2, 1, 3);
-        ui.painter().add(egui::Shape::mesh(mesh));
-        ui.painter().rect_stroke(
+    let (rect, resp) =
+        ui.allocate_exact_size(vec2(RAIL_TILE, RAIL_TILE), egui::Sense::click());
+    let radius = theme.tile_radius;
+    let cr = CornerRadius::same(radius.round().clamp(0.0, 255.0) as u8);
+    // 120 ms hover/active transitions. `animate_bool_with_time` takes an
+    // explicit duration, so it works while egui's global animation stays off.
+    let hover_t = ui
+        .ctx()
+        .animate_bool_with_time(egui::Id::unique(("rail-hover", label)), resp.hovered(), 0.12);
+    let active_t = ui
+        .ctx()
+        .animate_bool_with_time(egui::Id::unique(("rail-active", label)), active, 0.12);
+
+    if active_t > 0.004 {
+        // Dark raised tile face; the chrome ring is the only ornament.
+        ui.painter().rect_filled(
+            rect,
+            cr,
+            theme.surface_2.with_alpha((active_t * 255.0).round() as u8),
+        );
+        crate::assets::icons::paint_chrome_ring(
+            ui.ctx(),
+            ui.painter(),
+            theme,
             rect,
             radius,
-            Stroke::new(1.0, theme.accent.with_alpha(95)),
-            egui::StrokeKind::Inside,
+            active_t,
         );
-    } else if resp.hovered() {
-        ui.painter()
-            .rect_filled(rect, radius, theme.text.with_alpha(9));
+    }
+    if hover_t > 0.004 {
+        let alpha = (hover_t * 9.0 * (1.0 - active_t)).round() as u8;
+        if alpha > 0 {
+            ui.painter().rect_filled(rect, cr, theme.text.with_alpha(alpha));
+        }
     }
 
-    let fg = if active {
-        theme.accent.c()
-    } else if resp.hovered() {
-        theme.text.c()
-    } else {
-        theme.text_dim.c()
-    };
-    let icon_rect = egui::Rect::from_center_size(rect.center(), vec2(20.0, 20.0));
+    let lift = active_t.max(hover_t);
+    let fg = theme.text_dim.mix(theme.text, lift).c();
+    let icon_rect = egui::Rect::from_center_size(rect.center(), vec2(22.0, 22.0));
     crate::assets::icons::paint(ui, icon, icon_rect, fg);
 
     if let Some(route) = route {
@@ -687,8 +737,8 @@ fn rail_button(
     if resp.has_focus() {
         ui.painter().rect_stroke(
             rect,
-            radius,
-            Stroke::new(2.0, theme.accent_highlight.c()),
+            cr,
+            Stroke::new(1.5, theme.accent_highlight.with_alpha(170)),
             egui::StrokeKind::Inside,
         );
     }
