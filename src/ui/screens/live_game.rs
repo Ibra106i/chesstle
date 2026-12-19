@@ -29,6 +29,7 @@ use crate::review::{self, Classification};
 use crate::session::{Clock, Handicap, SessionEnd, TimeControl};
 use crate::sound::SoundKind;
 use crate::ui::board::{self, BoardAction, BoardOverlay, BoardState, Mode};
+use crate::ui::screens::game_review::ReviewScreen;
 use crate::ui::widgets::{self, ButtonKind};
 
 /// The engine accepts a draw offer only when its own search is this close to
@@ -923,6 +924,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, wood: bool) {
             }
             GameCommand::Draw => offer_draw(app),
             GameCommand::Takeback => take_back(app),
+            GameCommand::ReviewGame(id) => open_game_review(app, ui.ctx(), id),
         }
     }
 
@@ -957,6 +959,21 @@ enum GameCommand {
     Resign,
     Draw,
     Takeback,
+    ReviewGame(i64),
+}
+
+/// Open a finished bot game in Game Review. Nothing in a bot game runs review
+/// until the player presses Review game.
+fn open_game_review(app: &mut App, ctx: &egui::Context, id: i64) {
+    if app.review.is_none() {
+        app.review = Some(ReviewScreen::default());
+    }
+    if let Some(mut screen) = app.review.take() {
+        screen.auto_selected = true;
+        screen.open_game(app, id);
+        app.review = Some(screen);
+    }
+    app.navigate(Route::GameReview, ctx);
 }
 
 /// Re-render the board's piece textures when the profile changed its set.
@@ -1679,6 +1696,7 @@ fn game_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme) -> O
         can_hint,
         hint_pending,
         hint_shown,
+        live_review,
     ) = {
         let state = app.live.as_ref()?;
         (
@@ -1699,6 +1717,7 @@ fn game_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme) -> O
             state.can_hint(),
             state.hint_pending.is_some(),
             state.hint_arrow.is_some(),
+            state.live_review(),
         )
     };
 
@@ -1706,6 +1725,7 @@ fn game_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme) -> O
     let mut confirm_resign = confirm;
     let mut resign_now = false;
     let mut hint_now = false;
+    let mut review_game = None;
 
     widgets::card(ui, theme, 14.0, |ui| {
         ui.horizontal(|ui| {
@@ -1750,6 +1770,22 @@ fn game_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme) -> O
                     .font(fonts::mono(11.0))
                     .color(theme.text_dim.c()),
             );
+        }
+        // A finished bot game offers its review here, after the game only.
+        // Coach games already had live review, and no review runs during a
+        // bot game.
+        if finished && !live_review {
+            ui.add_space(8.0);
+            match saved {
+                Some(id) if !saving => {
+                    if widgets::button(ui, theme, "Review game", ButtonKind::Primary).clicked() {
+                        review_game = Some(id);
+                    }
+                }
+                _ => {
+                    let _ = widgets::disabled_button(ui, theme, "Review game");
+                }
+            }
         }
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
@@ -1808,6 +1844,9 @@ fn game_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme) -> O
     }
     if hint_now {
         request_hint(app);
+    }
+    if let Some(id) = review_game {
+        command = Some(GameCommand::ReviewGame(id));
     }
     command
 }
