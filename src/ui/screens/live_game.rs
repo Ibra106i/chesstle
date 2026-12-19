@@ -38,7 +38,7 @@ const DRAW_THRESHOLD_CP: i32 = 50;
 /// Shell chrome used to derive the board size from the window itself rather
 /// than from the scroll viewport, so the board never jumps when panel content
 /// changes. These mirror `app::shell`.
-const SIDEBAR_W: f32 = 60.0;
+const SIDEBAR_W: f32 = crate::theme::RAIL_SLOT_W;
 const TOPBAR_H: f32 = 58.0;
 const FOOTER_H: f32 = 30.0;
 const PAGE_PAD: f32 = 28.0;
