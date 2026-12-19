@@ -1158,41 +1158,7 @@ fn appearance(app: &mut App, ui: &mut egui::Ui) {
     widgets::card(ui, &theme, 20.0, |ui| {
         widgets::section_label(ui, &theme, "Sounds");
         ui.add_space(6.0);
-        let mut config = app.sound.config();
-        let mut enabled = config.enabled;
-        if widgets::toggle(ui, &theme, &mut enabled, "Move and game sounds").changed() {
-            config.enabled = enabled;
-            app.persist_sound(config);
-            app.sound.set_config(config);
-        }
-        ui.add_space(6.0);
-        let mut volume = config.volume;
-        let readout = format!("{:.0}%", volume * 100.0);
-        if widgets::slider(ui, &theme, &mut volume, 0.0..=1.0, 0.05, &readout).changed() {
-            config.volume = volume;
-            app.persist_sound(config);
-            app.sound.set_config(config);
-        }
-        ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.label(
-                RichText::new(format!("Output · {}", app.sound.backend_label()))
-                    .font(fonts::mono(10.5))
-                    .color(theme.text_dim.c()),
-            );
-            if widgets::button(ui, &theme, "Play test", ButtonKind::Ghost).clicked() {
-                app.sound.play(crate::sound::SoundKind::Move);
-            }
-        });
-        if !app.sound.available() {
-            ui.label(
-                RichText::new(
-                    "No system audio player was found on PATH, so sounds are silent on this machine.",
-                )
-                .font(FontId::proportional(11.0))
-                .color(theme.text_dim.c()),
-            );
-        }
+        crate::ui::sound_controls::draw(app, ui, &theme);
     });
 
     ui.add_space(widgets::GAP);
