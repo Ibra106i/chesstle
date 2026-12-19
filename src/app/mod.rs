@@ -357,6 +357,8 @@ pub struct ProfileSwitchData {
     pub perf: PerfConfig,
     pub bot_think_delay: crate::engine::ThinkDelay,
     pub sound: crate::sound::SoundConfig,
+    pub board_id: String,
+    pub piece_id: String,
     pub pieces_custom: Option<crate::assets::pieces::PieceSources>,
     pub pieces_use_imported: bool,
     pub binary: Option<crate::engine::EngineBinary>,
@@ -453,6 +455,11 @@ pub struct App {
     pub pieces_use_imported: bool,
     /// Bumped whenever `pieces_custom` changes, so a cached board re-renders.
     pub pieces_revision: u64,
+    /// Selected board: `mono` for the theme squares, or a Lichess board id.
+    pub board_id: String,
+    /// Selected piece set: `cburnett` for the bundled/imported artwork, or a
+    /// Lichess piece set id.
+    pub piece_id: String,
 
     /// Accounts & Import screen state: typing, filters and the unlink confirm.
     /// Kept on the app so a route change does not lose what was typed.
@@ -608,6 +615,7 @@ impl App {
             .flatten()
             .map(|v| v != "0")
             .unwrap_or(pieces_custom.is_some());
+        let (board_id, piece_id) = load_appearance(&db, active_profile);
         let (engine, engine_status) = start_engine(&perf, egui_ctx);
         let queue = crate::review::queue::QueueRunner::new(perf.low_end_mode, perf.depth_cap);
 
@@ -642,6 +650,8 @@ impl App {
             pieces_custom,
             pieces_use_imported,
             pieces_revision: 0,
+            board_id,
+            piece_id,
             accounts_ui: AccountsUi::default(),
             catalog_ui: CatalogUi::default(),
             queue,
@@ -711,11 +721,59 @@ impl App {
     /// Artwork sources for board widgets: imported when selected and present,
     /// otherwise `None` so the bundled Cburnett set is used.
     pub fn piece_sources(&self) -> Option<crate::assets::pieces::PieceSources> {
+        if self.piece_id != crate::theme::APPEARANCE_DEFAULT_PIECE
+            && let Some(sources) = crate::assets::lichess::piece_sources(&self.piece_id)
+        {
+            return Some(sources);
+        }
         if self.pieces_use_imported {
             self.pieces_custom.clone()
         } else {
             None
         }
+    }
+
+    /// The theme with the selected Lichess board colours applied. The base
+    /// theme is untouched; only the live board receives the override.
+    pub fn board_theme(&self) -> Theme {
+        let mut theme = self.theme.clone();
+        if let Some((light, dark)) = crate::assets::lichess::board_colors(&self.board_id) {
+            theme.board_light = light;
+            theme.board_dark = dark;
+        }
+        theme
+    }
+
+    /// Select a board (mono or a Lichess board id), apply it live and persist.
+    pub fn set_appearance_board(&mut self, id: &str) {
+        if self.board_id == id {
+            return;
+        }
+        if id != crate::theme::APPEARANCE_DEFAULT_BOARD
+            && crate::assets::lichess::board_set(id).is_none()
+        {
+            return;
+        }
+        self.board_id = id.to_string();
+        let profile = self.active_profile;
+        self.persist_setting(profile, "appearance.board", id.to_string());
+    }
+
+    /// Select a piece set, apply it live and persist. Changing sets bumps the
+    /// revision so the board drops its rasterised textures.
+    pub fn set_appearance_piece(&mut self, id: &str) {
+        if self.piece_id == id {
+            return;
+        }
+        if id != crate::theme::APPEARANCE_DEFAULT_PIECE
+            && crate::assets::lichess::piece_set(id).is_none()
+        {
+            return;
+        }
+        self.piece_id = id.to_string();
+        self.pieces_revision = self.pieces_revision.wrapping_add(1);
+        let profile = self.active_profile;
+        self.persist_setting(profile, "appearance.piece", id.to_string());
     }
 
     pub fn active_profile(&self) -> Option<&Profile> {
@@ -995,7 +1053,8 @@ impl App {
             control: setup.control(),
             handicap: setup.handicap(),
             mode: setup.mode,
-            allow_hints: setup.allow_hints,
+            // Hints exist only in coach games; bot games never show them.
+            allow_hints: setup.mode.live_review() && setup.allow_hints,
         }));
         // Fix the identity now, while the opponent is known: a save later in
         // the session must archive the game under the name it was played
@@ -1027,6 +1086,7 @@ impl App {
             state.pgn_tags = Some(tags);
         }
         self.navigate(Route::LiveGame, ctx);
+        self.sound.play(crate::sound::SoundKind::GameStart);
         ctx.request_repaint();
     }
 
@@ -1432,6 +1492,8 @@ impl App {
         self.perf = data.perf;
         self.bot_think_delay = data.bot_think_delay;
         self.sound = SoundPlayer::new(data.sound);
+        self.board_id = data.board_id;
+        self.piece_id = data.piece_id;
         self.pieces_custom = data.pieces_custom;
         self.pieces_use_imported = data.pieces_use_imported;
         self.pieces_revision = self.pieces_revision.wrapping_add(1);
@@ -2024,6 +2086,24 @@ fn route_from_key(k: &str) -> Option<Route> {
         .find(|r| route_key(*r) == k)
 }
 
+/// Load the persisted board and piece ids, discarding unknown ids.
+fn load_appearance(db: &Db, profile: i64) -> (String, String) {
+    let get = |key: &str| db.get_setting(profile, key).ok().flatten();
+    let board = get("appearance.board")
+        .filter(|v| {
+            v == crate::theme::APPEARANCE_DEFAULT_BOARD
+                || crate::assets::lichess::board_set(v).is_some()
+        })
+        .unwrap_or_else(|| crate::theme::APPEARANCE_DEFAULT_BOARD.into());
+    let piece = get("appearance.piece")
+        .filter(|v| {
+            v == crate::theme::APPEARANCE_DEFAULT_PIECE
+                || crate::assets::lichess::piece_set(v).is_some()
+        })
+        .unwrap_or_else(|| crate::theme::APPEARANCE_DEFAULT_PIECE.into());
+    (board, piece)
+}
+
 /// Read every per-profile choice on a background thread and persist the
 /// active profile id. The queue rows for the profile are reset at the same
 /// time so a review interrupted in the previous session returns to pending.
@@ -2052,6 +2132,7 @@ fn prepare_profile_switch(db: &mut Db, id: i64) -> Result<(String, ProfileSwitch
         .flatten()
         .map(|v| v != "0")
         .unwrap_or(pieces_custom.is_some());
+    let (board_id, piece_id) = load_appearance(db, id);
     let binary = crate::engine::discover();
     Ok((
         name,
@@ -2060,6 +2141,8 @@ fn prepare_profile_switch(db: &mut Db, id: i64) -> Result<(String, ProfileSwitch
             perf,
             bot_think_delay,
             sound,
+            board_id,
+            piece_id,
             pieces_custom,
             pieces_use_imported,
             binary,
@@ -2207,6 +2290,76 @@ mod routing_tests {
     }
 
     #[test]
+    fn appearance_selection_applies_live_persists_and_rejects_unknowns() {
+        let mut app = test_support::test_app();
+        let profile = app.active_profile;
+        assert_eq!(app.board_id, crate::theme::APPEARANCE_DEFAULT_BOARD);
+        assert_eq!(app.piece_id, crate::theme::APPEARANCE_DEFAULT_PIECE);
+        assert!(app.piece_sources().is_none());
+        let base = app.board_theme();
+        assert_eq!(base.board_light, app.theme.board_light);
+
+        // Board: applies the Lichess colours live and persists the choice.
+        app.set_appearance_board("blue");
+        assert_eq!(app.board_id, "blue");
+        let (light, dark) = crate::assets::lichess::board_colors("blue").unwrap();
+        let themed = app.board_theme();
+        assert_eq!(themed.board_light, light);
+        assert_eq!(themed.board_dark, dark);
+        assert_eq!(
+            app.db.get_setting(profile, "appearance.board").unwrap().as_deref(),
+            Some("blue")
+        );
+        // The base theme is untouched.
+        assert_eq!(app.theme.board_light, base.board_light);
+
+        // Unknown boards are ignored and do not change the stored value.
+        app.set_appearance_board("no-such-board");
+        assert_eq!(app.board_id, "blue");
+        assert_eq!(
+            app.db.get_setting(profile, "appearance.board").unwrap().as_deref(),
+            Some("blue")
+        );
+
+        // Pieces: changing bumps the revision and switches artwork sources.
+        let rev = app.pieces_revision;
+        app.set_appearance_piece("maestro");
+        assert_eq!(app.piece_id, "maestro");
+        assert_eq!(app.pieces_revision, rev + 1);
+        assert!(app.piece_sources().is_some());
+        assert_eq!(
+            app.db.get_setting(profile, "appearance.piece").unwrap().as_deref(),
+            Some("maestro")
+        );
+        app.set_appearance_piece("no-such-piece");
+        assert_eq!(app.piece_id, "maestro");
+        assert_eq!(app.pieces_revision, rev + 1);
+
+        // Back to defaults clears the overrides.
+        app.set_appearance_board(crate::theme::APPEARANCE_DEFAULT_BOARD);
+        app.set_appearance_piece(crate::theme::APPEARANCE_DEFAULT_PIECE);
+        assert_eq!(app.board_theme().board_light, base.board_light);
+        assert!(app.piece_sources().is_none());
+    }
+
+    #[test]
+    fn load_appearance_discards_unknown_persisted_ids() {
+        let app = test_support::test_app();
+        let profile = app.active_profile;
+        app.db.set_setting(profile, "appearance.board", "ghost").unwrap();
+        app.db.set_setting(profile, "appearance.piece", "ghost").unwrap();
+        let (board, piece) = load_appearance(&app.db, profile);
+        assert_eq!(board, crate::theme::APPEARANCE_DEFAULT_BOARD);
+        assert_eq!(piece, crate::theme::APPEARANCE_DEFAULT_PIECE);
+
+        app.db.set_setting(profile, "appearance.board", "blue").unwrap();
+        app.db.set_setting(profile, "appearance.piece", "maestro").unwrap();
+        let (board, piece) = load_appearance(&app.db, profile);
+        assert_eq!(board, "blue");
+        assert_eq!(piece, "maestro");
+    }
+
+    #[test]
     fn engine_event_buffers_keep_the_newest_events() {
         let mut app = test_support::test_app();
         app.route = Route::GameCatalog;
@@ -2259,6 +2412,8 @@ pub(crate) mod test_support {
             pieces_custom: None,
             pieces_use_imported: false,
             pieces_revision: 0,
+            board_id: crate::theme::APPEARANCE_DEFAULT_BOARD.into(),
+            piece_id: crate::theme::APPEARANCE_DEFAULT_PIECE.into(),
             accounts_ui: AccountsUi::default(),
             catalog_ui: CatalogUi::default(),
             queue: crate::review::queue::QueueRunner::new(false, 0),

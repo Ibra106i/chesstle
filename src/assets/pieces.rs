@@ -435,7 +435,7 @@ fn render(
     render_piece(svg, size)
 }
 
-fn render_piece(svg: &str, size: u32) -> Option<ColorImage> {
+pub(crate) fn render_piece(svg: &str, size: u32) -> Option<ColorImage> {
     crate::ui_thread_guard!("piece rasterisation (resvg)");
     let options = resvg::usvg::Options::default();
     // `Resolvers::default()` has no font resolver and no external image

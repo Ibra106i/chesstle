@@ -122,6 +122,30 @@ impl Shotter {
         if self.frames_on_route == 1 && route == Route::LiveGame && app.live.is_none() {
             open_with_e4(app);
         }
+        // Capture-only appearance hooks: pick a board/piece and force the
+        // Appearance & sounds drawer open to a tab so it can be shot.
+        if route == Route::LiveGame {
+            if self.frames_on_route == 1 {
+                if let Ok(id) = std::env::var("CT_SHOT_BOARD") {
+                    app.set_appearance_board(&id);
+                }
+                if let Ok(id) = std::env::var("CT_SHOT_PIECE") {
+                    app.set_appearance_piece(&id);
+                }
+            }
+            if let Ok(tab) = std::env::var("CT_SHOT_APPEARANCE") {
+                let index: usize = match tab.as_str() {
+                    "boards" | "0" => 0,
+                    "pieces" | "1" => 1,
+                    "sound" | "2" => 2,
+                    _ => 3,
+                };
+                ctx.data_mut(|d| {
+                    d.insert_temp(egui::Id::unique("live-appearance-open"), true);
+                    d.insert_temp(egui::Id::unique("live-appearance-tab"), index);
+                });
+            }
+        }
         // `CT_SHOT_ACCOUNT_TEXT=erik` fills the link-a-username box so the
         // typed state of the shared text field can be checked visually.
         if route == Route::Accounts

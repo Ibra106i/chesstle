@@ -42,6 +42,10 @@ pub const NAMES: &[&str] = &[
     "step-forward",
     "skip-forward",
     "more",
+    "flag",
+    "draw",
+    "download",
+    "cog",
 ];
 
 const SOURCES: &[(&str, &str)] = &[
@@ -143,6 +147,10 @@ const SOURCES: &[(&str, &str)] = &[
         include_str!("../../assets/icons/skip-forward.svg"),
     ),
     ("more", include_str!("../../assets/icons/more.svg")),
+    ("flag", include_str!("../../assets/icons/flag.svg")),
+    ("draw", include_str!("../../assets/icons/draw.svg")),
+    ("download", include_str!("../../assets/icons/download.svg")),
+    ("cog", include_str!("../../assets/icons/cog.svg")),
 ];
 
 fn source(name: &str) -> Option<&'static str> {

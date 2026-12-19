@@ -2853,7 +2853,7 @@ fn saved_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme) {
 
 /// Start a clean game and tell the engine to drop its transposition table, so
 /// a new game never inherits search state from the last one.
-fn reset_game(app: &mut App) {
+pub(crate) fn reset_game(app: &mut App) {
     for role in [EngineRole::Opponent, EngineRole::Coach] {
         app.engine.stop(role);
         app.engine.new_game(role);

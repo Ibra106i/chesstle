@@ -1,4 +1,5 @@
 pub mod accounts;
+pub mod appearance;
 pub mod bot_builder;
 pub mod calibration;
 pub mod catalog;
