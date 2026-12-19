@@ -1032,7 +1032,6 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, wood: bool) {
             }
             GameCommand::Draw => offer_draw(app),
             GameCommand::Takeback => take_back(app),
-            GameCommand::ReviewGame(id) => open_game_review(app, ui.ctx(), id),
         }
     }
 
@@ -1060,6 +1059,121 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, wood: bool) {
 
     autosave_if_finished(app);
     pump_live_io(app);
+    result_screen(app, ui, &theme);
+}
+
+/// The outcome from the player's point of view.
+fn result_outcome(state: &LiveGameState) -> &'static str {
+    match state.result() {
+        "1-0" if state.player_colour == Color::White => "You win",
+        "1-0" => "You lose",
+        "0-1" if state.player_colour == Color::Black => "You win",
+        "0-1" => "You lose",
+        "1/2-1/2" => "Draw",
+        _ => "Game over",
+    }
+}
+
+/// Why the game ended, in one short line.
+fn result_reason(state: &LiveGameState) -> String {
+    if let Some(end) = state.session {
+        return match end {
+            SessionEnd::Resigned(colour) => format!("{} resigned", colour_name(colour)),
+            SessionEnd::Timeout(colour) => format!("{} lost on time", colour_name(colour)),
+            SessionEnd::DrawAgreed => "Draw agreed".into(),
+        };
+    }
+    match state.game.end() {
+        Some(chess_core::GameEnd::Checkmate { winner }) => {
+            format!("{} wins by checkmate", colour_name(winner))
+        }
+        Some(chess_core::GameEnd::Stalemate) => "Draw by stalemate".into(),
+        Some(chess_core::GameEnd::InsufficientMaterial) => {
+            "Draw by insufficient material".into()
+        }
+        Some(chess_core::GameEnd::ThreefoldRepetition) => "Draw by repetition".into(),
+        Some(chess_core::GameEnd::FiftyMoveRule) => "Draw by the fifty-move rule".into(),
+        None => "Game over".into(),
+    }
+}
+
+/// Minimal result screen shown once a game has ended: outcome, reason, and
+/// the two follow-up actions. Review only starts when the button is pressed.
+fn result_screen(app: &mut App, ui: &egui::Ui, theme: &crate::theme::Theme) {
+    let Some(state) = app.live.as_ref() else {
+        return;
+    };
+    if !state.finished() {
+        return;
+    }
+    let outcome = result_outcome(state);
+    let reason = result_reason(state);
+    let token = state.result();
+    let saved = state.saved_id;
+    let saving = state.save_job.is_some();
+    let mode = state.mode;
+    let mut review = None;
+    let mut new_game = false;
+
+    egui::Window::new("result-screen")
+        .id(egui::Id::unique("live-result-screen"))
+        .title_bar(false)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .frame(
+            egui::Frame::NONE
+                .fill(theme.surface.c())
+                .stroke(egui::Stroke::new(1.0, theme.border.c()))
+                .corner_radius(egui::CornerRadius::same(theme.radius.min(20.0) as u8))
+                .inner_margin(egui::Margin::same(20)),
+        )
+        .show(ui.ctx(), |ui| {
+            ui.set_width(300.0);
+            widgets::section_label(ui, theme, "Game over");
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(outcome)
+                    .font(fonts::heading(22.0))
+                    .color(theme.text.c()),
+            );
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new(reason)
+                    .font(egui::FontId::proportional(12.5))
+                    .color(theme.text_dim.c()),
+            );
+            ui.label(
+                RichText::new(token)
+                    .font(fonts::mono(11.0))
+                    .color(theme.text_dim.c()),
+            );
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                match saved.filter(|_| !saving) {
+                    Some(id) => {
+                        if widgets::button(ui, theme, "Review game", ButtonKind::Primary).clicked()
+                        {
+                            review = Some(id);
+                        }
+                    }
+                    None => {
+                        let _ = widgets::disabled_button(ui, theme, "Review game");
+                    }
+                }
+                if widgets::button(ui, theme, "New game", ButtonKind::Secondary).clicked() {
+                    new_game = true;
+                }
+            });
+        });
+
+    if let Some(id) = review {
+        open_game_review(app, ui.ctx(), id);
+    }
+    if new_game {
+        let bot = app.opponent.clone();
+        app.open_game_setup_mode(bot, mode, ui.ctx());
+    }
 }
 
 /// What the game card asked the caller to do after its buttons are drawn.
@@ -1067,7 +1181,6 @@ enum GameCommand {
     Resign,
     Draw,
     Takeback,
-    ReviewGame(i64),
 }
 
 /// Open a finished bot game in Game Review. Nothing in a bot game runs review
@@ -1813,7 +1926,6 @@ fn game_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme) -> O
         can_hint,
         hint_pending,
         hint_shown,
-        live_review,
         draw_pending,
         draw_cooldown,
     ) = {
@@ -1836,7 +1948,6 @@ fn game_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme) -> O
             state.can_hint(),
             state.hint_pending.is_some(),
             state.hint_arrow.is_some(),
-            state.live_review(),
             state.draw_pending.is_some(),
             state.draw_cooldown,
         )
@@ -1846,7 +1957,6 @@ fn game_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme) -> O
     let mut confirm_resign = confirm;
     let mut resign_now = false;
     let mut hint_now = false;
-    let mut review_game = None;
 
     widgets::card(ui, theme, 14.0, |ui| {
         ui.horizontal(|ui| {
@@ -1891,22 +2001,6 @@ fn game_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme) -> O
                     .font(fonts::mono(11.0))
                     .color(theme.text_dim.c()),
             );
-        }
-        // A finished bot game offers its review here, after the game only.
-        // Coach games already had live review, and no review runs during a
-        // bot game.
-        if finished && !live_review {
-            ui.add_space(8.0);
-            match saved {
-                Some(id) if !saving => {
-                    if widgets::button(ui, theme, "Review game", ButtonKind::Primary).clicked() {
-                        review_game = Some(id);
-                    }
-                }
-                _ => {
-                    let _ = widgets::disabled_button(ui, theme, "Review game");
-                }
-            }
         }
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
@@ -1969,9 +2063,6 @@ fn game_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme) -> O
     }
     if hint_now {
         request_hint(app);
-    }
-    if let Some(id) = review_game {
-        command = Some(GameCommand::ReviewGame(id));
     }
     command
 }
@@ -4317,6 +4408,35 @@ mod tests {
         assert_eq!(state.game.end(), Some(GameEnd::FiftyMoveRule));
         assert!(state.finished());
         assert_eq!(state.result(), "1/2-1/2");
+    }
+
+    #[test]
+    fn result_outcome_and_reason_cover_session_and_rules_endings() {
+        use chess_core::GameEnd;
+        let mut state = LiveGameState::new();
+        state.session = Some(SessionEnd::Resigned(Color::White));
+        assert_eq!(result_outcome(&state), "You lose");
+        assert_eq!(result_reason(&state), "White resigned");
+
+        let mut state = LiveGameState::new();
+        state.session = Some(SessionEnd::DrawAgreed);
+        assert_eq!(result_outcome(&state), "Draw");
+        assert_eq!(result_reason(&state), "Draw agreed");
+
+        let mut state = LiveGameState::new();
+        state.game = Game::from_fen("7k/6Q1/6K1/8/8/8/8/8 b - - 0 1").unwrap();
+        assert_eq!(state.game.end(), Some(GameEnd::Checkmate { winner: Color::White }));
+        assert_eq!(result_outcome(&state), "You win");
+        assert_eq!(result_reason(&state), "White wins by checkmate");
+
+        let mut state = LiveGameState::new();
+        for mv in [
+            "g1f3", "g8f6", "f3g1", "f6g8", "g1f3", "g8f6", "f3g1", "f6g8",
+        ] {
+            state.game.play_uci(mv).unwrap();
+        }
+        assert_eq!(result_outcome(&state), "Draw");
+        assert_eq!(result_reason(&state), "Draw by repetition");
     }
 
     #[test]
