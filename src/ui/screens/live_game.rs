@@ -1812,27 +1812,30 @@ fn game_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme) -> O
             {
                 command = Some(GameCommand::Draw);
             }
-            if !finished {
-                if confirm_resign {
-                    if widgets::button(ui, theme, "Resign now", ButtonKind::Danger).clicked() {
-                        resign_now = true;
-                        confirm_resign = false;
-                    }
-                    if widgets::button(ui, theme, "Keep playing", ButtonKind::Ghost).clicked() {
-                        confirm_resign = false;
-                    }
-                } else if widgets::button(ui, theme, "Resign", ButtonKind::Secondary).clicked() {
-                    confirm_resign = true;
-                }
+            if !finished && !confirm_resign
+                && widgets::button(ui, theme, "Resign", ButtonKind::Secondary).clicked()
+            {
+                confirm_resign = true;
             }
         });
+        // Resign asks first, so a misclick cannot end the game.
         if confirm_resign && !finished {
-            ui.add_space(4.0);
+            ui.add_space(6.0);
             ui.label(
-                RichText::new("Resigning ends the game immediately. There is no undo.")
-                    .font(egui::FontId::proportional(11.0))
-                    .color(theme.bad.c()),
+                RichText::new("Resign this game?")
+                    .font(fonts::heading(12.5))
+                    .color(theme.text.c()),
             );
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                if widgets::button(ui, theme, "Confirm", ButtonKind::Danger).clicked() {
+                    resign_now = true;
+                    confirm_resign = false;
+                }
+                if widgets::button(ui, theme, "Cancel", ButtonKind::Ghost).clicked() {
+                    confirm_resign = false;
+                }
+            });
         }
     });
 
