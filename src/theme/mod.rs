@@ -112,6 +112,67 @@ pub const DRAWER_CLOSE_S: f32 = 0.14;
 /// for, so the page header is never covered.
 pub const DRAWER_CONTENT_GAP: f32 = 20.0;
 
+/// Live game layout: board-dominant column with 48 px player strips above and
+/// below, 12 px gaps, 24 px between column and side panel, and a flexible side
+/// panel sized at 28% of the window clamped to 320–460 px.
+pub const LIVE_MARGIN_Y: f32 = 12.0;
+pub const LIVE_GAP: f32 = 24.0;
+pub const LIVE_STRIP_H: f32 = 48.0;
+pub const LIVE_STRIP_GAP: f32 = 12.0;
+pub const LIVE_PANEL_PCT: f32 = 28.0;
+pub const LIVE_PANEL_MIN: f32 = 320.0;
+pub const LIVE_PANEL_MAX: f32 = 460.0;
+pub const LIVE_PANEL_COLLAPSED: f32 = 56.0;
+pub const LIVE_BOARD_STEP: f32 = 8.0;
+pub const LIVE_AVATAR_PX: f32 = 36.0;
+pub const LIVE_CLOCK_W: f32 = 104.0;
+pub const LIVE_CLOCK_FONT: f32 = 23.0;
+pub const LIVE_COORD_FONT: f32 = 11.5;
+pub const LIVE_PANEL_PAD: f32 = 16.0;
+pub const LIVE_ACTION_ROW_H: f32 = 44.0;
+pub const LIVE_STATUS_H: f32 = 30.0;
+pub const LIVE_MOVE_ROW_H: f32 = 26.0;
+/// Default sound level (40%) and the longest allowed sound duration.
+pub const SOUND_DEFAULT_VOLUME: f32 = 0.4;
+pub const SOUND_MAX_MS: u32 = 250;
+/// Appearance list row height (56–64 px) and preview tile.
+pub const APPEARANCE_ROW_H: f32 = 60.0;
+pub const APPEARANCE_TILE: f32 = 44.0;
+pub const APPEARANCE_DRAWER_W: f32 = 360.0;
+/// Sentinel board id for the monochrome theme's own square colours.
+pub const APPEARANCE_DEFAULT_BOARD: &str = "mono";
+/// Piece set id that uses the bundled/imported artwork.
+pub const APPEARANCE_DEFAULT_PIECE: &str = "cburnett";
+
+/// Side panel width: 28% of the window clamped to 320–460 px.
+pub fn live_panel_width(window_w: f32) -> f32 {
+    (window_w * LIVE_PANEL_PCT / 100.0).clamp(LIVE_PANEL_MIN, LIVE_PANEL_MAX)
+}
+
+/// Resolve the live-game geometry for a window. The board is sized from the
+/// height first; if the full side panel would make the board smaller than
+/// that, the panel collapses to icons so the board keeps its full size. Only
+/// when even an icon panel cannot fit does the board shrink.
+/// Returns `(board_side, panel_width, panel_collapsed)`.
+pub fn live_layout(window_w: f32, window_h: f32) -> (f32, f32, bool) {
+    let vertical = (window_h
+        - 2.0 * LIVE_STRIP_H
+        - 2.0 * LIVE_STRIP_GAP
+        - 2.0 * LIVE_MARGIN_Y)
+        .max(0.0);
+    let target = (vertical / LIVE_BOARD_STEP).floor() * LIVE_BOARD_STEP;
+    let panel = live_panel_width(window_w);
+    let room_full = window_w - RAIL_SLOT_W - panel - 2.0 * LIVE_GAP;
+    if room_full >= target {
+        return (target, panel, false);
+    }
+    let room_collapsed =
+        window_w - RAIL_SLOT_W - LIVE_PANEL_COLLAPSED - 2.0 * LIVE_GAP;
+    let board = room_collapsed.min(target).max(0.0);
+    let board = (board / LIVE_BOARD_STEP).floor() * LIVE_BOARD_STEP;
+    (board, LIVE_PANEL_COLLAPSED, true)
+}
+
 /// The one and only Chesstle theme.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
@@ -478,6 +539,41 @@ mod tests {
         let t = super::Theme::mono();
         assert_eq!(t.accent.c(), egui::Color32::from_rgb(0xE6, 0xE6, 0xE6));
         assert_eq!(t.on_accent(), egui::Color32::from_rgb(0x11, 0x11, 0x11));
+    }
+
+    #[test]
+    fn live_layout_keeps_boards_large_at_reference_sizes() {
+        // 1818x1075: height-first board rounded down to 8 px, full 460 panel.
+        let (board, panel, collapsed) = super::live_layout(1818.0, 1075.0);
+        assert_eq!(board % 8.0, 0.0);
+        assert!(board >= 880.0, "board {board} must be at least 880 px");
+        assert_eq!(panel, super::LIVE_PANEL_MAX);
+        assert!(!collapsed);
+
+        // 1366x768: board stays at least 600 px with the full panel visible.
+        let (board, panel, collapsed) = super::live_layout(1366.0, 768.0);
+        assert_eq!(board % 8.0, 0.0);
+        assert!(board >= 600.0, "board {board} must be at least 600 px");
+        assert!((320.0..=460.0).contains(&panel));
+        assert!(!collapsed);
+    }
+
+    #[test]
+    fn live_layout_collapses_panel_before_shrinking_the_board() {
+        // 1350x1075: full panel would shrink the 928 px board, so the panel
+        // collapses to an icon strip and the board keeps its full height.
+        let (board, panel, collapsed) = super::live_layout(1350.0, 1075.0);
+        assert_eq!(board, 928.0);
+        assert_eq!(panel, super::LIVE_PANEL_COLLAPSED);
+        assert!(collapsed);
+
+        // 1000x1075: even the icon panel cannot fit the full board, so only
+        // then does the board shrink, still rounded to a multiple of 8 px.
+        let (board, panel, collapsed) = super::live_layout(1000.0, 1075.0);
+        assert!(board < 928.0);
+        assert_eq!(board % 8.0, 0.0);
+        assert_eq!(panel, super::LIVE_PANEL_COLLAPSED);
+        assert!(collapsed);
     }
 
     #[test]
