@@ -247,7 +247,7 @@ struct Actions {
 
 pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     let _span = tracing::trace_span!("catalog_draw").entered();
-    let theme = app.theme().clone().with_board_skin(app.board_skin);
+    let theme = app.theme().clone();
     let profile = app.active_profile;
     let locale = app.locale;
     let mut state = std::mem::take(&mut app.catalog_ui);
@@ -889,7 +889,7 @@ fn queue_selected_button(ui: &mut Ui, theme: &Theme, enabled: bool, label: &str)
             if enabled {
                 theme.accent.with_alpha(140)
             } else {
-                theme.glass_border.c()
+                theme.border.c()
             },
         ),
         egui::StrokeKind::Inside,
@@ -1472,7 +1472,7 @@ fn draw_grid(ui: &mut Ui, theme: &Theme, state: &mut CatalogUi, actions: &mut Ac
 fn paint_row_card(painter: &egui::Painter, theme: &Theme, rect: Rect, hovered: bool) {
     let radius = theme.radius.clamp(0.0, 8.0) as u8;
     let cr = CornerRadius::same(radius);
-    painter.rect_filled(rect, cr, widgets::glass_fill(theme));
+    painter.rect_filled(rect, cr, widgets::panel_fill(theme));
     if hovered {
         painter.rect_filled(rect, cr, theme.accent.with_alpha(10));
     }
@@ -1484,7 +1484,7 @@ fn paint_row_card(painter: &egui::Painter, theme: &Theme, rect: Rect, hovered: b
             if hovered {
                 theme.accent.with_alpha(110)
             } else {
-                theme.glass_border.c()
+                theme.border.c()
             },
         ),
         egui::StrokeKind::Inside,
@@ -1516,7 +1516,7 @@ fn player_line(ui: &mut Ui, theme: &Theme, row: &CatalogRow, colour: PieceColour
         ui.painter().rect_stroke(
             sq,
             CornerRadius::same(2),
-            Stroke::new(1.0, theme.glass_border.c()),
+            Stroke::new(1.0, theme.border.c()),
             egui::StrokeKind::Inside,
         );
 
@@ -1526,7 +1526,7 @@ fn player_line(ui: &mut Ui, theme: &Theme, row: &CatalogRow, colour: PieceColour
         ui.painter().circle_stroke(
             avatar.center(),
             11.0,
-            Stroke::new(1.0, theme.glass_border.c()),
+            Stroke::new(1.0, theme.border.c()),
         );
         let initial: String = name
             .chars()

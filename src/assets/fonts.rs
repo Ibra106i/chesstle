@@ -1,5 +1,6 @@
-//! Font loading. Inter for interface text, JetBrains Mono for evaluations,
-//! clocks and move lists. Both are bundled OFL-licensed families.
+//! Font loading. One family (Inter) in two weights: Regular for body text and
+//! SemiBold for headings and emphasis. Evaluations, clocks and move lists use
+//! the same family so the interface has a single typographic voice.
 
 use std::sync::Arc;
 
@@ -20,20 +21,8 @@ pub fn install(ctx: &egui::Context) {
         include_bytes!("../../assets/fonts/Inter-Regular.ttf"),
     );
     add(
-        "inter-medium",
-        include_bytes!("../../assets/fonts/Inter-Medium.ttf"),
-    );
-    add(
         "inter-semibold",
         include_bytes!("../../assets/fonts/Inter-SemiBold.ttf"),
-    );
-    add(
-        "mono",
-        include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf"),
-    );
-    add(
-        "mono-medium",
-        include_bytes!("../../assets/fonts/JetBrainsMono-Medium.ttf"),
     );
 
     // Prepend our families but keep egui's emoji/symbol fallbacks behind them.
@@ -43,12 +32,12 @@ pub fn install(ctx: &egui::Context) {
         }
     };
     let prop = fonts.families.entry(FontFamily::Proportional).or_default();
-    with_prefix(prop, &["inter", "inter-medium", "inter-semibold"]);
+    with_prefix(prop, &["inter", "inter-semibold"]);
 
     let mono = fonts.families.entry(FontFamily::Monospace).or_default();
-    with_prefix(mono, &["mono", "mono-medium"]);
+    with_prefix(mono, &["inter", "inter-semibold"]);
 
-    let mut heading = vec!["inter-semibold".to_owned(), "inter-medium".to_owned()];
+    let mut heading = vec!["inter-semibold".to_owned()];
     // Reuse the proportional fallbacks so missing glyphs still resolve.
     heading.extend(
         fonts

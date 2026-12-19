@@ -15,7 +15,7 @@ use crate::import::worker::SyncJob;
 use crate::perf::Monitor;
 use crate::session::{ColourChoice, Handicap, TimeControl};
 use crate::sound::{SoundConfig, SoundPlayer};
-use crate::theme::{BoardSkin, ThemeStore};
+use crate::theme::Theme;
 use crate::ui::screens::accounts::AccountsUi;
 use crate::ui::screens::catalog::CatalogUi;
 use crate::ui::screens::live_game::{LiveGameState, LiveStart};
@@ -340,8 +340,6 @@ pub struct ProfileSwitchData {
     pub locale: crate::locale::Locale,
     pub perf: PerfConfig,
     pub bot_think_delay: crate::engine::ThinkDelay,
-    pub themes: ThemeStore,
-    pub board_skin: BoardSkin,
     pub sound: crate::sound::SoundConfig,
     pub pieces_custom: Option<crate::assets::pieces::PieceSources>,
     pub pieces_use_imported: bool,
@@ -397,7 +395,8 @@ pub struct App {
     pub route: Route,
     /// Interface locale: British or American English spelling.
     pub locale: crate::locale::Locale,
-    pub themes: ThemeStore,
+    /// The single monochrome theme.
+    pub theme: Theme,
     pub perf: PerfConfig,
     /// Artificial pause before the bot searches: Off / Natural / Slow.
     pub bot_think_delay: crate::engine::ThinkDelay,
@@ -430,8 +429,6 @@ pub struct App {
     pub builder: Option<crate::ui::screens::bot_builder::BuilderState>,
     /// The new-game sheet, when it is open.
     pub setup: Option<GameSetup>,
-    /// Board palette layered over the active theme.
-    pub board_skin: BoardSkin,
     /// Real audio output through the system player.
     pub sound: SoundPlayer,
     /// An imported piece set, or `None` for the embedded Cburnett artwork.
@@ -538,7 +535,6 @@ pub struct App {
     pub key_repeat: crate::shortcuts::RepeatState,
     /// Wheel delta accumulated while the pointer is over the active board.
     pub wheel_accum: f32,
-    editor: Option<crate::ui::screens::theme_editor::EditorState>,
     shot: Option<shot::Shotter>,
 }
 
@@ -585,15 +581,9 @@ impl App {
         }
 
         let locale = crate::locale::load(&db, active_profile);
-        let themes = load_themes(&db, active_profile);
+        let theme = Theme::mono();
         let perf = PerfConfig::from_settings(&db, active_profile);
         let bot_think_delay = load_think_delay(&db, active_profile);
-        let board_skin = db
-            .get_setting(active_profile, "board.skin")
-            .ok()
-            .flatten()
-            .and_then(|v| BoardSkin::from_key(&v))
-            .unwrap_or(BoardSkin::Theme);
         let sound = SoundPlayer::new(SoundConfig::load(&db, active_profile));
         let pieces_custom = load_piece_set(&db, active_profile);
         let pieces_use_imported = db
@@ -616,7 +606,7 @@ impl App {
             delete_confirm: None,
             route,
             locale,
-            themes,
+            theme,
             perf,
             bot_think_delay,
             monitor: Monitor::start(),
@@ -632,7 +622,6 @@ impl App {
             calibration: None,
             builder: None,
             setup: None,
-            board_skin,
             sound,
             pieces_custom,
             pieces_use_imported,
@@ -683,7 +672,6 @@ impl App {
             perf_tracker: crate::perf::Tracker::new(),
             key_repeat: crate::shortcuts::RepeatState::default(),
             wheel_accum: 0.0,
-            editor: None,
             shot: shot::Shotter::from_env(),
         };
         // A sync or a review that was mid-flight when the app last closed left
@@ -696,12 +684,12 @@ impl App {
         if let Err(e) = app.db.reset_running_queue(active_profile) {
             warn!("could not reset an interrupted review queue: {e}");
         }
-        app.themes.apply(egui_ctx);
+        app.theme.apply(egui_ctx);
         Ok(app)
     }
 
-    pub fn theme(&self) -> &crate::theme::Theme {
-        self.themes.current()
+    pub fn theme(&self) -> &Theme {
+        &self.theme
     }
 
     /// Artwork sources for board widgets: imported when selected and present,
@@ -867,15 +855,6 @@ impl App {
     pub fn persist_sound(&mut self, config: SoundConfig) {
         let profile = self.active_profile;
         self.spawn_db_bg(move |db| config.save(db, profile));
-    }
-
-    /// Persist the whole theme store without blocking the interface thread.
-    pub fn persist_theme_async(&mut self) {
-        let profile = self.active_profile;
-        let store = self.themes.clone();
-        self.spawn_db_bg(move |db| {
-            persist_theme(db, profile, &store);
-        });
     }
 
     /// Pump the new-game setup load once per frame.
@@ -1420,13 +1399,11 @@ impl App {
         self.locale = data.locale;
         self.perf = data.perf;
         self.bot_think_delay = data.bot_think_delay;
-        self.themes = data.themes;
-        self.board_skin = data.board_skin;
         self.sound = SoundPlayer::new(data.sound);
         self.pieces_custom = data.pieces_custom;
         self.pieces_use_imported = data.pieces_use_imported;
         self.pieces_revision = self.pieces_revision.wrapping_add(1);
-        self.themes.apply(ctx);
+        self.theme.apply(ctx);
         let binary = data.binary;
         self.engine.restart(
             binary.clone(),
@@ -1870,13 +1847,6 @@ impl App {
         }
     }
 
-    pub fn take_editor_state(&mut self) -> crate::ui::screens::theme_editor::EditorState {
-        self.editor.take().unwrap_or_default()
-    }
-    pub fn store_editor_state(&mut self, state: crate::ui::screens::theme_editor::EditorState) {
-        self.editor = Some(state);
-    }
-
     fn tick_toasts(&mut self) {
         let now = std::time::Instant::now();
         self.toasts
@@ -1893,7 +1863,7 @@ impl App {
         self.perf_tracker.begin_frame();
         let ctx = ui.ctx().clone();
         self.tick_toasts();
-        self.themes.apply(&ctx);
+        self.theme.apply(&ctx);
         if self.shot.is_some()
             && let Some(ppp) = shot::pixels_per_point()
         {
@@ -2042,13 +2012,6 @@ fn prepare_profile_switch(db: &mut Db, id: i64) -> Result<(String, ProfileSwitch
     let locale = crate::locale::load(db, id);
     let perf = PerfConfig::from_settings(db, id);
     let bot_think_delay = load_think_delay(db, id);
-    let themes = load_themes(db, id);
-    let board_skin = db
-        .get_setting(id, "board.skin")
-        .ok()
-        .flatten()
-        .and_then(|v| BoardSkin::from_key(&v))
-        .unwrap_or(BoardSkin::Theme);
     let sound = SoundConfig::load(db, id);
     let pieces_custom = load_piece_set(db, id);
     let pieces_use_imported = db
@@ -2064,8 +2027,6 @@ fn prepare_profile_switch(db: &mut Db, id: i64) -> Result<(String, ProfileSwitch
             locale,
             perf,
             bot_think_delay,
-            themes,
-            board_skin,
             sound,
             pieces_custom,
             pieces_use_imported,
@@ -2087,48 +2048,6 @@ fn load_piece_set(db: &Db, profile: i64) -> Option<crate::assets::pieces::PieceS
             None
         }
     }
-}
-
-fn load_themes(db: &Db, profile: i64) -> ThemeStore {
-    crate::ui_thread_guard!("load_themes (DB and JSON)");
-    let mut store = ThemeStore::new();
-    // User themes (including the Custom 1 and Custom 2 slots) live in blob
-    // settings so they travel with the profile.
-    if let Ok(Some(bytes)) = db.get_bytes(profile, "theme.custom")
-        && let Ok(themes) = serde_json::from_slice::<Vec<crate::theme::Theme>>(&bytes)
-    {
-        let mut saved = themes
-            .into_iter()
-            .filter(|t| t.validate().is_ok() && !t.builtin);
-        // Restore the two editable preset slots by position, then append any
-        // duplicated or imported themes after them.
-        for slot in store.themes.iter_mut().skip(2).take(2) {
-            if let Some(t) = saved.next() {
-                *slot = t;
-            }
-        }
-        store.themes.extend(saved);
-    }
-    if let Ok(Some(idx)) = db.get_setting(profile, "theme.active_index")
-        && let Ok(i) = idx.parse::<usize>()
-    {
-        store.set_active(i);
-    }
-    store
-}
-
-pub fn persist_theme(db: &Db, profile: i64, store: &ThemeStore) {
-    crate::ui_thread_guard!("persist_theme (JSON and DB)");
-    let custom: Vec<_> = store
-        .themes
-        .iter()
-        .filter(|t| !t.builtin)
-        .cloned()
-        .collect();
-    if let Ok(bytes) = serde_json::to_vec(&custom) {
-        let _ = db.set_bytes(profile, "theme.custom", &bytes);
-    }
-    let _ = db.set_setting(profile, "theme.active_index", &store.active.to_string());
 }
 
 /// Launch the engine threads for a performance configuration and describe the
@@ -2288,7 +2207,7 @@ pub(crate) mod test_support {
             delete_confirm: None,
             route: Route::Home,
             locale: crate::locale::Locale::default(),
-            themes: ThemeStore::new(),
+            theme: Theme::mono(),
             perf: PerfConfig::default(),
             bot_think_delay: crate::engine::ThinkDelay::default(),
             monitor: Monitor::start(),
@@ -2304,7 +2223,6 @@ pub(crate) mod test_support {
             calibration: None,
             builder: None,
             setup: None,
-            board_skin: BoardSkin::Theme,
             sound: SoundPlayer::new(SoundConfig::default()),
             pieces_custom: None,
             pieces_use_imported: false,
@@ -2355,7 +2273,6 @@ pub(crate) mod test_support {
             perf_tracker: crate::perf::Tracker::new(),
             key_repeat: crate::shortcuts::RepeatState::default(),
             wheel_accum: 0.0,
-            editor: None,
             shot: None,
         }
     }

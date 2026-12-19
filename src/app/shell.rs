@@ -15,8 +15,8 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     // Paint the window background first: eframe built this frame's root Ui
     // before the theme visuals were applied, so it would otherwise fall back to
     // egui's default dark panel colour.
-    ui.painter()
-        .rect_filled(ui.max_rect(), egui::CornerRadius::ZERO, app.theme().bg.c());
+    app.theme()
+        .paint_background(ui.painter(), ui.max_rect());
 
     crate::shortcuts::handle(app, ui.ctx());
     draw_sidebar(app, ui);
@@ -57,7 +57,7 @@ fn draw_busy(app: &mut App, ctx: &egui::Context) {
         .show(ctx, |ui| {
             egui::Frame::NONE
                 .fill(theme.surface.c())
-                .stroke(Stroke::new(1.0, theme.glass_border.c()))
+                .stroke(Stroke::new(1.0, theme.border.c()))
                 .corner_radius(CornerRadius::same(8))
                 .inner_margin(egui::Margin::symmetric(14, 9))
                 .show(ui, |ui| {
@@ -86,7 +86,7 @@ fn draw_game_setup(app: &mut App, ctx: &egui::Context) {
                 .frame(
                     egui::Frame::NONE
                         .fill(theme.surface.c())
-                        .stroke(Stroke::new(1.0, theme.glass_border.c()))
+                        .stroke(Stroke::new(1.0, theme.border.c()))
                         .corner_radius(CornerRadius::same(8))
                         .inner_margin(egui::Margin::same(18)),
                 )
@@ -114,7 +114,7 @@ fn draw_game_setup(app: &mut App, ctx: &egui::Context) {
         .frame(
             egui::Frame::NONE
                 .fill(theme.surface.c())
-                .stroke(Stroke::new(1.0, theme.glass_border.c()))
+                .stroke(Stroke::new(1.0, theme.border.c()))
                 .corner_radius(CornerRadius::same(8))
                 .inner_margin(egui::Margin::same(18)),
         )
@@ -397,14 +397,14 @@ fn draw_sidebar(app: &mut App, ui: &mut egui::Ui) {
 
             // Active profile card opens the switcher.
             if let Some(p) = app.active_profile().cloned() {
-                let fill = theme.glass_tint.with_alpha(90);
+                let fill = theme.surface_2.with_alpha(90);
                 let (rect, resp) =
                     ui.allocate_exact_size(vec2(ui.available_width(), 52.0), egui::Sense::click());
                 ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
                 ui.painter().rect_stroke(
                     rect,
                     CornerRadius::same(8),
-                    Stroke::new(1.0, theme.glass_border.c()),
+                    Stroke::new(1.0, theme.border.c()),
                     egui::StrokeKind::Inside,
                 );
                 let avatar = egui::Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(36.0, 36.0));
@@ -563,26 +563,6 @@ fn draw_topbar(app: &mut App, ui: &mut egui::Ui) {
                     if widgets::button(ui, &theme, "Shortcuts  ?", ButtonKind::Ghost).clicked() {
                         app.show_shortcuts = !app.show_shortcuts;
                     }
-                    if widgets::button(ui, &theme, "Theme", ButtonKind::Ghost).clicked() {
-                        app.navigate(Route::ThemeEditor, ui.ctx());
-                    }
-                    // Theme quick toggle between the two presets.
-                    let current = app.themes.active;
-                    let label = app.theme().name.clone();
-                    if widgets::button_with_icon(
-                        ui,
-                        &theme,
-                        "route-theme-editor",
-                        &label,
-                        ButtonKind::Secondary,
-                    )
-                    .clicked()
-                    {
-                        let next = (current + 1) % app.themes.themes.len();
-                        app.themes.set_active(next);
-                        app.themes.apply(ui.ctx());
-                        app.persist_theme_async();
-                    }
                 });
             });
         });
@@ -690,7 +670,7 @@ fn draw_profile_menu(app: &mut App, ctx: &egui::Context) {
         .frame(
             egui::Frame::NONE
                 .fill(theme.surface.c())
-                .stroke(Stroke::new(1.0, theme.glass_border.c()))
+                .stroke(Stroke::new(1.0, theme.border.c()))
                 .corner_radius(CornerRadius::same(8))
                 .inner_margin(egui::Margin::same(16)),
         )
@@ -849,7 +829,7 @@ fn route_content(app: &mut App, ui: &mut egui::Ui) {
     match app.route {
         Route::Home => crate::ui::screens::home::draw(app, ui),
         Route::Settings => crate::ui::screens::settings::draw(app, ui),
-        Route::ThemeEditor => crate::ui::screens::theme_editor::draw(app, ui),
+        Route::ThemeEditor => crate::ui::screens::settings::draw(app, ui),
         Route::LearnHome => crate::ui::screens::learn::draw(app, ui),
         Route::LessonPlayer => crate::ui::screens::lesson::draw(app, ui),
         Route::CourseCreator => crate::ui::screens::creator::draw(app, ui),

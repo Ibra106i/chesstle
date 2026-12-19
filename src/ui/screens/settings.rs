@@ -1048,32 +1048,19 @@ fn appearance(app: &mut App, ui: &mut egui::Ui) {
     let theme = app.theme().clone();
     let locale = app.locale;
     widgets::card(ui, &theme, 20.0, |ui| {
-        widgets::section_label(ui, &theme, "Theme preset");
-        ui.add_space(10.0);
-        let names: Vec<String> = app.themes.themes.iter().map(|t| t.name.clone()).collect();
-        let mut active = app.themes.active;
-        let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
-        if widgets::segmented(
-            ui,
-            &theme,
-            egui::Id::unique("theme-preset"),
-            &refs,
-            &mut active,
-        ) {
-            app.themes.set_active(active);
-            app.themes.apply(ui.ctx());
-            app.persist_theme_async();
-        }
-        ui.add_space(12.0);
+        widgets::section_label(ui, &theme, "Theme");
+        ui.add_space(6.0);
         ui.label(
-            RichText::new("Royal Black is the default. Wood and the Custom 1 and Custom 2 slots share the same gameplay implementation with different tokens.")
+            RichText::new("Monochrome")
+                .font(fonts::heading(13.5))
+                .color(theme.text.c()),
+        );
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new("Chesstle uses one quiet monochrome theme: dark grey surfaces, soft white for active controls and a muted grey board. Custom themes and presets are no longer used.")
                 .font(FontId::proportional(11.5))
                 .color(theme.text_dim.c()),
         );
-        ui.add_space(12.0);
-        if widgets::button(ui, &theme, "Open theme editor", ButtonKind::Primary).clicked() {
-            app.navigate(Route::ThemeEditor, ui.ctx());
-        }
     });
 
     ui.add_space(widgets::GAP);
@@ -1081,31 +1068,10 @@ fn appearance(app: &mut App, ui: &mut egui::Ui) {
     widgets::card(ui, &theme, 20.0, |ui| {
         widgets::section_label(ui, &theme, locale.pick("Board colours", "Board colors"));
         ui.add_space(6.0);
-        let mut index = crate::theme::BoardSkin::ALL
-            .iter()
-            .position(|s| *s == app.board_skin)
-            .unwrap_or(0);
-        let labels: Vec<&str> = crate::theme::BoardSkin::ALL
-            .iter()
-            .map(|s| s.label())
-            .collect();
-        if widgets::segmented(
-            ui,
-            &theme,
-            egui::Id::unique("board-skin"),
-            &labels,
-            &mut index,
-        ) {
-            app.board_skin = crate::theme::BoardSkin::ALL[index];
-            app.persist_setting(app.active_profile, "board.skin", app.board_skin.key());
-        }
-        ui.add_space(6.0);
-        // The two square colours the active skin produces, drawn from the same
-        // tokens the board uses.
-        let skin = theme.clone().with_board_skin(app.board_skin);
+        // The two square colours the board uses, drawn from the same tokens.
         let (r, _) = ui.allocate_exact_size(vec2(120.0, 48.0), egui::Sense::hover());
         let half = r.width() / 2.0;
-        for (i, c) in [skin.board_light.c(), skin.board_dark.c()]
+        for (i, c) in [theme.board_light.c(), theme.board_dark.c()]
             .iter()
             .enumerate()
         {
@@ -1118,12 +1084,12 @@ fn appearance(app: &mut App, ui: &mut egui::Ui) {
                 *c,
             );
         }
+        ui.add_space(4.0);
         ui.label(
             RichText::new(format!(
-                "{} · light {} · dark {}",
-                app.board_skin.label(),
-                skin.board_light.to_hex(),
-                skin.board_dark.to_hex()
+                "Muted grey · light {} · dark {}",
+                theme.board_light.to_hex(),
+                theme.board_dark.to_hex()
             ))
             .font(fonts::mono(10.5))
             .color(theme.text_dim.c()),

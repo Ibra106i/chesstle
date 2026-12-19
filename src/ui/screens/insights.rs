@@ -1163,7 +1163,7 @@ fn line_chart(
     ui.painter().rect_stroke(
         plot,
         cr,
-        Stroke::new(1.0, theme.glass_border.c()),
+        Stroke::new(1.0, theme.border.c()),
         egui::StrokeKind::Inside,
     );
 
@@ -1215,7 +1215,7 @@ fn line_chart(
         let y = plot.bottom() - plot.height() * t as f32;
         ui.painter().line_segment(
             [pos2(plot.left(), y), pos2(plot.right(), y)],
-            Stroke::new(1.0, theme.glass_border.c()),
+            Stroke::new(1.0, theme.border.c()),
         );
         let value = y_min + y_span * t;
         ui.painter().text(

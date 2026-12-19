@@ -14,6 +14,5 @@ pub mod pathway;
 pub mod puzzles;
 pub mod queue;
 pub mod settings;
-pub mod theme_editor;
 pub mod training;
 pub mod vision;

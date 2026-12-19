@@ -774,7 +774,7 @@ fn details(
                     ui.painter().rect_stroke(
                         rect,
                         cr,
-                        egui::Stroke::new(1.0, theme.glass_border.c()),
+                        egui::Stroke::new(1.0, theme.border.c()),
                         egui::StrokeKind::Inside,
                     );
                     let mark: String = state

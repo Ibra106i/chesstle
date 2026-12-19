@@ -200,17 +200,17 @@ pub fn draw_overlay(ctx: &egui::Context, tracker: &mut Tracker) {
         .interactable(false)
         .show(ctx, |ui| {
             egui::Frame::NONE
-                .fill(egui::Color32::from_rgba_unmultiplied(8, 8, 10, 220))
+                .fill(egui::Color32::from_rgba_unmultiplied(11, 11, 12, 232))
                 .stroke(egui::Stroke::new(
                     1.0,
-                    egui::Color32::from_rgb(212, 175, 55),
+                    egui::Color32::from_rgb(50, 52, 58),
                 ))
                 .corner_radius(egui::CornerRadius::same(6))
                 .inner_margin(egui::Margin::same(8))
                 .show(ui, |ui| {
                     let font = egui::FontId::monospace(10.5);
-                    let text = egui::Color32::from_rgb(240, 230, 200);
-                    let dim = egui::Color32::from_rgb(170, 165, 150);
+                    let text = egui::Color32::from_rgb(232, 232, 232);
+                    let dim = egui::Color32::from_rgb(152, 152, 152);
                     ui.label(
                         egui::RichText::new(format!(
                             "F3 PERF  {:.0} fps · frame {:.2} ms (ui {:.2})",

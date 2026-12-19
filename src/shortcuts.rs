@@ -1314,7 +1314,7 @@ pub fn draw_sheet(app: &mut App, ctx: &Context) {
         .frame(
             egui::Frame::NONE
                 .fill(theme.surface.c())
-                .stroke(Stroke::new(1.0, theme.glass_border.c()))
+                .stroke(Stroke::new(1.0, theme.border.c()))
                 .corner_radius(CornerRadius::same(8))
                 .inner_margin(egui::Margin::same(18)),
         )

@@ -1793,7 +1793,7 @@ impl EndgamesUi {
 
 /// Screen entry point.
 pub fn draw(app: &mut App, ui: &mut egui::Ui) {
-    let theme = app.theme().clone().with_board_skin(app.board_skin);
+    let theme = app.theme().clone();
     let profile_name = app
         .profiles
         .iter()

@@ -1,9 +1,8 @@
-//! Shared liquid-glass components.
+//! Shared flat monochrome components.
 //!
-//! Surfaces are flat translucent fills with a hairline inner border. There are
-//! no gradients, glows or sheen bands: depth comes from a one-step surface
-//! tint and a 1 px border, which keeps the frame budget low and the look
-//! restrained.
+//! Surfaces are flat dark-grey fills with a hairline border and a thin corner
+//! radius. There are no gradients, glows, shadows or glass effects: depth comes
+//! from the surface steps and a 1 px border.
 
 use egui::{
     Align2, Color32, CornerRadius, FontId, Response, RichText, Sense, Stroke, Ui, pos2, vec2,
@@ -16,9 +15,9 @@ pub const GAP: f32 = 12.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ButtonKind {
-    /// Accent fill. One per screen region at most.
+    /// Soft-white fill with dark text. One per screen region at most.
     Primary,
-    /// Glass fill with gold hairline.
+    /// Flat dark-grey fill with a hairline border.
     Secondary,
     /// Transparent until hovered.
     Ghost,
@@ -26,18 +25,9 @@ pub enum ButtonKind {
     Danger,
 }
 
-/// The restrained glass surface colour for a theme: a flat translucent tint
-/// with a 1 px border. Even at full `glass_strength` the alpha stays light
-/// enough that the page background remains the dominant surface.
-pub fn glass_fill(theme: &Theme) -> Color32 {
-    let s = theme.glass_strength.clamp(0.0, 1.0);
-    let base = theme.glass_tint.c();
-    let alpha = (86.0 + 64.0 * s) as u8;
-    let_rgba(base, alpha)
-}
-
-fn let_rgba(c: Color32, a: u8) -> Color32 {
-    Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a)
+/// Flat card/panel surface colour: the first raised dark-grey step.
+pub fn panel_fill(theme: &Theme) -> Color32 {
+    theme.surface.c()
 }
 
 pub fn card<R>(ui: &mut Ui, theme: &Theme, padding: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
@@ -54,8 +44,8 @@ pub fn card_sized<R>(
     let _span = tracing::trace_span!("glass_card").entered();
     let radius = theme.radius.clamp(0.0, 8.0);
     let frame = egui::Frame::NONE
-        .fill(glass_fill(theme))
-        .stroke(Stroke::new(1.0, theme.glass_border.c()))
+        .fill(panel_fill(theme))
+        .stroke(Stroke::new(1.0, theme.border.c()))
         .corner_radius(CornerRadius::same(radius as u8))
         .inner_margin(egui::Margin::same(padding as i8))
         .outer_margin(egui::Margin::same(0));
@@ -75,7 +65,7 @@ pub fn card_sized<R>(
 fn button_text_colour(theme: &Theme, kind: ButtonKind) -> Color32 {
     match kind {
         ButtonKind::Primary => theme.on_accent(),
-        ButtonKind::Secondary => theme.accent.c(),
+        ButtonKind::Secondary => theme.text.c(),
         ButtonKind::Ghost => theme.text_dim.c(),
         ButtonKind::Danger => theme.bad.c(),
     }
@@ -134,32 +124,32 @@ fn button_frame_state(
         ButtonKind::Primary => {
             let fill = if pressed {
                 theme.accent_deep.c()
+            } else if hovered {
+                theme.accent_hover.c()
             } else {
                 theme.accent.c()
             };
             p.rect_filled(rect, cr, fill);
-            if hovered {
-                p.rect_filled(rect, cr, theme.text.with_alpha(18));
-            }
             p.rect_stroke(
                 rect,
                 cr,
-                Stroke::new(1.0, theme.accent_highlight.with_alpha(150)),
+                Stroke::new(1.0, theme.border.c()),
                 egui::StrokeKind::Inside,
             );
         }
         ButtonKind::Secondary => {
-            p.rect_filled(rect, cr, glass_fill(theme));
-            if hovered {
-                p.rect_filled(rect, cr, theme.accent.with_alpha(24));
-            }
-            if pressed {
-                p.rect_filled(rect, cr, theme.accent.with_alpha(44));
-            }
+            let fill = if pressed {
+                theme.surface_3.c()
+            } else if hovered {
+                theme.surface_3.c()
+            } else {
+                theme.surface_2.c()
+            };
+            p.rect_filled(rect, cr, fill);
             p.rect_stroke(
                 rect,
                 cr,
-                Stroke::new(1.0, theme.glass_border.c()),
+                Stroke::new(1.0, if hovered { theme.text_dim.c() } else { theme.border.c() }),
                 egui::StrokeKind::Inside,
             );
         }
@@ -168,7 +158,7 @@ fn button_frame_state(
                 p.rect_filled(
                     rect,
                     cr,
-                    theme.text.with_alpha(if pressed { 20 } else { 12 }),
+                    theme.text.with_alpha(if pressed { 22 } else { 12 }),
                 );
             }
         }
@@ -176,12 +166,12 @@ fn button_frame_state(
             p.rect_filled(
                 rect,
                 cr,
-                theme.bad.with_alpha(if pressed { 60 } else { 34 }),
+                theme.surface_3.c(),
             );
             p.rect_stroke(
                 rect,
                 cr,
-                Stroke::new(1.0, theme.bad.with_alpha(160)),
+                Stroke::new(1.0, theme.bad.with_alpha(180)),
                 egui::StrokeKind::Inside,
             );
         }
@@ -249,12 +239,12 @@ pub fn disabled_button(ui: &mut Ui, theme: &Theme, label: &str) -> Response {
     let galley = ui.painter().layout_no_wrap(label.to_owned(), font, colour);
     let size = galley.size() + vec2(30.0, 18.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-    let cr = CornerRadius::same(6);
-    ui.painter().rect_filled(rect, cr, theme.text.with_alpha(8));
+    let cr = CornerRadius::same(theme.radius as u8);
+    ui.painter().rect_filled(rect, cr, theme.surface_2.c());
     ui.painter().rect_stroke(
         rect,
         cr,
-        Stroke::new(1.0, theme.glass_border.c()),
+        Stroke::new(1.0, theme.border.c()),
         egui::StrokeKind::Inside,
     );
     ui.painter()
@@ -374,13 +364,12 @@ pub fn segmented(
     let total_w = ui.available_width().clamp(200.0, 560.0);
     let h = 30.0;
     let (rect, _) = ui.allocate_exact_size(vec2(total_w, h), Sense::hover());
-    let cr = CornerRadius::same(8);
-    ui.painter()
-        .rect_filled(rect, cr, theme.bg.c().gamma_multiply(1.7));
+    let cr = CornerRadius::same(theme.radius as u8);
+    ui.painter().rect_filled(rect, cr, theme.bg.c());
     ui.painter().rect_stroke(
         rect,
         cr,
-        Stroke::new(1.0, theme.glass_border.c()),
+        Stroke::new(1.0, theme.border.c()),
         egui::StrokeKind::Inside,
     );
 
@@ -397,16 +386,16 @@ pub fn segmented(
         }
         if *selected == i {
             ui.painter()
-                .rect_filled(seg, CornerRadius::same(6), theme.accent.with_alpha(40));
+                .rect_filled(seg, CornerRadius::same(3), theme.surface_3.c());
             ui.painter().rect_stroke(
                 seg,
-                CornerRadius::same(6),
-                Stroke::new(1.0, theme.accent.with_alpha(140)),
+                CornerRadius::same(3),
+                Stroke::new(1.0, theme.accent.with_alpha(120)),
                 egui::StrokeKind::Inside,
             );
         } else if resp.hovered() {
             ui.painter()
-                .rect_filled(seg, CornerRadius::same(6), theme.text.with_alpha(10));
+                .rect_filled(seg, CornerRadius::same(3), theme.text.with_alpha(10));
         }
         let colour = if *selected == i {
             theme.accent.c()
@@ -445,10 +434,9 @@ pub fn selectable_row(ui: &mut Ui, theme: &Theme, selected: bool, label: &str) -
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    let cr = CornerRadius::same(6);
+    let cr = CornerRadius::same(theme.radius as u8);
     if selected {
-        ui.painter()
-            .rect_filled(rect, cr, theme.accent.with_alpha(34));
+        ui.painter().rect_filled(rect, cr, theme.surface_3.c());
         ui.painter().rect_stroke(
             rect,
             cr,
@@ -493,9 +481,9 @@ pub fn toggle(ui: &mut Ui, theme: &Theme, on: &mut bool, label: &str) -> Respons
         theme.text.c(),
     );
     let fill = if *on {
-        theme.accent.with_alpha(210)
+        theme.accent.c()
     } else {
-        theme.text.with_alpha(28)
+        theme.surface_3.c()
     };
     // Toggle capsules are the one rounded-pill exception.
     ui.painter()
@@ -508,7 +496,7 @@ pub fn toggle(ui: &mut Ui, theme: &Theme, on: &mut bool, label: &str) -> Respons
     ui.painter().circle_filled(
         pos2(knob_x, track.center().y),
         8.5,
-        theme.bg.c().gamma_multiply(1.3),
+        theme.bg.c(),
     );
     if response.has_focus() {
         ui.painter().rect_stroke(
@@ -526,7 +514,7 @@ pub fn divider(ui: &mut Ui, theme: &Theme) {
     let (rect, _) = ui.allocate_exact_size(vec2(w, 1.0), Sense::hover());
     ui.painter().line_segment(
         [rect.left_center(), rect.right_center()],
-        Stroke::new(1.0, theme.glass_border.c()),
+        Stroke::new(1.0, theme.border.c()),
     );
 }
 
@@ -592,13 +580,12 @@ fn text_field_sized_inner(
     // top of it. Painting the fill after adding the widget would cover the
     // typed text and the hint, leaving an apparently empty field.
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-    let corner = CornerRadius::same(8);
-    ui.painter()
-        .rect_filled(rect, corner, theme.bg.c().gamma_multiply(1.5));
+    let corner = CornerRadius::same(theme.radius as u8);
+    ui.painter().rect_filled(rect, corner, theme.bg.c());
     ui.painter().rect_stroke(
         rect,
         corner,
-        Stroke::new(1.0, theme.glass_border.c()),
+        Stroke::new(1.0, theme.border.c()),
         egui::StrokeKind::Inside,
     );
     let inner = egui::Rect::from_min_size(
@@ -647,13 +634,12 @@ pub fn text_area(
     let row_height = ui.fonts_mut(|f| f.row_height(&font));
     let height = row_height * rows as f32 + margin.sum().y;
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-    let corner = CornerRadius::same(8);
-    ui.painter()
-        .rect_filled(rect, corner, theme.bg.c().gamma_multiply(1.5));
+    let corner = CornerRadius::same(theme.radius as u8);
+    ui.painter().rect_filled(rect, corner, theme.bg.c());
     ui.painter().rect_stroke(
         rect,
         corner,
-        Stroke::new(1.0, theme.glass_border.c()),
+        Stroke::new(1.0, theme.border.c()),
         egui::StrokeKind::Inside,
     );
     let inner = egui::Rect::from_min_size(
@@ -699,10 +685,9 @@ pub fn text_button(
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    let cr = CornerRadius::same(6);
+    let cr = CornerRadius::same(theme.radius as u8);
     if active {
-        ui.painter()
-            .rect_filled(rect, cr, theme.accent.with_alpha(34));
+        ui.painter().rect_filled(rect, cr, theme.surface_3.c());
         ui.painter().rect_stroke(
             rect,
             cr,
@@ -834,7 +819,7 @@ mod tests {
     #[test]
     fn cards_and_buttons_paint_flat_fills_without_meshes() {
         let ctx = egui::Context::default();
-        let theme = Theme::royal_black();
+        let theme = Theme::mono();
         let out = ctx.run_ui(Default::default(), |ui| {
             card(ui, &theme, 8.0, |ui| {
                 ui.label("flat card");
@@ -851,20 +836,16 @@ mod tests {
             !has_mesh,
             "widgets must paint flat fills, never gradient meshes"
         );
-        let a = glass_fill(&theme);
-        let b = glass_fill(&theme);
-        assert_eq!(a, b, "the glass fill is one flat colour");
-        assert!(a.a() >= 100, "restrained glass stays readable");
-        assert!(
-            a.a() <= 150,
-            "restrained glass never becomes an opaque or heavy card"
-        );
+        let a = panel_fill(&theme);
+        let b = panel_fill(&theme);
+        assert_eq!(a, b, "the panel surface is one flat colour");
+        assert_eq!(a.a(), 255, "surfaces are opaque dark greys");
     }
 
     #[test]
     fn themed_text_controls_allocate_their_full_box() {
         let ctx = egui::Context::default();
-        let theme = Theme::royal_black();
+        let theme = Theme::mono();
         let mut value = "1. e4 e5".to_string();
         let mut area_rect = egui::Rect::NOTHING;
         let mut button_rect = egui::Rect::NOTHING;
@@ -883,7 +864,7 @@ mod tests {
     #[test]
     fn limited_text_field_enforces_its_character_limit() {
         let ctx = egui::Context::default();
-        let theme = Theme::royal_black();
+        let theme = Theme::mono();
         let mut value = String::new();
         let mut rect = egui::Rect::NOTHING;
         let out = ctx.run_ui(Default::default(), |ui| {

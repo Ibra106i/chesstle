@@ -1820,7 +1820,7 @@ fn nearest_problem_index(view: &ReviewView, ply: usize) -> Option<usize> {
 
 pub fn draw(app: &mut App, ui: &mut egui::Ui, queue: bool) {
     let _span = tracing::trace_span!("review_screen").entered();
-    let theme = app.theme().clone().with_board_skin(app.board_skin);
+    let theme = app.theme().clone();
     let locale = app.locale;
     let mut screen = app.review.take().unwrap_or_default();
     screen.sync_pieces(app);
@@ -2743,7 +2743,7 @@ fn graph_card(
         painter.rect_stroke(
             rect,
             cr,
-            Stroke::new(1.0, theme.glass_border.c()),
+            Stroke::new(1.0, theme.border.c()),
             egui::StrokeKind::Inside,
         );
         let inner = rect.shrink2(vec2(8.0, 10.0));

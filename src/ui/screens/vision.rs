@@ -417,7 +417,7 @@ pub fn handle_escape(app: &mut App) -> bool {
 }
 
 pub fn draw(app: &mut App, ui: &mut Ui) {
-    let theme = app.theme().clone().with_board_skin(app.board_skin);
+    let theme = app.theme().clone();
     let mut state = std::mem::take(&mut app.vision_ui);
     state.pump();
     state.ensure_scores(app);

@@ -249,7 +249,7 @@ pub fn show(
     painter.rect_filled(
         rect.expand(2.0),
         CornerRadius::same(6),
-        theme.glass_border.with_alpha(120),
+        theme.border.with_alpha(120),
     );
 
     let pointer = ui.ctx().pointer_interact_pos();
@@ -754,7 +754,7 @@ pub fn thumbnail(
     painter.rect_stroke(
         rect,
         CornerRadius::same(4),
-        Stroke::new(1.0, theme.glass_border.c()),
+        Stroke::new(1.0, theme.border.c()),
         egui::StrokeKind::Inside,
     );
 }
@@ -836,7 +836,7 @@ pub fn promotion_picker(
             let bg = if response.hovered() {
                 theme.accent.with_alpha(70)
             } else {
-                theme.glass_tint.with_alpha(200)
+                theme.surface_2.with_alpha(200)
             };
             ui.painter().rect_filled(rect, CornerRadius::same(6), bg);
             ui.painter().rect_stroke(

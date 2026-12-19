@@ -616,15 +616,10 @@ impl LiveGameState {
 
 pub fn draw(app: &mut App, ui: &mut egui::Ui, wood: bool) {
     let _span = tracing::trace_span!("live_screen").entered();
-    // Screen 11 is the Wood showcase: it reads the shipped Wood preset, not a
-    // hand-tuned copy and not the active theme. Screen 3 follows the active
-    // theme. Gameplay code below is identical for both.
-    let theme = if wood {
-        crate::theme::Theme::wood()
-    } else {
-        app.theme().clone()
-    }
-    .with_board_skin(app.board_skin);
+    // One monochrome theme serves every route; the `wood` flag is retained for
+    // the legacy Screen 11 route signature.
+    let _ = wood;
+    let theme = app.theme().clone();
     if app.live.is_none() {
         app.live = Some(LiveGameState::new());
     }
@@ -654,11 +649,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, wood: bool) {
     if !handicap.is_none() {
         detail = format!("{detail} · {}", handicap.summary());
     }
-    let title = if wood {
-        "Live Game · Wood"
-    } else {
-        "Live Game"
-    };
+    let title = "Live Game";
     let subtitle = match &app.opponent {
         Some(bot) => format!("{} · {} · {detail}", bot.name, bot.band().label()),
         None => match &opponent {
@@ -1891,7 +1882,7 @@ pub(crate) fn smooth_eval_share(current: Option<f32>, target: f32, dt: f64) -> f
 /// Pair of colours the evaluation bar uses: the dark side and the light side,
 /// both taken from the active theme rather than hard-coded literals.
 pub(crate) fn eval_bar_colours(theme: &crate::theme::Theme) -> (egui::Color32, egui::Color32) {
-    (theme.glass_tint.with_alpha(255), theme.text.with_alpha(255))
+    (theme.surface_2.with_alpha(255), theme.text.with_alpha(255))
 }
 
 /// The vertical evaluation bar: white share from the bottom.
@@ -1945,7 +1936,7 @@ fn eval_bar(
     painter.rect_stroke(
         rect,
         radius,
-        egui::Stroke::new(1.0, theme.glass_border.c()),
+        egui::Stroke::new(1.0, theme.border.c()),
         egui::StrokeKind::Inside,
     );
     painter.line_segment(
@@ -2013,7 +2004,7 @@ fn toggle_chip(ui: &mut egui::Ui, theme: &crate::theme::Theme, label: &str, on: 
     let stroke = if on {
         theme.accent.with_alpha(150)
     } else {
-        theme.glass_border.c()
+        theme.border.c()
     };
     ui.painter()
         .rect_filled(rect, egui::CornerRadius::same(6), fill);
@@ -3251,9 +3242,9 @@ mod tests {
         assert!((value.unwrap() - 0.7).abs() < 0.001);
         // A long gap (paused overlay) jumps straight to the target.
         assert_eq!(smooth_eval_share(Some(0.1), 0.9, 1.0), 0.9);
-        let theme = crate::theme::Theme::royal_black();
+        let theme = crate::theme::Theme::mono();
         let (dark, light) = eval_bar_colours(&theme);
-        assert_eq!(dark, theme.glass_tint.with_alpha(255));
+        assert_eq!(dark, theme.surface_2.with_alpha(255));
         assert_eq!(light, theme.text.with_alpha(255));
         assert_ne!(dark, egui::Color32::from_rgb(22, 22, 22));
     }

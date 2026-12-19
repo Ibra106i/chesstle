@@ -1061,7 +1061,7 @@ mod tests {
 
     #[test]
     fn every_queue_state_has_its_own_colour() {
-        let theme = crate::theme::Theme::royal_black();
+        let theme = crate::theme::Theme::mono();
         let colours: Vec<egui::Color32> = QueueState::ALL
             .iter()
             .map(|state| state_colour(&theme, *state))

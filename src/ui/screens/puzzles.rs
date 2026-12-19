@@ -997,7 +997,7 @@ struct Pending {
 /// Draw the Puzzles screen.
 pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     app.ensure_puzzle_pack();
-    let theme = app.theme().clone().with_board_skin(app.board_skin);
+    let theme = app.theme().clone();
     let animate = !app.perf.reduced_motion;
     let importing = app.puzzle_import_job.is_some();
 

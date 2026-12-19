@@ -1174,7 +1174,6 @@ fn scenario_theme_editor(
     frames: usize,
 ) -> anyhow::Result<crate::perf::FrameSummary> {
     app.route = Route::ThemeEditor;
-    app.store_editor_state(Default::default());
     let start = clock_origin();
     for _ in 0..20 {
         frame(ctx, app, advance_clock(start), Vec::new());

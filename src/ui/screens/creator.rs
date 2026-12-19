@@ -546,7 +546,7 @@ fn selected_game(lesson: &Lesson) -> crate::chess_core::Game {
 }
 
 pub fn draw(app: &mut App, ui: &mut egui::Ui) {
-    let theme = app.theme().clone().with_board_skin(app.board_skin);
+    let theme = app.theme().clone();
     if app.creator.is_none() {
         app.creator = Some(CreatorUi::default());
     }

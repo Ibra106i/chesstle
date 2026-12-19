@@ -471,7 +471,7 @@ fn overlay_for(session: &Session, app: &App) -> BoardOverlay {
 }
 
 pub fn draw(app: &mut App, ui: &mut egui::Ui) {
-    let theme = app.theme().clone().with_board_skin(app.board_skin);
+    let theme = app.theme().clone();
     if app.lesson_player.is_none() {
         app.lesson_player = Some(LessonPlayerUi::new(0));
     }
@@ -620,7 +620,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                     }
                     _ => Mode::Locked,
                 };
-                let board_theme = theme.clone().with_board_skin(app.board_skin);
+                let board_theme = theme.clone();
                 ui.horizontal(|ui| {
                     let pad = ((ui.available_width() - side) * 0.5).max(0.0);
                     ui.add_space(pad);
