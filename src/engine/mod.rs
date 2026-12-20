@@ -360,8 +360,8 @@ fn bundled_candidates(platform: &str) -> Vec<&'static str> {
         if !out.contains(&"stockfish-x86-64.exe") {
             out.push("stockfish-x86-64.exe");
         }
-        if !out.contains(&executable_name()) {
-            out.push(executable_name());
+        if !out.contains(&"stockfish.exe") {
+            out.push("stockfish.exe");
         }
         return out;
     }
