@@ -380,6 +380,7 @@ impl GameSetup {
 /// Per-profile state loaded off the interface thread during a switch.
 pub struct ProfileSwitchData {
     pub locale: crate::locale::Locale,
+    pub theme: crate::theme::ThemeKind,
     pub perf: PerfConfig,
     pub bot_think_delay: crate::engine::ThinkDelay,
     pub sound: crate::sound::SoundConfig,
@@ -449,7 +450,7 @@ pub struct App {
     pub route: Route,
     /// Interface locale: British or American English spelling.
     pub locale: crate::locale::Locale,
-    /// The single monochrome theme.
+    /// The active interface theme (Graphite or Walnut).
     pub theme: Theme,
     pub perf: PerfConfig,
     /// Artificial pause before the bot searches: Off / Natural / Slow.
@@ -641,7 +642,7 @@ impl App {
         }
 
         let locale = crate::locale::load(&db, active_profile);
-        let theme = Theme::mono();
+        let theme = load_theme(&db, active_profile);
         let perf = PerfConfig::from_settings(&db, active_profile);
         let bot_think_delay = load_think_delay(&db, active_profile);
         let sound = SoundPlayer::new(SoundConfig::load(&db, active_profile));
@@ -851,6 +852,19 @@ impl App {
         self.pieces_revision = self.pieces_revision.wrapping_add(1);
         let profile = self.active_profile;
         self.persist_setting(profile, "appearance.piece", id.to_string());
+    }
+
+    /// Select an interface theme, apply it everywhere at once and persist it
+    /// per profile.
+    pub fn set_theme_kind(&mut self, kind: crate::theme::ThemeKind, ctx: &egui::Context) {
+        if self.theme.kind == kind {
+            return;
+        }
+        self.theme = kind.theme();
+        self.theme.apply(ctx);
+        let profile = self.active_profile;
+        self.persist_setting(profile, "appearance.theme", kind.key().to_string());
+        ctx.request_repaint();
     }
 
     pub fn active_profile(&self) -> Option<&Profile> {
@@ -1580,6 +1594,7 @@ impl App {
     fn apply_profile_switch(&mut self, id: i64, data: ProfileSwitchData, ctx: &egui::Context) {
         self.active_profile = id;
         self.locale = data.locale;
+        self.theme = data.theme.theme();
         self.perf = data.perf;
         self.bot_think_delay = data.bot_think_delay;
         self.sound = SoundPlayer::new(data.sound);
@@ -2197,6 +2212,17 @@ fn route_from_key(k: &str) -> Option<Route> {
         .find(|r| route_key(*r) == k)
 }
 
+/// Load the persisted interface theme; anything unknown falls back to the
+/// default Graphite theme.
+fn load_theme(db: &Db, profile: i64) -> Theme {
+    db.get_setting(profile, "appearance.theme")
+        .ok()
+        .flatten()
+        .and_then(|v| crate::theme::ThemeKind::from_key(&v))
+        .unwrap_or_default()
+        .theme()
+}
+
 /// Load the persisted board and piece ids, discarding unknown ids.
 fn load_appearance(db: &Db, profile: i64) -> (String, String) {
     let get = |key: &str| db.get_setting(profile, key).ok().flatten();
@@ -2233,6 +2259,7 @@ fn prepare_profile_switch(db: &mut Db, id: i64) -> Result<(String, ProfileSwitch
         .map(|p| p.name)
         .unwrap_or_else(|| "Player".into());
     let locale = crate::locale::load(db, id);
+    let theme = load_theme(db, id).kind;
     let perf = PerfConfig::from_settings(db, id);
     let bot_think_delay = load_think_delay(db, id);
     let sound = SoundConfig::load(db, id);
@@ -2249,6 +2276,7 @@ fn prepare_profile_switch(db: &mut Db, id: i64) -> Result<(String, ProfileSwitch
         name,
         ProfileSwitchData {
             locale,
+            theme,
             perf,
             bot_think_delay,
             sound,

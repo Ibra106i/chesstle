@@ -1,9 +1,9 @@
-//! Single monochrome design-token system.
+//! Design-token system for the two shipped themes: Graphite and Walnut.
 //!
 //! Every colour, radius and stroke the application paints comes from
-//! [`Theme`]. There is one shipped theme: a near-black diagonal gradient with
-//! a very faint static light streak, dark hairline-bordered surfaces, a soft
-//! white primary action and a muted grey board. No accents, presets or skins.
+//! [`Theme`]. Each theme has a static diagonal gradient background, hairline
+//! bordered surfaces, a green primary action and semantic status colours.
+//! No other decorative colours, animations or wood textures.
 
 use egui::Color32;
 
@@ -75,6 +75,14 @@ pub const RAIL_INSET: f32 = 8.0;
 pub const RAIL_SLOT_W: f32 = RAIL_W + 2.0 * RAIL_INSET;
 /// Active rail tile and its corner radius (spec: 44–48 px, radius 12–14).
 pub const RAIL_TILE: f32 = 46.0;
+
+/// Theme picker preview tiles shared by the Appearance drawer and Settings.
+pub const THEME_TILE_H: f32 = 92.0;
+pub const THEME_TILE_GAP: f32 = 8.0;
+pub const THEME_TILE_PAD: f32 = 10.0;
+pub const THEME_TILE_SWATCH_H: f32 = 8.0;
+pub const THEME_TILE_BUTTON_H: f32 = 18.0;
+pub const THEME_TILE_MIN_W: f32 = 120.0;
 
 /// Side drawer opened by the rail's three-dots button. Every spacing value
 /// used by the drawer lives here so the rail and drawer stay in one rhythm.
@@ -233,17 +241,66 @@ pub fn live_layout(window_w: f32, window_h: f32) -> (f32, f32, bool) {
     }
 }
 
-/// The one and only Chesstle theme.
+/// The two shipped interface themes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ThemeKind {
+    #[default]
+    Graphite,
+    Walnut,
+}
+
+impl ThemeKind {
+    pub const ALL: [ThemeKind; 2] = [ThemeKind::Graphite, ThemeKind::Walnut];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Graphite => "graphite",
+            Self::Walnut => "walnut",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Graphite => "Graphite",
+            Self::Walnut => "Walnut",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "graphite" => Some(Self::Graphite),
+            "walnut" => Some(Self::Walnut),
+            _ => None,
+        }
+    }
+
+    pub fn theme(self) -> Theme {
+        match self {
+            Self::Graphite => Theme::graphite(),
+            Self::Walnut => Theme::walnut(),
+        }
+    }
+}
+
+/// Semantic design tokens for one shipped theme.
+///
+/// Every colour the application paints comes from [`Theme`]. The two shipped
+/// themes are Graphite (default) and Walnut: both use the same green primary,
+/// semantic status colours, silver rail ring and neutral classification
+/// shades, over their own static background gradient and surface steps.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
+    pub kind: ThemeKind,
     pub name: String,
-    /// Primary background and the far end of the static background gradient.
+    /// Static diagonal background gradient (top-left to bottom-right).
     pub bg: Rgba,
     pub bg_to: Rgba,
-    /// The three dark-grey surface levels.
+    /// Surface, raised surface and raised hover.
     pub surface: Rgba,
     pub surface_2: Rgba,
     pub surface_3: Rgba,
+    /// Floating rail surface.
+    pub rail_surface: Rgba,
     /// Hairline borders on surfaces and controls.
     pub border: Rgba,
     /// Secondary button fill and its 1 px outline (normal and hover).
@@ -252,18 +309,14 @@ pub struct Theme {
     pub secondary_border_hover: Rgba,
     /// 1 px top-edge highlight allowed on raised surfaces and the rail.
     pub top_highlight: Rgba,
-    /// Static silvery liquid sheen: soft silver sweep and brighter specular
-    /// ribbon painted over the black canvas.
-    pub streak: Rgba,
-    pub sheen_bright: Rgba,
-    /// Soft-white active/selected/primary token.
+    /// Primary (green) action tokens.
     pub accent: Rgba,
     pub accent_hover: Rgba,
-    pub accent_highlight: Rgba,
     pub accent_deep: Rgba,
+    pub accent_highlight: Rgba,
     pub text: Rgba,
     pub text_dim: Rgba,
-    /// Muted grey board squares and translucent monochrome highlights.
+    /// Board square tokens (the selected Lichess board overrides these).
     pub board_light: Rgba,
     pub board_dark: Rgba,
     pub highlight: Rgba,
@@ -271,13 +324,13 @@ pub struct Theme {
     /// Polished-silver chrome ring around the active rail tile.
     pub ring_bright: Rgba,
     pub ring_dim: Rgba,
-    /// Neutral status shades (no saturated accents).
+    /// Semantic status colours: success, neutral/draw, danger.
     pub good: Rgba,
     pub warn: Rgba,
     pub bad: Rgba,
-    /// Monochrome classification shades.
+    /// Neutral classification shades for the ten review classes.
     pub class: [Rgba; 10],
-    /// Panel and control corner radius in points.
+    /// Card corner radius in points (12 px).
     pub radius: f32,
     /// Rail container and active-tile corner radii.
     pub rail_radius: f32,
@@ -286,75 +339,123 @@ pub struct Theme {
 
 impl Default for Theme {
     fn default() -> Self {
-        Self::mono()
+        Self::graphite()
     }
 }
 
 impl Theme {
-    pub fn mono() -> Self {
+    fn build(kind: ThemeKind) -> Self {
         let grey = |v: u8| Rgba::rgb(v, v, v);
-        Self {
-            name: "Monochrome".into(),
-            bg: Rgba::rgb(0x04, 0x04, 0x05),
-            bg_to: Rgba::rgb(0x0D, 0x0E, 0x11),
-            surface: Rgba::rgb(0x13, 0x14, 0x16),
-            surface_2: Rgba::rgb(0x1A, 0x1B, 0x1E),
-            surface_3: Rgba::rgb(0x22, 0x23, 0x27),
-            border: Rgba::rgb(0x2C, 0x2D, 0x31),
-            secondary: Rgba::rgb(0x14, 0x15, 0x17),
-            secondary_border: Rgba::rgb(0x3A, 0x3B, 0x40),
-            secondary_border_hover: Rgba::rgb(0x6A, 0x6B, 0x70),
-            top_highlight: Rgba::from_rgba(255, 255, 255, 20),
-            streak: Rgba::from_rgba(214, 218, 226, 30),
-            sheen_bright: Rgba::from_rgba(240, 243, 248, 48),
-            accent: grey(0xE6),
-            accent_hover: grey(0xCF),
-            accent_highlight: grey(0xF2),
-            accent_deep: grey(0xB8),
-            text: grey(0xE6),
-            text_dim: Rgba::rgb(0x8A, 0x8B, 0x90),
-            board_light: Rgba::rgb(0xB9, 0xBB, 0xC0),
-            board_dark: Rgba::rgb(0x5B, 0x5D, 0x63),
-            highlight: Rgba::from_rgba(0xE6, 0xE6, 0xE6, 42),
-            highlight_selected: Rgba::from_rgba(0xE6, 0xE6, 0xE6, 78),
-            ring_bright: grey(0xFF),
-            ring_dim: grey(0xB8),
-            good: grey(0xBA),
-            warn: grey(0xCC),
-            bad: grey(0xE0),
-            class: [
-                grey(CLASS_SHADES[0]),
-                grey(CLASS_SHADES[1]),
-                grey(CLASS_SHADES[2]),
-                grey(CLASS_SHADES[3]),
-                grey(CLASS_SHADES[4]),
-                grey(CLASS_SHADES[5]),
-                grey(CLASS_SHADES[6]),
-                grey(CLASS_SHADES[7]),
-                grey(CLASS_SHADES[8]),
-                grey(CLASS_SHADES[9]),
-            ],
-            radius: 14.0,
-            rail_radius: 22.0,
-            tile_radius: 13.0,
+        let shared_accent = Rgba::rgb(0x78, 0xA8, 0x44);
+        let shared_accent_hover = Rgba::rgb(0x88, 0xB9, 0x54);
+        let shared_accent_pressed = Rgba::rgb(0x66, 0x94, 0x37);
+        let shared_focus = Rgba::rgb(0xA9, 0xD0, 0x7A);
+        let shared_success = Rgba::rgb(0x78, 0xA8, 0x44);
+        let shared_neutral = Rgba::rgb(0x9C, 0x9A, 0x94);
+        // Silver stays silver in both themes so the active rail ring reads the
+        // same on graphite and walnut.
+        let ring_bright = grey(0xF2);
+        let ring_dim = Rgba::rgb(0xB0, 0xB3, 0xB8);
+        let class = std::array::from_fn(|i| grey(CLASS_SHADES[i]));
+        match kind {
+            ThemeKind::Graphite => Self {
+                kind,
+                name: "Graphite".into(),
+                bg: Rgba::rgb(0x0A, 0x0A, 0x0B),
+                bg_to: Rgba::rgb(0x1C, 0x1D, 0x20),
+                surface: Rgba::rgb(0x14, 0x15, 0x17),
+                surface_2: Rgba::rgb(0x1A, 0x1B, 0x1E),
+                surface_3: Rgba::rgb(0x22, 0x24, 0x29),
+                rail_surface: Rgba::rgb(0x0F, 0x10, 0x12),
+                border: Rgba::rgb(0x2C, 0x2D, 0x31),
+                secondary: Rgba::rgb(0x1A, 0x1B, 0x1E),
+                secondary_border: Rgba::rgb(0x2C, 0x2D, 0x31),
+                secondary_border_hover: Rgba::rgb(0x4A, 0x4C, 0x52),
+                top_highlight: Rgba::from_rgba(255, 255, 255, 14),
+                accent: shared_accent,
+                accent_hover: shared_accent_hover,
+                accent_deep: shared_accent_pressed,
+                accent_highlight: shared_focus,
+                text: Rgba::rgb(0xE6, 0xE6, 0xE6),
+                text_dim: Rgba::rgb(0x8A, 0x8B, 0x90),
+                board_light: Rgba::rgb(0xB9, 0xBB, 0xC0),
+                board_dark: Rgba::rgb(0x5B, 0x5D, 0x63),
+                highlight: Rgba::from_rgba(0xE6, 0xE6, 0xE6, 42),
+                highlight_selected: Rgba::from_rgba(0xE6, 0xE6, 0xE6, 78),
+                ring_bright,
+                ring_dim,
+                good: shared_success,
+                warn: shared_neutral,
+                // Adjusted from #C75A4A for 4.5:1 text contrast on raised
+                // graphite surfaces.
+                bad: Rgba::rgb(0xD4, 0x66, 0x5A),
+                class,
+                radius: 12.0,
+                rail_radius: 22.0,
+                tile_radius: 13.0,
+            },
+            ThemeKind::Walnut => Self {
+                kind,
+                name: "Walnut".into(),
+                bg: Rgba::rgb(0x2A, 0x1D, 0x15),
+                bg_to: Rgba::rgb(0x3E, 0x2D, 0x22),
+                surface: Rgba::rgb(0x33, 0x25, 0x1B),
+                surface_2: Rgba::rgb(0x3C, 0x2C, 0x20),
+                surface_3: Rgba::rgb(0x47, 0x34, 0x27),
+                rail_surface: Rgba::rgb(0x2A, 0x1E, 0x16),
+                border: Rgba::rgb(0x52, 0x40, 0x2F),
+                secondary: Rgba::rgb(0x3C, 0x2C, 0x20),
+                secondary_border: Rgba::rgb(0x52, 0x40, 0x2F),
+                secondary_border_hover: Rgba::rgb(0x6E, 0x58, 0x41),
+                top_highlight: Rgba::from_rgba(255, 240, 225, 12),
+                accent: shared_accent,
+                accent_hover: shared_accent_hover,
+                accent_deep: shared_accent_pressed,
+                accent_highlight: shared_focus,
+                text: Rgba::rgb(0xF1, 0xEA, 0xE2),
+                text_dim: Rgba::rgb(0xB7, 0xA8, 0x96),
+                board_light: Rgba::rgb(0xB9, 0xBB, 0xC0),
+                board_dark: Rgba::rgb(0x5B, 0x5D, 0x63),
+                highlight: Rgba::from_rgba(0xF1, 0xEA, 0xE2, 42),
+                highlight_selected: Rgba::from_rgba(0xF1, 0xEA, 0xE2, 78),
+                ring_bright,
+                ring_dim,
+                good: shared_success,
+                warn: shared_neutral,
+                // Lighter than Graphite's danger so it clears 4.5:1 on the
+                // warmer walnut raised surfaces.
+                bad: Rgba::rgb(0xE5, 0x8A, 0x7C),
+                class,
+                radius: 12.0,
+                rail_radius: 22.0,
+                tile_radius: 13.0,
+            },
         }
     }
 
-    /// Dark text/icons on the soft-white primary button.
-    pub fn on_accent(&self) -> Color32 {
-        Color32::from_rgb(0x11, 0x11, 0x11)
+    pub fn graphite() -> Self {
+        Self::build(ThemeKind::Graphite)
     }
 
-    /// Paint the background: a deep black diagonal with a silvery liquid
-    /// sheen whose ribbons and bloom drift toward the cursor. The cursor
-    /// position is eased in egui memory (~140 ms response) so the sheen glides
-    /// instead of snapping, and the gradient itself stays fixed. Constant-size
-    /// meshes only: no texture, blur or per-pixel work.
-    pub fn paint_background(&self, ctx: &egui::Context, painter: &egui::Painter, rect: egui::Rect) {
+    pub fn walnut() -> Self {
+        Self::build(ThemeKind::Walnut)
+    }
+
+    /// Compatibility alias: the default theme is Graphite.
+    pub fn mono() -> Self {
+        Self::graphite()
+    }
+
+    /// Dark text/icons on the green primary button.
+    pub fn on_accent(&self) -> Color32 {
+        Color32::from_rgb(0x0F, 0x1A, 0x08)
+    }
+
+    /// Paint the static diagonal background gradient. No cursor influence,
+    /// no animation, no texture: four vertices and two triangles.
+    pub fn paint_background(&self, _ctx: &egui::Context, painter: &egui::Painter, rect: egui::Rect) {
         let mid = self.bg.mix(self.bg_to, 0.5);
         let mut mesh = egui::Mesh::default();
-        // TL is the near-black end, BR the dark end; TR and BL are the
-        // midpoint, which makes the bilinear interpolation run diagonally.
         mesh.colored_vertex(rect.left_top(), self.bg.c());
         mesh.colored_vertex(rect.right_top(), mid.c());
         mesh.colored_vertex(rect.left_bottom(), mid.c());
@@ -362,195 +463,27 @@ impl Theme {
         mesh.add_triangle(0, 1, 2);
         mesh.add_triangle(2, 1, 3);
         painter.add(egui::Shape::mesh(mesh));
-
-        // Cursor influence, normalised to [-1, 1] around the window centre.
-        let (cursor, settled) = self.cursor_influence(ctx, rect);
-        let cx = cursor.x.clamp(-1.0, 1.0);
-        let cy = cursor.y.clamp(-1.0, 1.0);
-
-        // Liquid silver: broad soft sweep, a soft counter-sweep lower right,
-        // and a narrow bright specular ribbon riding the main diagonal. The
-        // specular ribbon leans toward the pointer and brightens as it nears.
-        let angle = 32.0_f32.to_radians();
-        let dir = egui::vec2(angle.cos(), angle.sin());
-        let perp = egui::vec2(-angle.sin(), angle.cos());
-        let centre = rect.center();
-        let half_len = rect.size().length();
-        let height = rect.height();
-        let width = rect.width().max(1.0);
-        let reach = (cy * 0.65 + cx * 0.35).clamp(-1.0, 1.0);
-        let paint_band = |offset: f32, half_width: f32, colour: Rgba, peak: f32, falloff: f32| {
-            let peak_alpha = colour.0[3] as f32 * peak;
-            let mut band = egui::Mesh::default();
-            const STEPS: usize = 10;
-            let mut prev: Option<u32> = None;
-            for i in 0..=STEPS {
-                let t = -1.0 + 2.0 * i as f32 / STEPS as f32;
-                let off = offset + t * half_width;
-                let fall = (-falloff * t * t).exp();
-                let col = colour.with_alpha((peak_alpha * fall).round().clamp(0.0, 255.0) as u8);
-                let a = band.vertices.len() as u32;
-                band.colored_vertex(centre + dir * half_len + perp * off, col);
-                let b = band.vertices.len() as u32;
-                band.colored_vertex(centre - dir * half_len + perp * off, col);
-                if let Some(p) = prev {
-                    band.add_triangle(p, a, p + 1);
-                    band.add_triangle(p + 1, a, b);
-                }
-                prev = Some(a);
-            }
-            painter.add(egui::Shape::mesh(band));
-        };
-        let shift = reach * height * 0.16;
-        // Narrow, tightly-fallen silver sweeps: black stays dominant and the
-        // silver reads as glossy liquid ribbons rather than a grey wash.
-        paint_band(
-            -height * 0.10 + shift * 0.45,
-            (width * 0.16).max(110.0),
-            self.streak,
-            0.72,
-            4.6,
-        );
-        // Brighter narrow specular ribbon riding the diagonal, leaning toward
-        // the pointer.
-        paint_band(
-            -height * 0.20 + shift,
-            (width * 0.048).max(32.0),
-            self.sheen_bright,
-            1.0,
-            4.2,
-        );
-        // Faint counter-ribbon on the other side, drifting opposite so the
-        // sheen reads as layered liquid.
-        paint_band(
-            height * 0.20 - shift * 0.55,
-            (width * 0.05).max(34.0),
-            self.streak,
-            0.5,
-            4.8,
-        );
-        // A hair-thin secondary gleam just below the main ribbon.
-        paint_band(
-            -height * 0.275 + shift * 0.8,
-            (width * 0.016).max(12.0),
-            self.sheen_bright,
-            0.62,
-            5.0,
-        );
-
-        // Soft silver bloom that sits at the top-left by default and follows
-        // the cursor, like light on mercury.
-        let home = egui::pos2(
-            rect.left() + width * 0.10,
-            rect.top() + rect.height() * 0.04,
-        );
-        let target = egui::pos2(
-            rect.left() + width * (0.5 + 0.42 * cx),
-            rect.top() + rect.height() * (0.5 + 0.42 * cy),
-        );
-        let bloom_weight = 0.55 + 0.45 * (0.5 + 0.5 * reach);
-        let bloom_centre = home.lerp(target, 0.6);
-        let bloom_radius = (width * 0.34).max(260.0);
-        let mut bloom = egui::Mesh::default();
-        const RING: usize = 20;
-        bloom.colored_vertex(
-            bloom_centre,
-            self.streak.with_alpha((20.0 * bloom_weight).round() as u8),
-        );
-        for i in 0..RING {
-            let a = std::f32::consts::TAU * i as f32 / RING as f32;
-            bloom.colored_vertex(
-                bloom_centre + egui::vec2(a.cos(), a.sin() * 0.7) * bloom_radius,
-                self.streak.with_alpha(0),
-            );
-        }
-        for i in 0..RING {
-            let next = (i + 1) % RING;
-            bloom.add_triangle(0, 1 + i as u32, 1 + next as u32);
-        }
-        painter.add(egui::Shape::mesh(bloom));
-
-        // A smaller, brighter glint right at the eased cursor position, so the
-        // sheen visibly responds where the pointer is.
-        let glint = egui::pos2(
-            rect.left() + width * (0.5 + 0.46 * cx),
-            rect.top() + rect.height() * (0.5 + 0.46 * cy),
-        );
-        let glint_radius = (width * 0.13).max(110.0);
-        let mut halo = egui::Mesh::default();
-        halo.colored_vertex(glint, self.sheen_bright.with_alpha(26));
-        for i in 0..RING {
-            let a = std::f32::consts::TAU * i as f32 / RING as f32;
-            halo.colored_vertex(
-                glint + egui::vec2(a.cos(), a.sin()) * glint_radius,
-                self.sheen_bright.with_alpha(0),
-            );
-        }
-        for i in 0..RING {
-            let next = (i + 1) % RING;
-            halo.add_triangle(0, 1 + i as u32, 1 + next as u32);
-        }
-        painter.add(egui::Shape::mesh(halo));
-
-        // Keep repainting while the eased cursor is still catching up.
-        if !settled {
-            ctx.request_repaint();
-        }
     }
 
-    /// Eased cursor position relative to the window centre, in [-1, 1] on
-    /// each axis, plus whether the easing has settled. The target is the
-    /// pointer when over the window, or the centre of the screen otherwise.
-    fn cursor_influence(&self, ctx: &egui::Context, rect: egui::Rect) -> (egui::Pos2, bool) {
-        let centre = rect.center();
-        let half = egui::vec2(rect.width().max(1.0) * 0.5, rect.height().max(1.0) * 0.5);
-        let pointer = ctx.input(|i| i.pointer.hover_pos().or(i.pointer.interact_pos()));
-        let target = match pointer {
-            Some(p) => egui::pos2(
-                ((p.x - centre.x) / half.x).clamp(-1.0, 1.0),
-                ((p.y - centre.y) / half.y).clamp(-1.0, 1.0),
-            ),
-            None => egui::pos2(0.0, 0.0),
-        };
-        let now = ctx.input(|i| i.time);
-        let id = egui::Id::unique("bg-cursor-ease");
-        let (mut pos, mut last) = ctx
-            .data(|d| d.get_temp::<(egui::Pos2, f64)>(id))
-            .unwrap_or((target, now));
-        let dt = (now - last).clamp(0.0, 0.1) as f32;
-        last = now;
-        // Exponential ease; ~140 ms to close most of the gap.
-        let k = 1.0 - (-dt / 0.11).exp();
-        pos.x += (target.x - pos.x) * k;
-        pos.y += (target.y - pos.y) * k;
-        let remaining = (target - pos).length();
-        let settled = remaining < 0.002;
-        if settled {
-            pos = target;
-        }
-        ctx.data_mut(|d| d.insert_temp(id, (pos, last)));
-        (pos, settled)
-    }
-
-    /// Push the theme into egui so stock widgets respect the flat monochrome tokens.
+    /// Push the theme into egui so stock widgets respect the flat tokens.
     pub fn apply(&self, ctx: &egui::Context) {
         ctx.set_theme(egui::ThemePreference::Dark);
 
         let mut visuals = egui::Visuals::dark();
         visuals.override_text_color = Some(self.text.c());
         visuals.panel_fill = self.bg.c();
-        visuals.window_fill = self.surface.c();
+        visuals.window_fill = self.surface_2.c();
         visuals.extreme_bg_color = self.bg.c();
         visuals.faint_bg_color = self.surface_2.c();
-        visuals.selection.bg_fill = self.accent.with_alpha(48);
+        visuals.selection.bg_fill = self.accent.with_alpha(64);
         visuals.selection.stroke = egui::Stroke::new(1.0, self.accent.c());
-        visuals.hyperlink_color = self.text.c();
+        visuals.hyperlink_color = self.accent_highlight.c();
         visuals.widgets.noninteractive.bg_fill = self.surface.c();
         visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, self.border.c());
-        visuals.widgets.inactive.bg_fill = self.surface_2.c();
+        visuals.widgets.inactive.bg_fill = self.surface.c();
         visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, self.border.c());
         visuals.widgets.hovered.bg_fill = self.surface_3.c();
-        visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, self.text_dim.c());
+        visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, self.secondary_border_hover.c());
         visuals.widgets.active.bg_fill = self.accent.with_alpha(32);
         visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, self.accent.c());
         visuals.window_corner_radius = egui::CornerRadius::same(self.radius as u8);
@@ -570,77 +503,118 @@ impl Theme {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn single_theme_is_monochrome_and_passes_design_limits() {
-        let t = super::Theme::mono();
-        assert_eq!(t.name, "Monochrome");
-        assert!(!t.bg.is_near_white());
-        assert!(!t.surface.is_near_white());
-        assert!(!t.surface_2.is_near_white());
-        assert!(!t.surface_3.is_near_white());
-        assert!((t.radius - 14.0).abs() < 0.01);
-        assert!((t.rail_radius - 22.0).abs() < 0.01);
-        assert!((t.tile_radius - 13.0).abs() < 0.01);
-        let mut tokens: Vec<(&str, super::Rgba)> = vec![
-            ("bg", t.bg),
-            ("bg_to", t.bg_to),
-            ("surface", t.surface),
-            ("surface_2", t.surface_2),
-            ("surface_3", t.surface_3),
-            ("border", t.border),
-            ("secondary", t.secondary),
-            ("secondary_border", t.secondary_border),
-            ("secondary_border_hover", t.secondary_border_hover),
-            ("top_highlight", t.top_highlight),
-            ("streak", t.streak),
-            ("sheen_bright", t.sheen_bright),
-            ("accent", t.accent),
-            ("accent_hover", t.accent_hover),
-            ("accent_highlight", t.accent_highlight),
-            ("accent_deep", t.accent_deep),
-            ("text", t.text),
-            ("text_dim", t.text_dim),
-            ("board_light", t.board_light),
-            ("board_dark", t.board_dark),
-            ("highlight", t.highlight),
-            ("highlight_selected", t.highlight_selected),
-            ("ring_bright", t.ring_bright),
-            ("ring_dim", t.ring_dim),
-            ("good", t.good),
-            ("warn", t.warn),
-            ("bad", t.bad),
-        ];
-        for (idx, c) in t.class.iter().enumerate() {
-            let _ = idx;
-            tokens.push(("class", *c));
+    use super::{Rgba, Theme, ThemeKind};
+
+    fn channel(v: u8) -> f32 {
+        let s = v as f32 / 255.0;
+        if s <= 0.04045 {
+            s / 12.92
+        } else {
+            ((s + 0.055) / 1.055).powf(2.4)
         }
-        for (label, c) in tokens {
-            let [r, g, b, _] = c.0;
+    }
+
+    fn luminance(c: Rgba) -> f32 {
+        0.2126 * channel(c.0[0]) + 0.7152 * channel(c.0[1]) + 0.0722 * channel(c.0[2])
+    }
+
+    fn contrast(a: Rgba, b: Rgba) -> f32 {
+        let (la, lb) = (luminance(a), luminance(b));
+        (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+    }
+
+    fn assert_pairs(theme: &Theme) {
+        let pairs: Vec<(&str, Rgba, Rgba)> = vec![
+            ("text on bg", theme.text, theme.bg),
+            ("text on bg_to", theme.text, theme.bg_to),
+            ("text on surface", theme.text, theme.surface),
+            ("text on raised", theme.text, theme.surface_2),
+            ("text on raised hover", theme.text, theme.surface_3),
+            ("muted on bg", theme.text_dim, theme.bg),
+            ("muted on bg_to", theme.text_dim, theme.bg_to),
+            ("muted on surface", theme.text_dim, theme.surface),
+            ("muted on raised", theme.text_dim, theme.surface_2),
+            ("muted on raised hover", theme.text_dim, theme.surface_3),
+            ("primary label on primary", Rgba::rgb(0x0F, 0x1A, 0x08), theme.accent),
+            ("primary label on hover", Rgba::rgb(0x0F, 0x1A, 0x08), theme.accent_hover),
+            ("primary label on pressed", Rgba::rgb(0x0F, 0x1A, 0x08), theme.accent_deep),
+            ("success on raised", theme.good, theme.surface_2),
+            ("neutral on raised", theme.warn, theme.surface_2),
+            ("danger on raised", theme.bad, theme.surface_2),
+        ];
+        for (label, fg, bg) in pairs {
+            let ratio = contrast(fg, bg);
             assert!(
-                (r as i16 - g as i16).abs() <= 8 && (g as i16 - b as i16).abs() <= 8,
-                "token {label} is not monochrome: {:?}",
-                c.0
+                ratio >= 4.5,
+                "{} [{}]: {} on {} contrast {:.2} < 4.5",
+                theme.name,
+                label,
+                fg.to_hex(),
+                bg.to_hex(),
+                ratio
             );
         }
     }
 
     #[test]
-    fn primary_button_uses_dark_text() {
-        let t = super::Theme::mono();
-        assert_eq!(t.accent.c(), egui::Color32::from_rgb(0xE6, 0xE6, 0xE6));
-        assert_eq!(t.on_accent(), egui::Color32::from_rgb(0x11, 0x11, 0x11));
+    fn both_themes_meet_text_contrast_requirements() {
+        for kind in ThemeKind::ALL {
+            let theme = kind.theme();
+            assert_eq!(theme.kind, kind);
+            assert_eq!(theme.name, kind.label());
+            assert_pairs(&theme);
+        }
+    }
+
+    #[test]
+    fn theme_tokens_match_the_shared_palette() {
+        let graphite = Theme::graphite();
+        assert_eq!(graphite.bg, Rgba::rgb(0x0A, 0x0A, 0x0B));
+        assert_eq!(graphite.bg_to, Rgba::rgb(0x1C, 0x1D, 0x20));
+        assert_eq!(graphite.surface, Rgba::rgb(0x14, 0x15, 0x17));
+        assert_eq!(graphite.surface_2, Rgba::rgb(0x1A, 0x1B, 0x1E));
+        assert_eq!(graphite.border, Rgba::rgb(0x2C, 0x2D, 0x31));
+        assert_eq!(graphite.text, Rgba::rgb(0xE6, 0xE6, 0xE6));
+        assert_eq!(graphite.text_dim, Rgba::rgb(0x8A, 0x8B, 0x90));
+        assert_eq!(graphite.accent, Rgba::rgb(0x78, 0xA8, 0x44));
+        assert_eq!(graphite.accent_hover, Rgba::rgb(0x88, 0xB9, 0x54));
+        assert_eq!(graphite.accent_deep, Rgba::rgb(0x66, 0x94, 0x37));
+        assert_eq!(graphite.accent_highlight, Rgba::rgb(0xA9, 0xD0, 0x7A));
+        assert_eq!(graphite.on_accent(), egui::Color32::from_rgb(0x0F, 0x1A, 0x08));
+
+        let walnut = Theme::walnut();
+        assert_eq!(walnut.bg, Rgba::rgb(0x2A, 0x1D, 0x15));
+        assert_eq!(walnut.bg_to, Rgba::rgb(0x3E, 0x2D, 0x22));
+        assert_eq!(walnut.surface, Rgba::rgb(0x33, 0x25, 0x1B));
+        assert_eq!(walnut.surface_2, Rgba::rgb(0x3C, 0x2C, 0x20));
+        assert_eq!(walnut.border, Rgba::rgb(0x52, 0x40, 0x2F));
+        assert_eq!(walnut.text, Rgba::rgb(0xF1, 0xEA, 0xE2));
+        assert_eq!(walnut.text_dim, Rgba::rgb(0xB7, 0xA8, 0x96));
+        assert_eq!(walnut.rail_surface, Rgba::rgb(0x2A, 0x1E, 0x16));
+        assert_eq!(graphite.radius, 12.0);
+        assert_eq!(walnut.radius, 12.0);
+        assert_eq!(graphite.ring_bright, walnut.ring_bright);
+        assert_eq!(graphite.ring_dim, walnut.ring_dim);
+    }
+
+    #[test]
+    fn default_theme_is_graphite_and_keys_round_trip() {
+        assert_eq!(ThemeKind::default(), ThemeKind::Graphite);
+        assert_eq!(Theme::default(), Theme::graphite());
+        for kind in ThemeKind::ALL {
+            assert_eq!(ThemeKind::from_key(kind.key()), Some(kind));
+        }
+        assert_eq!(ThemeKind::from_key("unknown"), None);
     }
 
     #[test]
     fn live_layout_keeps_boards_large_at_reference_sizes() {
-        // 1818x1075: height-first board rounded down to 8 px, full 460 panel.
         let (board, panel, collapsed) = super::live_layout(1818.0, 1075.0);
         assert_eq!(board % 8.0, 0.0);
         assert!(board >= 880.0, "board {board} must be at least 880 px");
         assert_eq!(panel, super::LIVE_PANEL_MAX);
         assert!(!collapsed);
 
-        // 1366x768: board stays at least 600 px with the full panel visible.
         let (board, panel, collapsed) = super::live_layout(1366.0, 768.0);
         assert_eq!(board % 8.0, 0.0);
         assert!(board >= 600.0, "board {board} must be at least 600 px");
@@ -663,15 +637,11 @@ mod tests {
 
     #[test]
     fn live_layout_collapses_panel_before_shrinking_the_board() {
-        // 1350x1075: full panel would shrink the 928 px board, so the panel
-        // collapses to an icon strip and the board keeps its full height.
         let (board, panel, collapsed) = super::live_layout(1350.0, 1075.0);
         assert_eq!(board, 928.0);
         assert_eq!(panel, super::LIVE_PANEL_COLLAPSED);
         assert!(collapsed);
 
-        // 1000x1075: even the icon panel cannot fit the full board, so only
-        // then does the board shrink, still rounded to a multiple of 8 px.
         let (board, panel, collapsed) = super::live_layout(1000.0, 1075.0);
         assert!(board < 928.0);
         assert_eq!(board % 8.0, 0.0);
@@ -682,7 +652,7 @@ mod tests {
     #[test]
     fn theme_apply_disables_egui_animations() {
         let ctx = egui::Context::default();
-        super::Theme::mono().apply(&ctx);
+        Theme::graphite().apply(&ctx);
         assert_eq!(ctx.style_of(egui::Theme::Dark).animation_time, 0.0);
         assert_eq!(ctx.style_of(egui::Theme::Light).animation_time, 0.0);
     }

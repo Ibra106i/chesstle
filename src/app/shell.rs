@@ -548,7 +548,7 @@ fn draw_sidebar(app: &mut App, ui: &mut egui::Ui) {
             );
             let radius = CornerRadius::same(theme.rail_radius.round().clamp(0.0, 255.0) as u8);
             let painter = ui.painter();
-            painter.rect_filled(rail_rect, radius, theme.surface.c());
+            painter.rect_filled(rail_rect, radius, theme.rail_surface.c());
             painter.rect_stroke(
                 rail_rect,
                 radius,

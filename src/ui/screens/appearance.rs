@@ -44,6 +44,108 @@ pub fn close(ctx: &egui::Context) {
     ctx.data_mut(|d| d.insert_temp(id("live-appearance-open"), false));
 }
 
+/// Two large preview tiles for the interface theme, shared by the Appearance
+/// drawer and Settings. Picking one applies and persists it at once.
+pub fn theme_tiles(app: &mut App, ui: &mut egui::Ui) {
+    use crate::theme::{
+        THEME_TILE_GAP, THEME_TILE_H, THEME_TILE_MIN_W, THEME_TILE_PAD, ThemeKind,
+    };
+    let active = app.theme().kind;
+    let label_theme = app.theme().clone();
+    widgets::section_label(ui, &label_theme, "Theme");
+    ui.add_space(8.0);
+    let tile_w = ((ui.available_width() - THEME_TILE_GAP) / 2.0).max(THEME_TILE_MIN_W);
+    let mut pick = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = THEME_TILE_GAP;
+        for kind in ThemeKind::ALL {
+            let theme = kind.theme();
+            let (rect, response) = ui.allocate_exact_size(
+                egui::vec2(tile_w, THEME_TILE_H),
+                egui::Sense::click(),
+            );
+            let selected = kind == active;
+            let hovered = response.hovered();
+            let painter = ui.painter().with_clip_rect(rect);
+            // Static diagonal gradient preview of the theme's background.
+            theme.paint_background(ui.ctx(), &painter, rect);
+
+            let block_h = 11.0 + 8.0 + 22.0;
+            let top = rect.top() + (rect.height() - block_h).max(0.0) / 2.0;
+            let title_y = top + 7.0;
+            let left = rect.left() + THEME_TILE_PAD;
+            let right = rect.right() - THEME_TILE_PAD;
+            painter.text(
+                egui::pos2(left, title_y),
+                Align2::LEFT_CENTER,
+                kind.label(),
+                fonts::heading(12.5),
+                theme.text.c(),
+            );
+            if selected {
+                painter.circle_filled(egui::pos2(right - 5.0, title_y), 4.0, theme.accent.c());
+            }
+
+            // Mini preview of raised surface, green primary button and text.
+            let sw_y = top + 19.0;
+            let gap = 6.0;
+            let usable = (right - left - gap * 2.0).max(12.0);
+            let card_w = usable * 0.34;
+            let btn_w = usable * 0.30;
+            let line_w = (usable - card_w - btn_w).max(8.0);
+            let card = egui::Rect::from_min_size(
+                egui::pos2(left, sw_y),
+                egui::vec2(card_w, 22.0),
+            );
+            painter.rect_filled(card, CornerRadius::same(4), theme.surface_2.c());
+            painter.rect_stroke(
+                card,
+                CornerRadius::same(4),
+                Stroke::new(1.0, theme.border.c()),
+                egui::StrokeKind::Inside,
+            );
+            let btn = egui::Rect::from_min_size(
+                egui::pos2(card.right() + gap, sw_y + 2.0),
+                egui::vec2(btn_w, 18.0),
+            );
+            painter.rect_filled(btn, CornerRadius::same(5), theme.accent.c());
+            let text_x = btn.right() + gap;
+            painter.line_segment(
+                [egui::pos2(text_x, sw_y + 7.0), egui::pos2(text_x + line_w, sw_y + 7.0)],
+                Stroke::new(3.0, theme.text.c()),
+            );
+            painter.line_segment(
+                [
+                    egui::pos2(text_x, sw_y + 15.0),
+                    egui::pos2(text_x + line_w * 0.7, sw_y + 15.0),
+                ],
+                Stroke::new(3.0, theme.text_dim.c()),
+            );
+
+            let outline = if selected {
+                Stroke::new(2.0, theme.accent.c())
+            } else if hovered {
+                Stroke::new(1.0, theme.secondary_border_hover.c())
+            } else {
+                Stroke::new(1.0, theme.border.c())
+            };
+            painter.rect_stroke(
+                rect,
+                CornerRadius::same(theme.radius.round() as u8),
+                outline,
+                egui::StrokeKind::Inside,
+            );
+            if response.clicked() {
+                pick = Some(kind);
+            }
+        }
+    });
+    if let Some(kind) = pick {
+        let ctx = ui.ctx().clone();
+        app.set_theme_kind(kind, &ctx);
+    }
+}
+
 /// Draw the drawer sheet. Called once per frame from the live screen, even
 /// while closed, so the shared drawer can play its close slide.
 pub fn draw(app: &mut App, ctx: &egui::Context, theme: &Theme) {
@@ -55,6 +157,9 @@ pub fn draw(app: &mut App, ctx: &egui::Context, theme: &Theme) {
         "Appearance",
         open,
         |content, theme| {
+            theme_tiles(app, content);
+            content.add_space(16.0);
+
             let mut tab = ctx
                 .data(|d| d.get_temp::<usize>(id("live-appearance-tab")))
                 .unwrap_or(0);

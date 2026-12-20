@@ -1217,16 +1217,10 @@ fn appearance(app: &mut App, ui: &mut egui::Ui) {
     let board_theme = app.board_theme();
     let locale = app.locale;
     widgets::card(ui, &theme, 20.0, |ui| {
-        widgets::section_label(ui, &theme, "Theme");
-        ui.add_space(6.0);
+        crate::ui::screens::appearance::theme_tiles(app, ui);
+        ui.add_space(8.0);
         ui.label(
-            RichText::new("Monochrome")
-                .font(fonts::heading(13.5))
-                .color(theme.text.c()),
-        );
-        ui.add_space(4.0);
-        ui.label(
-            RichText::new("Chesstle uses one quiet monochrome theme: dark grey surfaces, soft white for active controls and a muted grey board. Custom themes and presets are no longer used.")
+            RichText::new("Graphite and Walnut change every surface, border and text colour instantly. Your board and piece set stay as selected below.")
                 .font(FontId::proportional(11.5))
                 .color(theme.text_dim.c()),
         );
