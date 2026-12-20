@@ -51,18 +51,18 @@ pub enum PathwayKey {
 
 /// What one node's stored payload says the map should open.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct NodePayload {
-    role: String,
-    theme: Option<String>,
-    band: Option<usize>,
-    lesson_key: Option<String>,
-    label: Option<String>,
-    placeholder: bool,
-    reason: Option<String>,
+pub(crate) struct NodePayload {
+    pub(crate) role: String,
+    pub(crate) theme: Option<String>,
+    pub(crate) band: Option<usize>,
+    pub(crate) lesson_key: Option<String>,
+    pub(crate) label: Option<String>,
+    pub(crate) placeholder: bool,
+    pub(crate) reason: Option<String>,
 }
 
 /// Decode a stored payload. Called from the load worker, never in a frame.
-fn decode_payload(raw: &str) -> NodePayload {
+pub(crate) fn decode_payload(raw: &str) -> NodePayload {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(raw) else {
         return NodePayload::default();
     };

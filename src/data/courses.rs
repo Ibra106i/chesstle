@@ -405,6 +405,20 @@ impl Db {
         Ok(rows)
     }
 
+    /// Map every lesson key of this profile to its lesson id.
+    pub fn lesson_ids_by_key(&self, profile_id: i64) -> Result<std::collections::HashMap<String, i64>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT l.lesson_key, l.id
+             FROM lessons l
+             JOIN courses c ON c.id = l.course_id
+             WHERE c.profile_id = ?1 AND l.lesson_key != ''",
+        )?;
+        let rows = stmt
+            .query_map(params![profile_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?
+            .collect::<rusqlite::Result<std::collections::HashMap<_, _>>>()?;
+        Ok(rows)
+    }
+
     /// One lesson owned by the profile, with progress.
     pub fn course_lesson(&self, profile_id: i64, lesson_id: i64) -> Result<Option<LessonRow>> {
         let all: Option<(i64,)> = self

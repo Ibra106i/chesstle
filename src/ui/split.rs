@@ -12,9 +12,13 @@
 //! between the live game and either split screen never resizes or shifts the
 //! board.
 
-use egui::{Rect, Ui, pos2, vec2};
+use egui::{Align2, CornerRadius, Rect, Sense, Stroke, Ui, pos2, vec2};
 
-use crate::theme::{LIVE_GAP, LIVE_MARGIN_Y, live_layout};
+use crate::assets::{fonts, icons};
+use crate::theme::{
+    LIVE_GAP, LIVE_MARGIN_Y, LIVE_PANEL_PAD, SPLIT_HEADER_GAP, SPLIT_HEADER_ICON,
+    SPLIT_TITLE_SIZE, Theme, live_layout,
+};
 
 /// Resolved geometry for one split screen frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -95,6 +99,62 @@ pub fn show<R>(
     }
 
     (result, geo)
+}
+
+/// Draw the common side-panel header: a rounded icon tile beside the title.
+pub fn panel_header(ui: &mut Ui, theme: &Theme, icon: &str, title: &str) {
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(vec2(width, SPLIT_HEADER_ICON), Sense::hover());
+    let tile = Rect::from_min_size(rect.min, vec2(SPLIT_HEADER_ICON, SPLIT_HEADER_ICON));
+    ui.painter().rect_filled(
+        tile,
+        CornerRadius::same(theme.radius.clamp(0.0, 10.0) as u8),
+        theme.surface_2.c(),
+    );
+    ui.painter().rect_stroke(
+        tile,
+        CornerRadius::same(theme.radius.clamp(0.0, 10.0) as u8),
+        Stroke::new(1.0, theme.border.c()),
+        egui::StrokeKind::Inside,
+    );
+    let icon_rect = tile.shrink(7.0);
+    icons::paint(ui, icon, icon_rect, theme.accent.c());
+    ui.painter().text(
+        pos2(tile.right() + SPLIT_HEADER_GAP, rect.center().y),
+        Align2::LEFT_CENTER,
+        title,
+        fonts::heading(SPLIT_TITLE_SIZE),
+        theme.text.c(),
+    );
+}
+
+/// Draw content inside a live-style side panel container: raised surface,
+/// hairline border, shared radius and 16 px padding.
+pub fn panel<R>(
+    ui: &mut Ui,
+    theme: &Theme,
+    rect: Rect,
+    id_salt: &str,
+    add: impl FnOnce(&mut Ui, Rect) -> R,
+) -> R {
+    let painter = ui.painter_at(rect);
+    let radius = egui::CornerRadius::same(theme.radius.min(20.0) as u8);
+    painter.rect_filled(rect, radius, theme.surface.c());
+    painter.rect_stroke(
+        rect,
+        radius,
+        egui::Stroke::new(1.0, theme.border.c()),
+        egui::StrokeKind::Inside,
+    );
+    let inner = rect.shrink(LIVE_PANEL_PAD);
+    let mut panel_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt(format!("{id_salt}-inner"))
+            .max_rect(inner)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    panel_ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+    add(&mut panel_ui, inner)
 }
 
 #[cfg(test)]

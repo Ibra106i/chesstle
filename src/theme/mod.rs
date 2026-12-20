@@ -255,6 +255,71 @@ pub const HOME_BODY_SIZE: f32 = 13.0;
 pub const HOME_SMALL_SIZE: f32 = 11.0;
 pub const HOME_TINY_SIZE: f32 = 10.0;
 
+/// Learn and Puzzles split-panel metrics.
+pub const SPLIT_PANEL_RADIUS: f32 = 12.0;
+pub const SPLIT_HEADER_ICON: f32 = 32.0;
+pub const SPLIT_HEADER_GAP: f32 = 10.0;
+pub const SPLIT_TITLE_SIZE: f32 = 20.0;
+pub const SPLIT_BODY_SIZE: f32 = 13.0;
+pub const SPLIT_SMALL_SIZE: f32 = 11.5;
+pub const SPLIT_SECTION_GAP: f32 = 12.0;
+pub const SPLIT_AVATAR: f32 = 32.0;
+pub const SPLIT_AVATAR_GAP: f32 = 8.0;
+pub const SPLIT_BUBBLE_PAD_X: f32 = 12.0;
+pub const SPLIT_BUBBLE_PAD_Y: f32 = 8.0;
+pub const SPLIT_BUBBLE_RADIUS: f32 = 10.0;
+pub const SPLIT_BUBBLE_LINE: f32 = 17.0;
+pub const SPLIT_FOOTER_H: f32 = 40.0;
+pub const SPLIT_FOOTER_GAP: f32 = 12.0;
+pub const SPLIT_SECTION_H: f32 = 18.0;
+pub const SPLIT_LIST_BTN: f32 = 40.0;
+pub const PATH_NODE: f32 = 44.0;
+pub const PATH_NODE_RADIUS: f32 = 12.0;
+pub const PATH_NODE_ICON: f32 = 22.0;
+pub const PATH_ROW_H: f32 = 60.0;
+pub const PATH_AMP: f32 = 52.0;
+pub const PATH_LINE_W: f32 = 2.0;
+pub const PATH_LABEL_SIZE: f32 = 12.0;
+pub const PATH_LABEL_GAP: f32 = 10.0;
+pub const PATH_EDGE_PAD: f32 = 24.0;
+pub const PATH_RING_W: f32 = 2.0;
+pub const PATH_NODE_STATE_GAP: f32 = 2.0;
+pub const PUZZLE_CHIP_H: f32 = 32.0;
+pub const PUZZLE_MARK: f32 = 20.0;
+pub const PUZZLE_MARK_GAP: f32 = 4.0;
+pub const PUZZLE_PROGRESS_H: f32 = 6.0;
+pub const PUZZLE_BOARD_PAD: f32 = 0.0;
+
+/// Accounts & Import game archive metrics.
+pub const ARCHIVE_ROW_H: f32 = 96.0;
+pub const ARCHIVE_ROW_GAP: f32 = 8.0;
+pub const ARCHIVE_ROW_PAD_X: f32 = 12.0;
+pub const ARCHIVE_THUMB: f32 = 72.0;
+pub const ARCHIVE_THUMB_GAP: f32 = 12.0;
+pub const ARCHIVE_RESULT_W: f32 = 128.0;
+pub const ARCHIVE_DATE_W: f32 = 92.0;
+pub const ARCHIVE_CHECK_W: f32 = 28.0;
+pub const ARCHIVE_PLAYER_SIZE: f32 = 13.0;
+pub const ARCHIVE_META_SIZE: f32 = 11.5;
+pub const ARCHIVE_SMALL_SIZE: f32 = 10.5;
+pub const ARCHIVE_LINE_H: f32 = 18.0;
+pub const ARCHIVE_LINE_GAP: f32 = 2.0;
+pub const ARCHIVE_FILTER_H: f32 = 36.0;
+pub const ARCHIVE_FILTER_GAP: f32 = 8.0;
+pub const ARCHIVE_ACTION_BAR_H: f32 = 48.0;
+pub const ARCHIVE_PROGRESS_H: f32 = 4.0;
+pub const ARCHIVE_SQ: f32 = 14.0;
+pub const ARCHIVE_SQ_GAP: f32 = 6.0;
+pub const ARCHIVE_TOP_ROW_H: f32 = 44.0;
+pub const ARCHIVE_RESULT_ICON: f32 = 18.0;
+pub const ARCHIVE_SORT_W: f32 = 150.0;
+pub const ARCHIVE_SEARCH_W: f32 = 220.0;
+pub const ARCHIVE_SOURCE_W: f32 = 136.0;
+pub const ARCHIVE_TIME_W: f32 = 112.0;
+pub const ARCHIVE_BUFFER_ROWS: usize = 4;
+pub const ARCHIVE_REPLAY_BATCH: usize = 12;
+pub const ARCHIVE_CARD_GAP: f32 = 12.0;
+
 /// Side panel width: 28% of the window clamped to 320–460 px.
 pub fn live_panel_width(window_w: f32) -> f32 {
     (window_w * LIVE_PANEL_PCT / 100.0).clamp(LIVE_PANEL_MIN, LIVE_PANEL_MAX)

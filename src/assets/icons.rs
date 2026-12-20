@@ -52,6 +52,10 @@ pub const NAMES: &[&str] = &[
     "result-win",
     "result-loss",
     "result-draw",
+    "list",
+    "lesson-watch",
+    "lesson-find",
+    "lesson-quiz",
 ];
 
 const SOURCES: &[(&str, &str)] = &[
@@ -171,6 +175,19 @@ const SOURCES: &[(&str, &str)] = &[
     (
         "result-draw",
         include_str!("../../assets/icons/result-draw.svg"),
+    ),
+    ("list", include_str!("../../assets/icons/list.svg")),
+    (
+        "lesson-watch",
+        include_str!("../../assets/icons/lesson-watch.svg"),
+    ),
+    (
+        "lesson-find",
+        include_str!("../../assets/icons/lesson-find.svg"),
+    ),
+    (
+        "lesson-quiz",
+        include_str!("../../assets/icons/lesson-quiz.svg"),
     ),
 ];
 
