@@ -1214,6 +1214,7 @@ fn performance(app: &mut App, ui: &mut egui::Ui) {
 
 fn appearance(app: &mut App, ui: &mut egui::Ui) {
     let theme = app.theme().clone();
+    let board_theme = app.board_theme();
     let locale = app.locale;
     widgets::card(ui, &theme, 20.0, |ui| {
         widgets::section_label(ui, &theme, "Theme");
@@ -1236,10 +1237,11 @@ fn appearance(app: &mut App, ui: &mut egui::Ui) {
     widgets::card(ui, &theme, 20.0, |ui| {
         widgets::section_label(ui, &theme, locale.pick("Board colours", "Board colors"));
         ui.add_space(6.0);
-        // The two square colours the board uses, drawn from the same tokens.
+        // The two square colours the selected board uses, drawn from the same
+        // source of truth as the live board.
         let (r, _) = ui.allocate_exact_size(vec2(120.0, 48.0), egui::Sense::hover());
         let half = r.width() / 2.0;
-        for (i, c) in [theme.board_light.c(), theme.board_dark.c()]
+        for (i, c) in [board_theme.board_light.c(), board_theme.board_dark.c()]
             .iter()
             .enumerate()
         {
@@ -1253,11 +1255,14 @@ fn appearance(app: &mut App, ui: &mut egui::Ui) {
             );
         }
         ui.add_space(4.0);
+        let board_name = crate::assets::lichess::board_set(&app.board_id)
+            .map(|b| crate::assets::lichess::pretty_name(b.name))
+            .unwrap_or_else(|| "Monochrome".into());
         ui.label(
             RichText::new(format!(
-                "Muted grey · light {} · dark {}",
-                theme.board_light.to_hex(),
-                theme.board_dark.to_hex()
+                "{board_name} · light {} · dark {}",
+                board_theme.board_light.to_hex(),
+                board_theme.board_dark.to_hex()
             ))
             .font(fonts::mono(10.5))
             .color(theme.text_dim.c()),
@@ -1270,14 +1275,21 @@ fn appearance(app: &mut App, ui: &mut egui::Ui) {
         widgets::section_label(ui, &theme, "Piece set");
         ui.add_space(6.0);
         let custom = app.pieces_custom.is_some();
+        let piece_name = crate::assets::lichess::piece_set(&app.piece_id)
+            .map(|s| crate::assets::lichess::pretty_name(s.name))
+            .unwrap_or_else(|| "Cburnett".into());
+        let piece_line = if app.piece_id == crate::theme::APPEARANCE_DEFAULT_PIECE
+            && custom
+            && app.pieces_use_imported
+        {
+            "Imported set · 12 SVGs stored in this profile".to_string()
+        } else {
+            format!("{piece_name} · 12 bundled SVGs, rendered at any board size")
+        };
         ui.label(
-            RichText::new(if custom {
-                "Imported set · 12 SVGs stored in this profile"
-            } else {
-                "Cburnett · 12 bundled SVGs, rendered at any board size"
-            })
-            .font(fonts::heading(13.5))
-            .color(theme.text.c()),
+            RichText::new(piece_line)
+                .font(fonts::heading(13.5))
+                .color(theme.text.c()),
         );
         ui.add_space(4.0);
         ui.label(

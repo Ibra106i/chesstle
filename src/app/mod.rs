@@ -781,11 +781,13 @@ impl App {
         &self.theme
     }
 
-    /// Artwork sources for board widgets: imported when selected and present,
-    /// otherwise `None` so the bundled Cburnett set is used.
-    pub fn piece_sources(&self) -> Option<crate::assets::pieces::PieceSources> {
-        if self.piece_id != crate::theme::APPEARANCE_DEFAULT_PIECE
-            && let Some(sources) = crate::assets::lichess::piece_sources(&self.piece_id)
+    /// Artwork sources for one piece-set id: a bundled Lichess set wins, then
+    /// the profile's imported set, then `None` for bundled Cburnett. The
+    /// selected set uses [`Self::piece_sources`]; Appearance previews resolve
+    /// each candidate row through this same function.
+    pub fn piece_sources_for(&self, piece_id: &str) -> Option<crate::assets::pieces::PieceSources> {
+        if piece_id != crate::theme::APPEARANCE_DEFAULT_PIECE
+            && let Some(sources) = crate::assets::lichess::piece_sources(piece_id)
         {
             return Some(sources);
         }
@@ -796,15 +798,27 @@ impl App {
         }
     }
 
-    /// The theme with the selected Lichess board colours applied. The base
-    /// theme is untouched; only the live board receives the override.
-    pub fn board_theme(&self) -> Theme {
+    /// Artwork sources for board widgets: imported when selected and present,
+    /// otherwise `None` so the bundled Cburnett set is used.
+    pub fn piece_sources(&self) -> Option<crate::assets::pieces::PieceSources> {
+        self.piece_sources_for(&self.piece_id)
+    }
+
+    /// The base theme with one board id's square colours applied. Every board
+    /// and preview resolves its colours through here.
+    pub fn board_theme_for(&self, board_id: &str) -> Theme {
         let mut theme = self.theme.clone();
-        if let Some((light, dark)) = crate::assets::lichess::board_colors(&self.board_id) {
+        if let Some((light, dark)) = crate::assets::lichess::board_colors(board_id) {
             theme.board_light = light;
             theme.board_dark = dark;
         }
         theme
+    }
+
+    /// The theme with the selected Lichess board colours applied. The base
+    /// theme is untouched; only the board receives the override.
+    pub fn board_theme(&self) -> Theme {
+        self.board_theme_for(&self.board_id)
     }
 
     /// Select a board (mono or a Lichess board id), apply it live and persist.
@@ -2437,6 +2451,52 @@ mod routing_tests {
         app.set_appearance_piece(crate::theme::APPEARANCE_DEFAULT_PIECE);
         assert_eq!(app.board_theme().board_light, base.board_light);
         assert!(app.piece_sources().is_none());
+    }
+
+    #[test]
+    fn appearance_selection_reaches_open_future_and_reloaded_boards() {
+        use crate::assets::pieces::PieceArt;
+        use crate::ui::board;
+
+        let mut app = test_support::test_app();
+        let profile = app.active_profile;
+        let mut open = PieceArt::new();
+        let mut open_rev = None;
+        board::sync_pieces(&mut open, &mut open_rev, &app);
+        let before = open.revision();
+
+        // Board and piece changes both land in the single source of truth.
+        app.set_appearance_board("blue");
+        app.set_appearance_piece("maestro");
+
+        // Already-open board caches refresh on their next draw...
+        board::sync_pieces(&mut open, &mut open_rev, &app);
+        assert_eq!(open_rev, Some(app.pieces_revision));
+        assert_ne!(open.revision(), before);
+
+        // ...and boards created later start from the same selection.
+        let mut later = PieceArt::new();
+        let mut later_rev = None;
+        board::sync_pieces(&mut later, &mut later_rev, &app);
+        assert_eq!(later_rev, Some(app.pieces_revision));
+
+        // Preview candidate resolution shares the selected-set path.
+        let (light, dark) = crate::assets::lichess::board_colors("blue").unwrap();
+        assert_eq!(app.board_theme().board_light, light);
+        assert_eq!(app.board_theme().board_dark, dark);
+        assert_eq!(app.board_theme_for("blue").board_light, light);
+        assert_eq!(app.piece_sources_for("maestro"), app.piece_sources());
+        assert_ne!(
+            app.piece_sources_for("maestro"),
+            app.piece_sources_for(crate::theme::APPEARANCE_DEFAULT_PIECE)
+        );
+
+        // Reloading from the profile database reproduces the same board and set.
+        let (board_id, piece_id) = load_appearance(&app.db, profile);
+        assert_eq!(board_id, "blue");
+        assert_eq!(piece_id, "maestro");
+        assert_eq!(app.board_theme_for(&board_id).board_light, light);
+        assert_eq!(app.piece_sources_for(&piece_id), app.piece_sources());
     }
 
     #[test]

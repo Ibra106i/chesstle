@@ -1766,10 +1766,7 @@ fn sync_pieces(app: &mut App) {
     let Some(state) = app.live.as_mut() else {
         return;
     };
-    if state.pieces_rev != Some(revision) {
-        state.pieces.set_sources(sources);
-        state.pieces_rev = Some(revision);
-    }
+    board::apply_piece_sources(&mut state.pieces, &mut state.pieces_rev, revision, sources);
 }
 
 /// End the game for a reason the rules cannot express.

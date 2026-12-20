@@ -1,19 +1,24 @@
 //! Appearance & sounds drawer, opened from the cogwheel under the live
 //! game's side panel.
 //!
-//! Boards and piece sets come from the bundled Lichess (lila) artwork. The
-//! lists are lazy: a preview is decoded/rasterised only when its row is about
-//! to be drawn, then cached as a texture for the rest of the session. Picking
-//! a row applies it to the live board immediately and persists it per profile.
+//! Boards and piece sets come from the bundled Lichess (lila) artwork. Rows
+//! preview through the shared board component: board tiles use
+//! [`board::thumbnail`] and piece tiles use [`board::piece_preview`], with each
+//! row's own cached [`PieceArt`]. Picking a row updates the profile's single
+//! source of truth immediately and persists it per profile.
 
-use egui::{Align2, Color32, ColorImage, CornerRadius, RichText, Stroke, TextureHandle};
+use std::sync::{Arc, Mutex};
+
+use egui::{Align2, CornerRadius, RichText, Stroke};
 
 use crate::app::App;
 use crate::assets::fonts;
 use crate::assets::lichess;
+use crate::assets::pieces::{PieceArt, PieceSources};
 use crate::theme::{
     APPEARANCE_DEFAULT_BOARD, APPEARANCE_DEFAULT_PIECE, APPEARANCE_ROW_H, APPEARANCE_TILE, Theme,
 };
+use crate::ui::board;
 use crate::ui::widgets::{self, ButtonKind};
 
 const ROW_GAP: f32 = 6.0;
@@ -120,12 +125,12 @@ fn boards(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui, theme: &Theme) 
             for index in range {
                 let selected_id = app.board_id.as_str();
                 let clicked = if index == 0 {
-                    let light = theme.board_light.c();
-                    let dark = theme.board_dark.c();
+                    let preview = app.board_theme_for(APPEARANCE_DEFAULT_BOARD);
                     row(
+                        app,
                         ui,
                         theme,
-                        Tile::Swatch(light, dark),
+                        Tile::Board(preview),
                         "Monochrome",
                         "Theme squares",
                         "",
@@ -138,23 +143,13 @@ fn boards(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui, theme: &Theme) 
                     )
                 } else {
                     let board = &lichess::BOARDS[index - 1];
-                    let (swatch_l, swatch_d) = lichess::board_colors(board.id)
-                        .map(|(l, d)| (l.c(), d.c()))
-                        .unwrap_or((theme.board_light.c(), theme.board_dark.c()));
-                    let tile = match board.thumbnail {
-                        Some(bytes) => match cached_texture(ctx, "board", board.id, || {
-                            decode_image(bytes)
-                        }) {
-                            Some(tex) => Tile::Image(tex),
-                            None => Tile::Swatch(swatch_l, swatch_d),
-                        },
-                        None => Tile::Swatch(swatch_l, swatch_d),
-                    };
+                    let preview = app.board_theme_for(board.id);
                     let flags = flags_for(board.nc, board.sa);
                     row(
+                        app,
                         ui,
                         theme,
-                        tile,
+                        Tile::Board(preview),
                         &pretty(board.name),
                         board.author,
                         &flags,
@@ -179,6 +174,7 @@ fn boards(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui, theme: &Theme) 
         });
     if let Some(chosen) = pick {
         app.set_appearance_board(&chosen);
+        ctx.request_repaint();
     }
 }
 
@@ -193,9 +189,10 @@ fn pieces(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui, theme: &Theme) 
         .show_rows(ui, stride, total, |ui, range| {
             for index in range {
                 let selected_id = app.piece_id.as_str();
-                let (set_id, title, subtitle, flags, tooltip) = if index == 0 {
+                let (set_id, source_rev, title, subtitle, flags, tooltip) = if index == 0 {
                     (
                         APPEARANCE_DEFAULT_PIECE,
+                        app.pieces_revision,
                         "Cburnett".to_string(),
                         if app.pieces_use_imported && app.pieces_custom.is_some() {
                             "Imported set in this profile".to_string()
@@ -209,19 +206,16 @@ fn pieces(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui, theme: &Theme) 
                     let set = &lichess::PIECES[index - 1];
                     (
                         set.id,
+                        0,
                         pretty(set.name),
                         set.author.to_string(),
                         flags_for(set.nc, set.sa),
                         format!("{} · {} · {}", pretty(set.name), set.author, set.license),
                     )
                 };
-                let tile = match cached_texture(ctx, "piece", set_id, || {
-                    piece_preview_image(set_id)
-                }) {
-                    Some(tex) => Tile::Image(tex),
-                    None => Tile::Initial(title.chars().next().unwrap_or('?')),
-                };
+                let tile = Tile::Piece { set_id, source_rev };
                 let clicked = row(
+                    app,
                     ui,
                     theme,
                     tile,
@@ -239,6 +233,7 @@ fn pieces(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui, theme: &Theme) 
         });
     if let Some(chosen) = pick {
         app.set_appearance_piece(&chosen);
+        ctx.request_repaint();
     }
 }
 
@@ -401,15 +396,39 @@ fn flags_for(nc: bool, sa: bool) -> String {
 }
 
 enum Tile {
-    Swatch(Color32, Color32),
-    Image(TextureHandle),
-    Initial(char),
+    Board(Theme),
+    Piece {
+        set_id: &'static str,
+        source_rev: u64,
+    },
+}
+
+type PreviewArt = Arc<Mutex<PieceArt>>;
+
+/// Cache one preview [`PieceArt`] per candidate set. The closure only runs
+/// on the first frame a row is visible, so the preview uses the same
+/// resolution path as the live board without rebuilding sources every frame.
+fn preview_art(
+    ctx: &egui::Context,
+    key: &str,
+    make_sources: impl FnOnce() -> Option<PieceSources>,
+) -> PreviewArt {
+    let tex_id = egui::Id::unique(format!("appearance-preview-art-v2-{key}"));
+    if let Some(art) = ctx.data(|d| d.get_temp::<PreviewArt>(tex_id)) {
+        return art;
+    }
+    let mut pieces = PieceArt::new();
+    pieces.set_sources(make_sources());
+    let art = Arc::new(Mutex::new(pieces));
+    ctx.data_mut(|d| d.insert_temp(tex_id, art.clone()));
+    art
 }
 
 /// One 60 px row: 44 px preview tile, name, secondary line and optional
 /// license flags. Selected rows get a polished silver ring around the tile.
 #[allow(clippy::too_many_arguments)]
 fn row(
+    app: &App,
     ui: &mut egui::Ui,
     theme: &Theme,
     tile: Tile,
@@ -444,38 +463,31 @@ fn row(
     let tile_radius = CornerRadius::same(8);
     let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
 
-    // A plain swatch or alpha-backed image sits on its own quiet tile.
+    // Every preview sits on its own quiet tile and is painted through the
+    // shared board renderer, so it matches the live board exactly.
     painter.rect_filled(tile_rect, tile_radius, theme.surface_3.c());
     let inset = tile_rect.shrink(2.0);
-    match &tile {
-        Tile::Swatch(light, dark) => {
-            let half = inset.width() * 0.5;
-            for (i, colour) in [*light, *dark, *dark, *light].iter().enumerate() {
-                let x = inset.left() + half * (i % 2) as f32;
-                let y = inset.top() + half * (i / 2) as f32;
-                painter.rect_filled(
-                    egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(half, half)),
-                    CornerRadius::ZERO,
-                    *colour,
+    match tile {
+        Tile::Board(preview_theme) => {
+            let art = preview_art(ui.ctx(), "board", || None);
+            if let Ok(mut pieces) = art.lock() {
+                board::thumbnail(
+                    &painter,
+                    &preview_theme,
+                    &mut pieces,
+                    ui.ctx(),
+                    &shakmaty::Board::new(),
+                    inset,
+                    false,
                 );
             }
         }
-        Tile::Image(tex) => {
-            painter.image(
-                tex.id(),
-                inset,
-                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                Color32::WHITE,
-            );
-        }
-        Tile::Initial(ch) => {
-            painter.text(
-                inset.center(),
-                Align2::CENTER_CENTER,
-                ch.to_string(),
-                fonts::heading(17.0),
-                theme.text_dim.c(),
-            );
+        Tile::Piece { set_id, source_rev } => {
+            let key = format!("piece-{set_id}-{source_rev}");
+            let art = preview_art(ui.ctx(), &key, || app.piece_sources_for(set_id));
+            if let Ok(mut pieces) = art.lock() {
+                board::piece_preview(&painter, &mut pieces, ui.ctx(), inset);
+            }
         }
     }
     if selected {
@@ -533,105 +545,6 @@ fn row(
     response.clicked()
 }
 
-fn cached_texture(
-    ctx: &egui::Context,
-    kind: &str,
-    key: &str,
-    make: impl FnOnce() -> Option<ColorImage>,
-) -> Option<TextureHandle> {
-    let tex_id = egui::Id::unique(format!("appearance-preview-v1-{kind}-{key}"));
-    if let Some(tex) = ctx.data(|d| d.get_temp::<TextureHandle>(tex_id)) {
-        return Some(tex);
-    }
-    let image = make()?;
-    let tex = ctx.load_texture(
-        format!("appearance-{kind}-{key}"),
-        image,
-        egui::TextureOptions::LINEAR,
-    );
-    ctx.data_mut(|d| d.insert_temp(tex_id, tex.clone()));
-    Some(tex)
-}
-
-fn decode_image(bytes: &[u8]) -> Option<ColorImage> {
-    let img = image::load_from_memory(bytes).ok()?.to_rgba8();
-    let (w, h) = img.dimensions();
-    Some(ColorImage::from_rgba_unmultiplied(
-        [w as usize, h as usize],
-        img.as_raw(),
-    ))
-}
-
-/// A small two-piece swatch (white knight beside black knight) for one set.
-fn piece_preview_image(set_id: &str) -> Option<ColorImage> {
-    let side = APPEARANCE_TILE as usize;
-    let mut canvas = vec![Color32::TRANSPARENT; side * side];
-    let piece_size = 28u32;
-    let sources = [
-        lichess::piece_preview_src(set_id, 'w', 'n'),
-        lichess::piece_preview_src(set_id, 'b', 'n'),
-    ];
-    let offsets = [2usize, side - piece_size as usize + 2];
-    let tops = [side - piece_size as usize - 2; 2];
-    let mut any = false;
-    for (svg, x0, y0) in sources
-        .iter()
-        .zip(offsets)
-        .zip(tops)
-        .map(|((s, x), y)| (*s, x, y))
-    {
-        let Some(svg) = svg else {
-            continue;
-        };
-        let Some(img) = crate::assets::pieces::render_piece(svg, piece_size) else {
-            continue;
-        };
-        any = true;
-        let [w, h] = img.resolution();
-        for y in 0..h.min(side.saturating_sub(y0)) {
-            for x in 0..w.min(side.saturating_sub(x0)) {
-                let src = img.pixels()[y * w + x];
-                if src.a() == 0 {
-                    continue;
-                }
-                let dst = &mut canvas[(y0 + y) * side + x0 + x];
-                *dst = blend_over(*dst, src);
-            }
-        }
-    }
-    any.then(|| ColorImage::from_rgba_premultiplied([side, side], &rgba_premultiplied(&canvas)))
-}
-
-fn blend_over(dst: Color32, src: Color32) -> Color32 {
-    // Both are premultiplied RGBA; standard source-over.
-    let sa = src.a() as u32;
-    let inv = 255 - sa;
-    let ch = |s: u8, d: u8| ((s as u32 * 255 + d as u32 * inv) / 255).min(255) as u8;
-    Color32::from_rgba_premultiplied(
-        ch(src.r(), dst.r()),
-        ch(src.g(), dst.g()),
-        ch(src.b(), dst.b()),
-        (sa + dst.a() as u32 * inv / 255).min(255) as u8,
-    )
-}
-
-fn rgba_premultiplied(pixels: &[Color32]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(pixels.len() * 4);
-    for p in pixels {
-        out.extend_from_slice(&[p.r(), p.g(), p.b(), p.a()]);
-    }
-    out
-}
-
 fn pretty(name: &str) -> String {
-    name.split('-')
-        .map(|part| {
-            let mut chars = part.chars();
-            match chars.next() {
-                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
-                None => String::new(),
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+    lichess::pretty_name(name)
 }

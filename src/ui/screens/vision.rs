@@ -288,7 +288,13 @@ impl VisionUi {
     }
 }
 
-fn draw_grid(ui: &mut Ui, theme: &Theme, state: &mut VisionUi, pending: &mut Vec<String>) {
+fn draw_grid(
+    ui: &mut Ui,
+    theme: &Theme,
+    board_theme: &Theme,
+    state: &mut VisionUi,
+    pending: &mut Vec<String>,
+) {
     let cell = 36.0;
     let label = 16.0;
     let gap = 2.0;
@@ -329,9 +335,9 @@ fn draw_grid(ui: &mut Ui, theme: &Theme, state: &mut VisionUi, pending: &mut Vec
                     let name = square_name(index);
                     let light = (file + rank) % 2 == 1;
                     let base = if light {
-                        theme.board_light.c()
+                        board_theme.board_light.c()
                     } else {
-                        theme.board_dark.c()
+                        board_theme.board_dark.c()
                     };
                     let (rect, response) = ui.allocate_exact_size(
                         vec2(cell, cell),
@@ -418,6 +424,7 @@ pub fn handle_escape(app: &mut App) -> bool {
 
 pub fn draw(app: &mut App, ui: &mut Ui) {
     let theme = app.theme().clone();
+    let board_theme = app.board_theme();
     let mut state = std::mem::take(&mut app.vision_ui);
     state.pump();
     state.ensure_scores(app);
@@ -541,7 +548,7 @@ pub fn draw(app: &mut App, ui: &mut Ui) {
 
         let mut clicked_squares = Vec::new();
         if state.drill != VisionDrill::SquareColour {
-            draw_grid(ui, &theme, &mut state, &mut clicked_squares);
+            draw_grid(ui, &theme, &board_theme, &mut state, &mut clicked_squares);
         } else {
             ui.horizontal(|ui| {
                 if widgets::button(ui, &theme, "Light", ButtonKind::Secondary).clicked() {

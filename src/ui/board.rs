@@ -849,17 +849,56 @@ fn resolve(game: &Game, from: Square, to: Square, state: &mut BoardState) -> Opt
     }
 }
 
+/// Apply one resolved piece source to a cache when its revision changed.
+/// Shared by screen boards and the live screen so every board picks up a
+/// piece-set change on its very next draw.
+pub fn apply_piece_sources(
+    pieces: &mut PieceArt,
+    revision: &mut Option<u64>,
+    source_revision: u64,
+    sources: Option<crate::assets::pieces::PieceSources>,
+) {
+    if *revision != Some(source_revision) {
+        pieces.set_sources(sources);
+        *revision = Some(source_revision);
+    }
+}
+
 /// Keep a screen's piece cache in step with the profile's selected piece set.
 /// Storing just the revision keeps this O(1) on every frame, and bumping the
 /// revision when the set changes makes every open board re-render at once.
-pub fn sync_pieces(
+pub fn sync_pieces(pieces: &mut PieceArt, revision: &mut Option<u64>, app: &crate::app::App) {
+    apply_piece_sources(pieces, revision, app.pieces_revision, app.piece_sources());
+}
+
+/// Paint the two-knight set preview used by the Appearance panel through the
+/// same [`PieceArt`] texture path as a board square.
+pub fn piece_preview(
+    painter: &egui::Painter,
     pieces: &mut PieceArt,
-    revision: &mut Option<u64>,
-    app: &crate::app::App,
+    ctx: &egui::Context,
+    rect: Rect,
 ) {
-    if *revision != Some(app.pieces_revision) {
-        pieces.set_sources(app.piece_sources());
-        *revision = Some(app.pieces_revision);
+    let side = rect.width().min(rect.height()).max(1.0);
+    let cell = side * 0.5;
+    let ppp = ctx.pixels_per_point();
+    let now = ctx.input(|i| i.time);
+    pieces.sync_size(ctx, cell * ppp, now);
+    for (colour, centre_x) in [
+        (Color::White, rect.left() + side * 0.25),
+        (Color::Black, rect.left() + side * 0.75),
+    ] {
+        let cell_rect = Rect::from_center_size(pos2(centre_x, rect.center().y), vec2(cell, cell));
+        draw_piece(
+            painter,
+            pieces,
+            ctx,
+            (colour, Role::Knight),
+            cell_rect,
+            cell,
+            ppp,
+            None,
+        );
     }
 }
 
