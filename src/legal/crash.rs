@@ -1,10 +1,12 @@
 //! Local crash report capture.
 //!
 //! A panic writes a plain-text report to the app data directory. Nothing is
-//! uploaded automatically: the next launch shows the report and only sends it
-//! when the user presses **Send**. The report contains the app version, OS,
-//! panic message and backtrace; home/cwd paths and the account name are
-//! scrubbed so common user-identifying path fragments do not leak.
+//! uploaded automatically: the next launch offers to report the crash, shows
+//! the full text in the app first, and only opens a prefilled GitHub issue in
+//! the browser (and copies the report to the clipboard) when the user clicks
+//! **Open GitHub issue**. The report contains the app version, OS, panic
+//! message and backtrace; the home directory is replaced with `~` and the
+//! working directory and account name are scrubbed.
 
 use std::path::{Path, PathBuf};
 
@@ -17,7 +19,7 @@ pub struct PendingCrash {
     pub path: PathBuf,
     pub crash_id: String,
     pub timestamp: String,
-    /// Full text shown in the overlay and sent as the `report` field.
+    /// Full text shown in the overlay and copied/attached to the issue.
     pub report: String,
 }
 
@@ -74,7 +76,8 @@ fn single_line(text: &str) -> String {
 }
 
 /// Remove home/cwd paths and the OS user name from text that may include
-/// stack paths. The app never adds environment variables or profile data.
+/// stack paths. The home directory becomes `~`; the app never adds
+/// environment variables or profile data.
 pub fn sanitize_private(text: &str) -> String {
     let mut out = text.to_string();
     let mut replacements: Vec<(String, &'static str)> = Vec::new();
@@ -88,7 +91,7 @@ pub fn sanitize_private(text: &str) -> String {
         if let Ok(home) = std::env::var(var) {
             let home = home.trim().to_string();
             if home.len() > 1 {
-                replacements.push((home, "<home>"));
+                replacements.push((home, "~"));
             }
         }
     }
@@ -175,8 +178,57 @@ fn field(report: &str, prefix: &str) -> Option<String> {
     })
 }
 
-/// Remove the local crash file. Called on a worker after a successful send or
-/// from the Delete button.
+/// Build a prefilled GitHub new-issue URL from a crash report. The URL is
+/// capped because GitHub rejects very long request URLs; an oversized report is
+/// truncated with a clear marker (the full text is also copied to the
+/// clipboard by the UI).
+pub fn github_issue_url(base: &str, report: &str) -> Option<String> {
+    let base = base.trim();
+    if base.is_empty() {
+        return None;
+    }
+    let separator = if base.contains('?') { '&' } else { '?' };
+    let prefix = format!("{base}{separator}title={}&body=", url_encode("Chesstle crash report"));
+    let mut body = String::from("```\n");
+    body.push_str(report.trim_end());
+    body.push_str("\n```\n");
+    let budget = MAX_ISSUE_URL_LEN.saturating_sub(prefix.len());
+    let mut encoded = String::new();
+    let suffix = url_encode("\n[report truncated for URL length]\n```\n");
+    let room = budget.saturating_sub(suffix.len());
+    let mut truncated = false;
+    for ch in body.chars() {
+        let piece = url_encode(&ch.to_string());
+        if encoded.len() + piece.len() > room {
+            truncated = true;
+            break;
+        }
+        encoded.push_str(&piece);
+    }
+    if truncated {
+        encoded.push_str(&suffix);
+    }
+    Some(format!("{prefix}{encoded}"))
+}
+
+/// Keep the whole new-issue URL comfortably under common 8 KiB limits.
+pub const MAX_ISSUE_URL_LEN: usize = 7600;
+
+fn url_encode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push('%');
+            out.push_str(&format!("{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// Remove the local crash file. Called from Delete or after the user opens
+/// the prefilled GitHub issue.
 pub fn remove_crash_file(path: &Path) -> std::io::Result<()> {
     crate::ui_thread_guard!("delete crash report");
     match std::fs::remove_file(path) {
@@ -211,7 +263,23 @@ mod tests {
         assert!(report.contains("Backtrace:"));
         if !home.is_empty() {
             assert!(!report.contains(&home), "home path leaked: {report}");
+            assert!(report.contains("~"), "home path should become ~: {report}");
         }
+    }
+
+    #[test]
+    fn github_issue_url_prefills_title_body_and_caps_length() {
+        let url = github_issue_url("https://github.com/example/chesstle/issues/new", "Message: boom\n")
+            .expect("url");
+        assert!(url.starts_with("https://github.com/example/chesstle/issues/new?title=Chesstle%20crash%20report&body="));
+        assert!(url.contains("Message%3A%20boom"));
+        let with_query = github_issue_url("https://example.test/issues/new?labels=crash", "x").unwrap();
+        assert!(with_query.contains("?labels=crash&title="));
+        let huge = "a".repeat(20_000);
+        let capped = github_issue_url("https://example.test/issues/new", &huge).unwrap();
+        assert!(capped.len() <= MAX_ISSUE_URL_LEN, "url was {} bytes", capped.len());
+        assert!(capped.contains("truncated"));
+        assert!(github_issue_url("   ", "x").is_none());
     }
 
     #[test]

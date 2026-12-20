@@ -11,16 +11,16 @@ Chesstle is a local-first desktop application. You can play, review and train
 without an account, and your games, moves, reviews, names and settings are
 never uploaded. There is no advertising and no third-party analytics SDK.
 
-Two optional network features are **off unless you say yes**:
+Chesstle has **no telemetry and no analytics**: it does not send usage pings,
+install identifiers, counters or crash reports to a Chesstle server.
 
-- **Anonymous usage ping** (opt-in). Off by default. When you turn it on, the
-  app sends at most one small ping per day.
-- **Crash reports** (opt-in per crash). A crash is written to a local file; the
-  app shows you the contents next launch and sends nothing unless you press
-  **Send**.
-
-**Check for updates** is on by default and only asks GitHub Releases for the
-latest version tag of Chesstle. It can be turned off in Settings > Privacy.
+- **Crash reports** stay on your computer. A crash is written to a local file;
+  on the next launch the app offers to report it and shows the full contents
+  first. Only when you click **Open GitHub issue** does Chesstle copy the
+  report to your clipboard and open a prefilled GitHub issue in your browser.
+  Nothing is sent automatically; you choose whether to submit the issue.
+- **Check for updates** is on by default and only asks GitHub Releases for the
+  latest version tag of Chesstle. It can be turned off in Settings > Privacy.
 
 Account sign-in with Clerk and Lichess login are optional and only run when
 you start them.
@@ -42,9 +42,8 @@ stored in the install directory. The database holds:
   expiry, Lichess username). Tokens are never stored in the database.
 
 Install-level release preferences live in `release.json` beside the database:
-your telemetry choice, a random local install id (only created/used when you
-opt in), the last ping day, the on-launch update-check toggle and a dismissed
-update version. These are not tied to any profile or account.
+the on-launch update-check toggle and a dismissed update version. These are not
+tied to any profile or account.
 
 Temporary WAV files for move and alert sounds are written to the operating
 system temporary directory and are regenerated from code when needed. The app
@@ -60,10 +59,6 @@ account** (optional Clerk sign-in). Existing profiles can be continued or
 removed from the welcome screen. Each profile's data is isolated; deleting the
 active profile removes only that profile's rows and tokens.
 
-After the first profile is set up, a one-time consent dialog asks whether to
-**Share anonymous usage**. The default is off. You can change the choice in
-Settings > Privacy at any time.
-
 ## Backups and exports
 
 Before every schema migration, and once per day while the app is used,
@@ -78,47 +73,34 @@ profile's games as PGN and its settings. Account tokens and `account.*`
 metadata are excluded from exports. **Import profile** creates a new local
 profile from such a file without touching existing profiles.
 
-## Optional anonymous usage ping (opt-in, off by default)
-
-If you choose **Share anonymous usage**, Chesstle sends at most one HTTPS POST
-per calendar day (UTC) to the configured telemetry endpoint. The body is small
-JSON with exactly:
-
-- a random local install UUID generated on this computer (not derived from
-  hardware, your name, your profile id, your email or any account);
-- the app version (for example `0.1.0+abc1234`);
-- the operating system family and version string;
-- two aggregate counts from your local database: total games stored and total
-  reviews stored;
-- the UTC day covered by the ping.
-
-It **never sends** game contents, moves, PGN, player names or usernames, email
-addresses, profile names, account identifiers, clipboard data, file paths,
-crash contents, or any IP-derived field in the payload. As with any HTTPS
-request, the receiving server and its network provider necessarily see the
-connection's IP address; Chesstle does not put it in the payload, derive a
-location from it, or combine it with the install UUID. Server access logs, if
-kept by the operator, are covered by that operator's retention policy.
-
-If the endpoint is not configured in the build, the ping does nothing and no
-network request is made. If a ping fails, the app retries at most once on a
-later day; it does not retry in a loop. Pings are throttled to one attempt per
-day locally. There is no analytics SDK in the app.
-
-## Crash reports (opt-in per crash, off unless you press Send)
+## Crash reports (local only; GitHub issue only when you click)
 
 If Chesstle crashes, a local panic hook writes `crash-report.txt` in the app
 data directory. The file contains the app version, operating system and
-version, the panic message and a stack backtrace, and explicitly does not
-include profile names, game data, tokens, file paths with your username, or
-environment variables. Nothing is sent automatically.
+version, the panic message and a stack backtrace. Your home directory is
+replaced with `~`, the working directory is replaced with `<cwd>`, and the OS
+account name is scrubbed. The report does not include profile names, game
+data, tokens, environment variables or clipboard contents. Nothing is sent
+automatically.
 
-On the next launch, Chesstle offers **Send crash report** and shows the full
-file contents first. If you press **Send**, the file is POSTed once to the
-configured crash endpoint (or the telemetry endpoint when no separate crash
-endpoint is set) and deleted locally on success. **Keep** leaves the file for
-later; **Delete** removes it without sending. You can also delete
-`crash-report.txt` manually at any time.
+On the next launch, Chesstle offers **Report this crash**. Clicking it shows
+the full report contents in the app first. From there:
+
+- **Open GitHub issue** copies the report to your clipboard and opens a
+  prefilled GitHub new-issue page in your system browser. Chesstle sends
+  nothing itself; GitHub receives the request only when your browser opens the
+  page, and the issue is submitted only if you choose to submit it. GitHub's
+  own privacy statement applies to that request. The local crash file is
+  removed after the browser is opened.
+- **Copy report** copies the text so you can paste it into an issue manually.
+- **Keep for later** leaves the file on disk and stops asking until the next
+  launch.
+- **Delete report** removes the file without reporting.
+
+The GitHub issues URL is configured at build or run time with
+`CHESSTLE_ISSUES_URL`. If it is not configured, the app only offers copying
+and deleting the report. You can also delete `crash-report.txt` manually at
+any time.
 
 ## Automatic update check (on by default, can be turned off)
 
@@ -144,9 +126,8 @@ collects is governed by that service's own policy.
 
 ## Network access and outbound calls
 
-Games and training work offline. Besides the opt-in ping and crash report and
-the update check above, network requests happen only when you take an explicit
-action:
+Games and training work offline. Besides the update check above, network
+requests happen only when you take an explicit action:
 
 - `https://api.chess.com/pub` — public Chess.com archives when you start a
   Chess.com sync.
@@ -168,8 +149,9 @@ action:
   lookups or download the optional table files.
 - The configured feedback URL, when you press Send feedback (opened in the
   system browser; the app sends no request itself).
-- The configured telemetry/crash endpoint, only as described in the two opt-in
-  sections above.
+- A prefilled GitHub new-issue URL in your system browser, only when you click
+  **Open GitHub issue** in the crash report dialog (opened in the browser; the
+  app sends no request itself).
 
 Each request carries a descriptive `User-Agent` header identifying Chesstle and
 its version, and HTTPS certificate validation is enabled. No email address,
@@ -190,12 +172,9 @@ token or authorization code is written to logs.
 - **GitHub** (update check and release downloads). GitHub receives the update
   check request unless you turn it off, and serves Stockfish release downloads
   when you ask for them.
-- **Telemetry/crash server (only if the operator configures an endpoint).**
-  This project's reference setup uses a Supabase table or a Cloudflare Worker
-  with an insert-only endpoint and rate limiting (see
-  `docs/TELEMETRY_SERVER.md`). Supabase is not used for accounts, games or any
-  other app data; it only receives the opt-in payloads described above when
-  the build's endpoint is configured.
+- **GitHub issues (optional crash reporting).** When you click **Open GitHub
+  issue**, your browser opens a prefilled new-issue page on GitHub; GitHub
+  receives the request and, if you submit it, the report text you reviewed.
 - **Feedback destination.** A web form or Discord server chosen by the
   operator, opened only when you press Send feedback.
 
@@ -234,8 +213,9 @@ and asks you to sign in again.
 Diagnostic tracing output goes to the process console (standard output) at the
 log level selected by `RUST_LOG`. The app does not create a log file, attach
 the output to a review or import, or send it anywhere. The separate local
-crash file described above is written only after a panic and only sent if you
-press **Send**.
+crash file described above is written only after a panic and is never uploaded
+by the app; reporting opens a prefilled GitHub issue in your browser only when
+you click the button.
 
 ## Data we never upload
 
@@ -246,18 +226,14 @@ Chesstle never uploads:
   when you choose to sign in);
 - your games, reviews, puzzle history, courses, repertoires or settings;
 - your password (there is none in Chesstle) or account tokens;
-- clipboard contents, files from your disk, or IP-derived fields in telemetry.
+- clipboard contents, files from your disk, or any usage counters.
 
 ## Deleting your data
 
-- **Telemetry choice and install id.** In Settings > Privacy, turn off
-  **Share anonymous usage** at any time; the app stops pinging immediately.
-  Turning it off also clears the stored install id from `release.json` (a new
-  random id is generated only if you opt in again). You may also delete
-  `release.json` while Chesstle is closed to reset the choice and update
-  preferences.
+- **Update preferences.** Delete `release.json` while Chesstle is closed to
+  reset the on-launch update check and dismissed version.
 - **Crash reports.** Delete `crash-report.txt` from the app data directory, or
-  use **Delete** in the crash overlay without sending.
+  use **Delete report** in the crash overlay without reporting.
 - On the welcome screen, **Remove profile** deletes a local profile (with a
   confirmation) and its games, reviews, settings and tokens.
 - In Settings > Data, **Delete all local data** requires typing `DELETE` and
@@ -268,10 +244,8 @@ Chesstle never uploads:
 - To remove everything, close Chesstle and delete its application data
   directory, including `chess-trainer.sqlite`, `release.json`,
   `crash-report.txt`, the `backups` folder and the `credentials` folder.
-- For a telemetry or crash record already received by the configured server,
-  contact **[contact email to be filled in]** with your install id or crash
-  timestamp; the operator will delete it under the retention policy in
-  `docs/TELEMETRY_SERVER.md`.
+- If you submitted a crash report as a GitHub issue, edit or delete the issue
+  through GitHub under GitHub's own controls.
 
 ## Screenshot and performance harness
 

@@ -1,4 +1,4 @@
-//! Release UI: crash/consent/feedback overlays, the update banner and the
+//! Release UI: crash-report/feedback overlays, the update banner and the
 //! Settings tabs for About & legal, Privacy and Credits.
 
 use egui::{Align2, Color32, CornerRadius, FontId, RichText, Stroke, vec2};
@@ -9,9 +9,9 @@ use crate::theme::Theme;
 use crate::ui::widgets::{self, ButtonKind};
 
 use super::{
-    DocId, contact_email, crash_endpoint, credits, feedback_diagnostic, feedback_url,
-    feedback_url_configured, markdown, source_url, source_url_configured, telemetry_api_key,
-    telemetry_enabled_in_build, telemetry_url, update_feed_configured,
+    DocId, contact_email, credits, feedback_diagnostic, feedback_url, feedback_url_configured,
+    issues_url, issues_url_configured, markdown, source_url, source_url_configured,
+    update_feed_configured,
 };
 
 fn tab_jump_id() -> egui::Id {
@@ -43,11 +43,6 @@ fn jump_to_about_doc(app: &mut App, ctx: &egui::Context, section: usize) {
 pub fn draw_overlays(app: &mut App, ctx: &egui::Context) {
     if app.release.pending_crash.is_some() {
         crash_modal(app, ctx);
-        return;
-    }
-    let consent_pending = app.active_profile().is_some() && app.release.prefs.consent.is_none();
-    if consent_pending {
-        consent_modal(app, ctx);
         return;
     }
     if app.release.feedback_open {
@@ -102,13 +97,11 @@ fn crash_modal(app: &mut App, ctx: &egui::Context) {
     let Some(pending) = app.release.pending_crash.clone() else {
         return;
     };
-    let sending = app.release.crash_job.is_some();
-    let error = app.release.crash_error.clone();
-    let endpoint_ready = {
-        let endpoint = crash_endpoint();
-        endpoint.starts_with("https://")
-    };
-    let mut send = false;
+    let review_open = app.release.crash_review_open;
+    let issues_ready = issues_url_configured();
+    let mut open_review = false;
+    let mut open_issue = false;
+    let mut copy_report = false;
     let mut keep = false;
     let mut delete = false;
 
@@ -118,173 +111,126 @@ fn crash_modal(app: &mut App, ctx: &egui::Context) {
             widgets::section_label(ui, &theme, "Crash report");
             ui.add_space(4.0);
             ui.label(
-                RichText::new("Chesstle closed unexpectedly last time")
-                    .font(fonts::heading(16.0))
-                    .color(theme.text.c()),
+                RichText::new(
+                    if review_open {
+                        "Review the crash report"
+                    } else {
+                        "Chesstle closed unexpectedly last time"
+                    },
+                )
+                .font(fonts::heading(16.0))
+                .color(theme.text.c()),
             );
             ui.add_space(6.0);
-            ui.label(
-                RichText::new(
-                    "A crash report was saved on this computer. Nothing has been sent. Review the full text below, then choose whether to send it once, keep it for the next launch, or delete it.",
-                )
-                .font(FontId::proportional(11.5))
-                .color(theme.text_dim.c()),
-            );
-            ui.add_space(10.0);
-            widgets::section_label(ui, &theme, "Report contents");
-            egui::Frame::NONE
-                .fill(theme.surface_2.c())
-                .stroke(Stroke::new(1.0, theme.border.c()))
-                .corner_radius(CornerRadius::same(8))
-                .inner_margin(egui::Margin::same(10))
-                .show(ui, |ui| {
-                    egui::ScrollArea::vertical()
-                        .id_salt("crash-report-scroll")
-                        .max_height(280.0)
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            ui.label(
-                                RichText::new(&pending.report)
-                                    .font(fonts::mono(10.0))
-                                    .color(theme.text_dim.c()),
-                            );
-                        });
-                });
-            ui.add_space(8.0);
-            ui.label(
-                RichText::new(
-                    "The report contains the app version, operating system, panic message and backtrace with home and working-directory paths scrubbed. It never includes games, moves, profile names, emails or account tokens.",
-                )
-                .font(FontId::proportional(11.0))
-                .color(theme.text_dim.c()),
-            );
-            if !endpoint_ready {
-                ui.add_space(8.0);
-                note_box(
-                    ui,
-                    &theme,
-                    "No crash report endpoint is configured in this build, so sending is unavailable. You can still keep or delete the local report.",
-                    theme.warn.c(),
+            if !review_open {
+                ui.label(
+                    RichText::new(
+                        "A crash report was saved on this computer. Nothing has been sent and nothing is sent automatically. You can report it by opening a prefilled GitHub issue in your browser, or keep or delete the local file.",
+                    )
+                    .font(FontId::proportional(11.5))
+                    .color(theme.text_dim.c()),
                 );
-            }
-            if let Some(err) = &error {
-                ui.add_space(8.0);
-                note_box(ui, &theme, &format!("Send failed: {err}"), theme.bad.c());
-            }
-            ui.add_space(12.0);
-            ui.horizontal_wrapped(|ui| {
-                if sending {
-                    widgets::disabled_button(ui, &theme, "Sending…");
-                } else if widgets::button(ui, &theme, "Send crash report", ButtonKind::Primary)
-                    .clicked()
-                {
-                    send = true;
-                }
-                if !sending
-                    && widgets::button(ui, &theme, "Keep for later", ButtonKind::Secondary)
+                ui.add_space(14.0);
+                ui.horizontal_wrapped(|ui| {
+                    if widgets::button(ui, &theme, "Report this crash", ButtonKind::Primary)
                         .clicked()
-                {
-                    keep = true;
+                    {
+                        open_review = true;
+                    }
+                    if widgets::button(ui, &theme, "Keep for later", ButtonKind::Secondary)
+                        .clicked()
+                    {
+                        keep = true;
+                    }
+                    if widgets::button(ui, &theme, "Delete report", ButtonKind::Ghost).clicked() {
+                        delete = true;
+                    }
+                });
+            } else {
+                ui.label(
+                    RichText::new(
+                        "This is the full text of the local crash report. Review it before reporting. Reporting copies the text to your clipboard and opens a prefilled GitHub issue in your browser; Chesstle itself sends nothing. You still choose whether to submit the issue.",
+                    )
+                    .font(FontId::proportional(11.5))
+                    .color(theme.text_dim.c()),
+                );
+                ui.add_space(10.0);
+                widgets::section_label(ui, &theme, "Report contents");
+                egui::Frame::NONE
+                    .fill(theme.surface_2.c())
+                    .stroke(Stroke::new(1.0, theme.border.c()))
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(egui::Margin::same(10))
+                    .show(ui, |ui| {
+                        egui::ScrollArea::vertical()
+                            .id_salt("crash-report-scroll")
+                            .max_height(280.0)
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                ui.label(
+                                    RichText::new(&pending.report)
+                                        .font(fonts::mono(10.0))
+                                        .color(theme.text_dim.c()),
+                                );
+                            });
+                    });
+                ui.add_space(8.0);
+                ui.label(
+                    RichText::new(
+                        "The report contains the app version, operating system, panic message and backtrace. Your home directory is replaced with ~ and the working-directory and account names are scrubbed. It never includes games, moves, profile names, emails or account tokens.",
+                    )
+                    .font(FontId::proportional(11.0))
+                    .color(theme.text_dim.c()),
+                );
+                if !issues_ready {
+                    ui.add_space(8.0);
+                    note_box(
+                        ui,
+                        &theme,
+                        "The GitHub issues page is not configured in this build, so opening an issue is unavailable. You can copy the report to your clipboard and paste it into a new issue manually, or keep or delete the local file.",
+                        theme.warn.c(),
+                    );
                 }
-                if !sending
-                    && widgets::button(ui, &theme, "Delete report", ButtonKind::Ghost).clicked()
-                {
-                    delete = true;
-                }
-            });
+                ui.add_space(12.0);
+                ui.horizontal_wrapped(|ui| {
+                    if issues_ready {
+                        if widgets::button(ui, &theme, "Open GitHub issue", ButtonKind::Primary)
+                            .clicked()
+                        {
+                            open_issue = true;
+                        }
+                    } else {
+                        widgets::disabled_button(ui, &theme, "Open GitHub issue");
+                    }
+                    if widgets::button(ui, &theme, "Copy report", ButtonKind::Secondary).clicked() {
+                        copy_report = true;
+                    }
+                    if widgets::button(ui, &theme, "Keep for later", ButtonKind::Ghost).clicked() {
+                        keep = true;
+                    }
+                    if widgets::button(ui, &theme, "Delete report", ButtonKind::Ghost).clicked() {
+                        delete = true;
+                    }
+                });
+            }
         });
     });
 
-    if send {
-        app.send_crash_report();
+    if open_review {
+        app.release.crash_review_open = true;
+    }
+    if open_issue {
+        app.open_crash_issue(ctx);
+    }
+    if copy_report {
+        ctx.copy_text(pending.report.clone());
+        app.toast("Crash report copied to the clipboard.", false);
     }
     if keep {
         app.keep_crash_report();
     }
     if delete {
         app.delete_crash_report();
-    }
-}
-
-fn consent_modal(app: &mut App, ctx: &egui::Context) {
-    let theme = app.theme().clone();
-    let endpoint_ready = telemetry_enabled_in_build();
-    let endpoint = telemetry_url();
-    let mut choice: Option<bool> = None;
-
-    egui::Modal::new(egui::Id::unique("legal-consent-modal")).show(ctx, |ui| {
-        modal_frame(&theme).show(ui, |ui| {
-            ui.set_width(520.0);
-            widgets::section_label(ui, &theme, "Anonymous usage sharing");
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new("Help improve Chesstle?")
-                    .font(fonts::heading(16.0))
-                    .color(theme.text.c()),
-            );
-            ui.add_space(6.0);
-            ui.label(
-                RichText::new(
-                    "Chesstle works fully offline and keeps your games, reviews, profiles and settings on this computer. Usage sharing is optional and off by default. If you turn it on, Chesstle sends at most one small anonymous ping per day while the app is open, and you can switch it off at any time in Settings > Privacy.",
-                )
-                .font(FontId::proportional(11.5))
-                .color(theme.text_dim.c()),
-            );
-            ui.add_space(10.0);
-            widgets::section_label(ui, &theme, "Exactly what is sent");
-            bullet(
-                ui,
-                &theme,
-                "A random install ID created for this installation and stored in release.json. It is not tied to any profile or account.",
-            );
-            bullet(ui, &theme, "The app version (for example 0.1.0).");
-            bullet(ui, &theme, "The operating system name and version.");
-            bullet(
-                ui,
-                &theme,
-                "Two aggregate counts from the local database: total games played and total reviews run.",
-            );
-            bullet(ui, &theme, "The UTC date of the ping.");
-            ui.add_space(4.0);
-            widgets::section_label(ui, &theme, "Never sent");
-            ui.label(
-                RichText::new(
-                    "No game contents, moves, positions or PGN files; no profile or player names; no email addresses, account details or tokens; no IP-derived location; no file paths or device identifiers. There is no analytics or advertising SDK.",
-                )
-                .font(FontId::proportional(11.5))
-                .color(theme.text_dim.c()),
-            );
-            ui.add_space(8.0);
-            if endpoint_ready {
-                ui.label(
-                    RichText::new(format!("Sends to: {endpoint}"))
-                        .font(fonts::mono(10.0))
-                        .color(theme.text_dim.c()),
-                );
-            } else {
-                note_box(
-                    ui,
-                    &theme,
-                    "This build has no telemetry endpoint configured, so nothing can be sent even if you opt in.",
-                    theme.warn.c(),
-                );
-            }
-            ui.add_space(14.0);
-            ui.horizontal_wrapped(|ui| {
-                if widgets::button(ui, &theme, "Share anonymous usage", ButtonKind::Primary)
-                    .clicked()
-                {
-                    choice = Some(true);
-                }
-                if widgets::button(ui, &theme, "No thanks", ButtonKind::Secondary).clicked() {
-                    choice = Some(false);
-                }
-            });
-        });
-    });
-
-    if let Some(on) = choice {
-        app.set_telemetry_consent(on);
     }
 }
 
@@ -479,13 +425,14 @@ pub fn about_tab(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(4.0);
         ui.label(
             RichText::new(
-                "Local desktop chess trainer. Games, reviews and settings stay on this machine. Optional telemetry, crash reports and update checks are off or opt-in as described in Privacy and can be changed there.",
+                "Local desktop chess trainer. Games, reviews and settings stay on this machine. There is no telemetry or analytics; crash reports stay local until you choose to open a prefilled GitHub issue. Update checks can be turned off in Privacy.",
             )
             .font(FontId::proportional(11.5))
             .color(theme.text_dim.c()),
         );
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
+            widgets::chip(ui, &theme, "Beta", theme.warn.c());
             widgets::chip(ui, &theme, "GNU GPL v3.0", theme.text_dim.c());
             if source_url_configured() {
                 widgets::chip(ui, &theme, "Source configured", theme.text_dim.c());
@@ -581,118 +528,23 @@ pub fn about_tab(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
-/// Settings > Privacy: opt-in telemetry, crash reports, update checks and
-/// links to the legal documents.
+/// Settings > Privacy: local-only data handling, crash reports, update
+/// checks and links to the legal documents.
 pub fn privacy_tab(app: &mut App, ui: &mut egui::Ui) {
     let theme = app.theme().clone();
 
-    let mut sharing = app.release.prefs.consent == Some(true);
-    let install_id = app.release.prefs.install_id.clone();
-    let last_ping = app.release.prefs.last_ping_day.clone();
-    let last_attempt = app.release.prefs.last_ping_attempt_day.clone();
-    let endpoint_ready = telemetry_enabled_in_build();
-    let endpoint = telemetry_url();
-    let endpoint_host = endpoint
-        .split("://")
-        .nth(1)
-        .and_then(|rest| rest.split('/').next())
-        .unwrap_or("")
-        .to_string();
-    let key_set = !telemetry_api_key().is_empty();
-
-    let mut sharing_changed = false;
     widgets::card(ui, &theme, 20.0, |ui| {
-        widgets::section_label(ui, &theme, "Anonymous usage sharing");
+        widgets::section_label(ui, &theme, "No telemetry");
         ui.add_space(4.0);
         ui.label(
             RichText::new(
-                "Off by default. When enabled, Chesstle sends at most one ping per UTC day while the app is open. The ping contains only: a random local install UUID (not tied to any account), app version, operating system name and version, aggregate totals for games played and reviews run, and the UTC date.",
+                "Chesstle does not collect or send usage pings, analytics or crash reports to a Chesstle server, and there is no analytics or advertising SDK. Games, reviews, profiles, settings and history stay on this computer.",
             )
             .font(FontId::proportional(11.5))
             .color(theme.text_dim.c()),
         );
-        ui.add_space(4.0);
-        ui.label(
-            RichText::new(
-                "It never sends game contents, moves, positions, PGN, profile or player names, email addresses, account details, IP-derived location, file paths or device identifiers. No analytics SDK is used.",
-            )
-            .font(FontId::proportional(11.5))
-            .color(theme.text_dim.c()),
-        );
-        ui.add_space(10.0);
-        if widgets::toggle(ui, &theme, &mut sharing, "Share anonymous usage").clicked() {
-            sharing_changed = true;
-        }
-        ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
-            if endpoint_ready {
-                widgets::chip(ui, &theme, "Endpoint configured", theme.good.c());
-            } else {
-                widgets::chip(
-                    ui,
-                    &theme,
-                    "No endpoint configured in this build",
-                    theme.warn.c(),
-                );
-            }
-            if key_set {
-                widgets::chip(ui, &theme, "API key configured", theme.text_dim.c());
-            }
-        });
-        if endpoint_ready {
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new(format!("Sends to: {endpoint_host}"))
-                    .font(fonts::mono(10.0))
-                    .color(theme.text_dim.c()),
-            );
-        } else {
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new(
-                    "Set CHESSTLE_TELEMETRY_URL at build or run time to enable the ping; until then opting in records only your local choice.",
-                )
-                .font(FontId::proportional(11.0))
-                .color(theme.text_dim.c()),
-            );
-        }
-        ui.add_space(8.0);
-        match &install_id {
-            Some(id) => {
-                ui.label(
-                    RichText::new(format!("Install ID: {id}"))
-                        .font(fonts::mono(10.0))
-                        .color(theme.text_dim.c()),
-                );
-            }
-            None => {
-                ui.label(
-                    RichText::new(
-                        "Install ID: not created (created when you opt in or send a crash report).",
-                    )
-                    .font(FontId::proportional(11.0))
-                    .color(theme.text_dim.c()),
-                );
-            }
-        }
-        if let Some(day) = &last_ping {
-            ui.label(
-                RichText::new(format!("Last successful ping: {day}"))
-                    .font(FontId::proportional(11.0))
-                    .color(theme.text_dim.c()),
-            );
-        }
-        if let Some(day) = &last_attempt
-            && last_ping.as_deref() != Some(day.as_str())
-        {
-            ui.label(
-                RichText::new(format!(
-                    "Last attempted ping: {day} (not retried until the next UTC day)"
-                ))
-                .font(FontId::proportional(11.0))
-                .color(theme.text_dim.c()),
-            );
-        }
+        ui.add_space(6.0);
+        widgets::chip(ui, &theme, "No usage collection", theme.good.c());
     });
 
     ui.add_space(widgets::GAP);
@@ -702,24 +554,34 @@ pub fn privacy_tab(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(4.0);
         ui.label(
             RichText::new(
-                "If Chesstle panics, a plain-text report is written locally (app version, operating system, panic message and backtrace with home and working-directory paths scrubbed; no games, moves, names, emails or tokens). Nothing is uploaded automatically. On the next launch the full text is shown and it is sent only if you press Send; you can also keep or delete it.",
+                "If Chesstle panics, a plain-text report is written locally (app version, operating system, panic message and backtrace; your home directory is replaced with ~ and the working-directory and account names are scrubbed; no games, moves, names, emails or tokens). Nothing is uploaded automatically. On the next launch the app offers to report the crash and shows the full text first; only when you click Open GitHub issue does it copy the report to your clipboard and open a prefilled GitHub issue in your browser. You can also keep or delete the local report.",
             )
             .font(FontId::proportional(11.5))
             .color(theme.text_dim.c()),
         );
         ui.add_space(6.0);
-        let crash_ready = {
-            let endpoint = crash_endpoint();
-            endpoint.starts_with("https://")
-        };
-        if crash_ready {
-            widgets::chip(ui, &theme, "Crash endpoint configured", theme.good.c());
+        if issues_url_configured() {
+            widgets::chip(ui, &theme, "GitHub issues page configured", theme.good.c());
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(format!("Issue page: {}", issues_url()))
+                    .font(fonts::mono(10.0))
+                    .color(theme.text_dim.c()),
+            );
         } else {
             widgets::chip(
                 ui,
                 &theme,
-                "No crash endpoint configured in this build",
+                "No GitHub issues page configured in this build",
                 theme.warn.c(),
+            );
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(
+                    "Set CHESSTLE_ISSUES_URL at build or run time to a GitHub new-issue URL so crash reports can be prefilled.",
+                )
+                .font(FontId::proportional(11.0))
+                .color(theme.text_dim.c()),
             );
         }
     });
@@ -845,9 +707,6 @@ pub fn privacy_tab(app: &mut App, ui: &mut egui::Ui) {
         );
     });
 
-    if sharing_changed {
-        app.set_telemetry_consent(sharing);
-    }
     if update_changed {
         app.release.prefs.update_check_on_launch = auto_update;
         app.save_release_prefs();

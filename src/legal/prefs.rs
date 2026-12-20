@@ -1,7 +1,6 @@
 //! Install-level release preferences stored in `release.json` beside the
 //! database. They are deliberately separate from per-profile settings: the
-//! telemetry choice, random install id and update preferences belong to the
-//! installation, not to a profile or account.
+//! update preferences belong to the installation, not to a profile or account.
 
 use std::path::{Path, PathBuf};
 
@@ -18,20 +17,6 @@ fn default_true() -> bool {
 /// Preferences that survive profile switches and deletions.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstallPrefs {
-    /// `None` means the first-run consent dialog has not been answered yet.
-    #[serde(default)]
-    pub consent: Option<bool>,
-    /// Random local UUID, only created when the user opts in to the ping (or
-    /// sends a crash report). Never tied to an account.
-    #[serde(default)]
-    pub install_id: Option<String>,
-    /// Last UTC day (YYYY-MM-DD) whose ping was delivered successfully.
-    #[serde(default)]
-    pub last_ping_day: Option<String>,
-    /// Last UTC day a ping was attempted, so at most one attempt is made per
-    /// day even when the network is down.
-    #[serde(default)]
-    pub last_ping_attempt_day: Option<String>,
     /// Automatic update check on launch; on by default, can be switched off.
     #[serde(default = "default_true")]
     pub update_check_on_launch: bool,
@@ -43,10 +28,6 @@ pub struct InstallPrefs {
 impl Default for InstallPrefs {
     fn default() -> Self {
         Self {
-            consent: None,
-            install_id: None,
-            last_ping_day: None,
-            last_ping_attempt_day: None,
             update_check_on_launch: true,
             dismissed_update_version: None,
         }
@@ -113,11 +94,23 @@ mod tests {
     }
 
     #[test]
-    fn defaults_are_off_for_consent_and_on_for_update_checks() {
+    fn update_checks_default_on() {
         let prefs = InstallPrefs::default();
-        assert_eq!(prefs.consent, None);
-        assert!(prefs.install_id.is_none());
         assert!(prefs.update_check_on_launch);
+        assert!(prefs.dismissed_update_version.is_none());
+    }
+
+    #[test]
+    fn old_telemetry_fields_are_ignored_when_loading() {
+        let path = temp_path("legacy");
+        std::fs::write(
+            &path,
+            r#"{"consent":true,"install_id":"abc","last_ping_day":"2026-12-20","update_check_on_launch":false}"#,
+        )
+        .unwrap();
+        let prefs = InstallPrefs::load(&path);
+        assert!(!prefs.update_check_on_launch);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
@@ -127,10 +120,6 @@ mod tests {
         assert_eq!(missing, InstallPrefs::default());
 
         let prefs = InstallPrefs {
-            consent: Some(true),
-            install_id: Some("b3f1c0e2-9c74-4a55-9f7e-2d1a8c6e4b10".into()),
-            last_ping_day: Some("2026-12-20".into()),
-            last_ping_attempt_day: Some("2026-12-20".into()),
             update_check_on_launch: false,
             dismissed_update_version: Some("v0.2.0".into()),
         };

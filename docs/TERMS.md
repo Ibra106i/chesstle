@@ -27,9 +27,10 @@ anything you cannot lose.
 
 Chesstle drives or bundles work from other projects:
 
-- Stockfish 19, licensed under GPL-3.0, runs as a separate process and is
-  redistributed unmodified with its licence and authors files. Matching source
-  is linked in the app under Settings > Credits.
+- Stockfish (19 on Linux and macOS; 18 per-CPU builds on Windows), licensed
+  under GPL-3.0, runs as a separate process and is redistributed unmodified
+  with its licence and authors files. Matching source is linked in the app
+  under Settings > Credits.
 - Inter and JetBrains Mono fonts are licensed under the SIL Open Font License
   1.1.
 - The Cburnett chess piece set is licensed under GPL-2.0-or-later /
@@ -67,13 +68,14 @@ on this computer. Managing or deleting the Clerk account happens on Clerk's
 hosted page. Deleting your local data in Settings > Data is separate and does
 not delete your online account.
 
-## Optional telemetry, crash reports and update checks
+## Crash reports, updates and feedback
 
-- **Anonymous usage ping** is opt-in and off by default. When enabled, it sends
-  at most one small aggregate ping per day as described in the Privacy Notice
-  and can be turned off at any time in Settings > Privacy.
-- **Crash reports** are sent only if you press **Send** in the crash overlay
-  after seeing the report contents; nothing is sent automatically.
+- **No telemetry.** Chesstle has no usage ping, analytics or telemetry server
+  and sends no usage data, counters or install identifiers.
+- **Crash reports** stay local. The app shows the report contents first and
+  sends nothing itself. Only if you click **Open GitHub issue** does it copy
+  the report to your clipboard and open a prefilled GitHub issue in your
+  system browser, where you choose whether to submit it.
 - **Automatic update checks** are on by default and ask GitHub Releases for
   the latest version tag only. They can be turned off in Settings > Privacy;
   the app never downloads or installs an update automatically.

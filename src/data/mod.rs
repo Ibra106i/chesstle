@@ -689,19 +689,6 @@ impl Db {
         Ok(())
     }
 
-    /// Aggregate local counts used by the optional anonymous usage ping:
-    /// total games and total completed reviews across all profiles. Only the
-    /// two numbers leave the machine, never rows or game contents.
-    pub fn aggregate_telemetry_counts(&self) -> Result<(u64, u64)> {
-        let games: i64 = self
-            .conn
-            .query_row("SELECT COUNT(*) FROM games", [], |r| r.get(0))?;
-        let reviews: i64 = self
-            .conn
-            .query_row("SELECT COUNT(*) FROM reviews", [], |r| r.get(0))?;
-        Ok((games.max(0) as u64, reviews.max(0) as u64))
-    }
-
     /// Rough per-profile footprint used by the Settings data panel.
     pub fn profile_game_count(&self, profile_id: i64) -> Result<i64> {
         self.cached(("profile_game_count", profile_id, 0), |conn| {
