@@ -30,6 +30,7 @@ LICHESS_RS = ROOT / "src" / "assets" / "lichess.rs"
 
 SOURCE_URL_PLACEHOLDER = "https://github.com/OWNER/chesstle"
 STOCKFISH_SOURCE = "https://github.com/official-stockfish/Stockfish/tree/sf_19"
+STOCKFISH_SOURCE_WINDOWS = "https://github.com/official-stockfish/Stockfish/tree/sf_18"
 STOCKFISH_SITE = "https://stockfishchess.org/"
 LICHESS_LILA = "https://github.com/lichess-org/lila"
 
@@ -172,7 +173,7 @@ def build_manifest() -> dict:
         {
             "category": "Engine",
             "id": "engine:stockfish",
-            "name": "Stockfish 19",
+            "name": "Stockfish 19 (Linux/macOS) / 18 variants (Windows)",
             "kind": "Chess engine (separate process)",
             "author": "The Stockfish developers (see assets/engine/linux-x86-64/AUTHORS)",
             "license": "GNU General Public License v3.0",
@@ -182,7 +183,7 @@ def build_manifest() -> dict:
             "nc": False,
             "sa": False,
             "restricted": False,
-            "note": "Bundled unmodified official build driven over the UCI text protocol. Full licence text and AUTHORS ship beside the binary.",
+            "note": "Bundled unmodified official builds driven over the UCI text protocol: sf_19 on Linux/macOS and sf_18 per-CPU variants (AVX2/BMI2, SSE4.1/POPCNT, generic x86-64) on Windows. Licence text, AUTHORS and SOURCE.txt ship beside the binaries.",
         },
         {
             "category": "Fonts",
@@ -431,11 +432,13 @@ def render_markdown(manifest: dict) -> str:
     add("  in-app link reads `CHESSTLE_SOURCE_URL` at build or run time).")
     add("- Chesstle is licensed under the GNU General Public License v3.0; the full")
     add("  licence text is bundled in [`LICENSE`](../LICENSE).")
-    add("- **Stockfish 19 is GPLv3 free software.** Chesstle drives Stockfish as a")
-    add("  separate process over a pipe; the unmodified Stockfish binary is")
-    add("  redistributed with its licence text (`assets/engine/linux-x86-64/Copying.txt`)")
-    add("  and `AUTHORS`. Matching source for the bundled binary is at")
-    add(f"  <{STOCKFISH_SOURCE}>.")
+    add("- **Stockfish is GPLv3 free software.** Chesstle drives Stockfish as a")
+    add("  separate process over a pipe; unmodified official Stockfish binaries are")
+    add("  redistributed with their licence text (`Copying.txt`), `AUTHORS` and")
+    add("  `SOURCE.txt` beside the binaries. Linux and macOS bundle Stockfish 19")
+    add(f"  (<{STOCKFISH_SOURCE}>); Windows bundles Stockfish 18 per-CPU builds")
+    add("  (AVX2/BMI2, SSE4.1/POPCNT and generic x86-64, picked at runtime) from")
+    add(f"  <{STOCKFISH_SOURCE_WINDOWS}>.")
     add()
     add("### GPLv3 obligations in plain language")
     add()

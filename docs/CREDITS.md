@@ -12,11 +12,13 @@ This file is generated from `assets/credits/manifest.json` by
   in-app link reads `CHESSTLE_SOURCE_URL` at build or run time).
 - Chesstle is licensed under the GNU General Public License v3.0; the full
   licence text is bundled in [`LICENSE`](../LICENSE).
-- **Stockfish 19 is GPLv3 free software.** Chesstle drives Stockfish as a
-  separate process over a pipe; the unmodified Stockfish binary is
-  redistributed with its licence text (`assets/engine/linux-x86-64/Copying.txt`)
-  and `AUTHORS`. Matching source for the bundled binary is at
-  <https://github.com/official-stockfish/Stockfish/tree/sf_19>.
+- **Stockfish is GPLv3 free software.** Chesstle drives Stockfish as a
+  separate process over a pipe; unmodified official Stockfish binaries are
+  redistributed with their licence text (`Copying.txt`), `AUTHORS` and
+  `SOURCE.txt` beside the binaries. Linux and macOS bundle Stockfish 19
+  (<https://github.com/official-stockfish/Stockfish/tree/sf_19>); Windows bundles Stockfish 18 per-CPU builds
+  (AVX2/BMI2, SSE4.1/POPCNT and generic x86-64, picked at runtime) from
+  <https://github.com/official-stockfish/Stockfish/tree/sf_18>.
 
 ### GPLv3 obligations in plain language
 
@@ -70,13 +72,13 @@ This file is generated from `assets/credits/manifest.json` by
 
 ## Engine
 
-### Stockfish 19
+### Stockfish 19 (Linux/macOS) / 18 variants (Windows)
 
 - Author: The Stockfish developers (see assets/engine/linux-x86-64/AUTHORS)
 - Licence: GNU General Public License v3.0
 - Link: <https://github.com/official-stockfish/Stockfish/tree/sf_19>
 - Licence text: `assets/engine/linux-x86-64/Copying.txt`
-- Notes: Bundled unmodified official build driven over the UCI text protocol. Full licence text and AUTHORS ship beside the binary.
+- Notes: Bundled unmodified official builds driven over the UCI text protocol: sf_19 on Linux/macOS and sf_18 per-CPU variants (AVX2/BMI2, SSE4.1/POPCNT, generic x86-64) on Windows. Licence text, AUTHORS and SOURCE.txt ship beside the binaries.
 
 ## Fonts
 

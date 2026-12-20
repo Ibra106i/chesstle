@@ -39,7 +39,7 @@ def cargo_packages() -> list[tuple[str, str, str | None]]:
     return packages
 
 
-def sections() -> list[tuple[str, str]]:
+def sections(extra_engine_dirs: list[pathlib.Path] | None = None) -> list[tuple[str, str]]:
     out: list[tuple[str, str]] = []
     for title, path in [
         ("Third-party notices", ROOT / "THIRD-PARTY.md"),
@@ -50,16 +50,26 @@ def sections() -> list[tuple[str, str]]:
         text = read_text(path)
         if text:
             out.append((title, text.strip()))
+    engine_dirs: list[pathlib.Path] = []
     engine = ROOT / "assets" / "engine"
     if engine.is_dir():
-        for platform in sorted(engine.iterdir()):
-            for name, title in [
-                ("AUTHORS", f"Stockfish AUTHORS ({platform.name})"),
-                ("Copying.txt", f"Stockfish licence ({platform.name})"),
-            ]:
-                text = read_text(platform / name)
-                if text:
-                    out.append((title, text.strip()))
+        engine_dirs.extend(sorted(p for p in engine.iterdir() if p.is_dir()))
+    for extra in extra_engine_dirs or []:
+        path = pathlib.Path(extra)
+        if path.is_dir() and all(path.resolve() != p.resolve() for p in engine_dirs):
+            engine_dirs.append(path)
+    for platform in engine_dirs:
+        supplied = (platform / "SOURCE.txt").is_file()
+        for name, title in [
+            ("AUTHORS", f"Stockfish AUTHORS ({platform.name})"),
+            ("Copying.txt", f"Stockfish licence ({platform.name})"),
+            ("SOURCE.txt", f"Stockfish source and version ({platform.name})"),
+        ]:
+            if name == "SOURCE.txt" and not supplied:
+                continue
+            text = read_text(platform / name)
+            if text:
+                out.append((title, text.strip()))
     out.append(("Cargo.lock packages", packages_table()))
     return out
 
@@ -79,7 +89,7 @@ def packages_table() -> str:
     return "\n".join(lines)
 
 
-def render(stamp: str | None) -> str:
+def render(stamp: str | None, extra_engine_dirs: list[pathlib.Path] | None = None) -> str:
     header = [
         "Chesstle release notices",
         "========================",
@@ -97,7 +107,7 @@ def render(stamp: str | None) -> str:
     header.append("content/README.md or Cargo.lock instead.")
     header.append("")
     parts = ["\n".join(header)]
-    for title, body in sections():
+    for title, body in sections(extra_engine_dirs):
         bar = "=" * len(title)
         parts.append(f"{title}\n{bar}\n\n{body}\n")
     return "\n\n".join(parts)

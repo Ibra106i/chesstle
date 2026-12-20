@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Build Chesstle release artefacts for one platform.
 
-The staged application directory holds the binary, the bundled Stockfish 19
-engine for the target platform, the starter opening and puzzle packs, the
-font, piece and icon assets, VERSION and the build-time generated
-THIRD-PARTY-NOTICES.txt. Format builders then wrap that directory:
+The staged application directory holds the binary, the bundled Stockfish
+engine(s) for the target platform (Stockfish 19 on Linux/macOS; three
+microarchitecture variants from Stockfish 18 on Windows), the starter opening
+and puzzle packs, the font, piece and icon assets, VERSION and the build-time
+generated THIRD-PARTY-NOTICES.txt. Format builders then wrap that directory:
 
   linux   portable (.tar.gz), deb, appimage
-  windows zip, installer (Inno Setup)
+  windows portable zip, NSIS installer (per-user, no admin)
   macos   app (.app bundle), dmg (needs hdiutil on macOS)
 """
 
@@ -43,6 +44,11 @@ PLATFORMS = {
         "engine_dir": "windows-x86-64",
         "exe": "chess-trainer.exe",
         "engine_exe": "stockfish.exe",
+        "required_engines": [
+            "stockfish-avx2.exe",
+            "stockfish-sse41-popcnt.exe",
+            "stockfish-x86-64.exe",
+        ],
         "formats": ["zip", "installer"],
         "arch": "x86_64",
     },
@@ -98,17 +104,23 @@ def copy_runtime_assets(stage: pathlib.Path, platform: str, engine_dir: pathlib.
         if not src.is_dir():
             raise SystemExit(f"missing bundled asset directory: {src}")
         shutil.copytree(src, assets / name)
-    engine_exe = engine_dir / spec["engine_exe"]
-    if not engine_exe.is_file():
-        raise SystemExit(f"missing bundled engine for {platform}: {engine_exe}")
+    required = spec.get("required_engines") or [spec["engine_exe"]]
+    missing = [name for name in required if not (engine_dir / name).is_file()]
+    if missing:
+        raise SystemExit(
+            f"missing bundled engine for {platform}: {', '.join(missing)} (looked in {engine_dir})"
+        )
+    if platform == "windows" and not (engine_dir / "Copying.txt").is_file():
+        raise SystemExit(f"missing Stockfish licence in {engine_dir}: Copying.txt")
     dest_engine = assets / "engine" / spec["engine_dir"]
     dest_engine.mkdir(parents=True, exist_ok=True)
     for item in sorted(engine_dir.iterdir()):
         if item.is_file():
             shutil.copy2(item, dest_engine / item.name)
-    staged_engine = dest_engine / spec["engine_exe"]
-    mode = staged_engine.stat().st_mode
-    staged_engine.chmod(mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    for name in required:
+        staged_engine = dest_engine / name
+        mode = staged_engine.stat().st_mode
+        staged_engine.chmod(mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
 
 def stage_app(
@@ -137,7 +149,7 @@ def stage_app(
         f"Chesstle {stamp}\nversion={version}\nplatform={platform}\n",
         encoding="utf-8",
     )
-    notices = make_notices.render(stamp)
+    notices = make_notices.render(stamp, [engine_dir])
     (stage / "THIRD-PARTY-NOTICES.txt").write_text(notices, encoding="utf-8")
     return stage
 
@@ -408,11 +420,11 @@ def build_dmg(app: pathlib.Path, out_dir: pathlib.Path, stamp: str) -> pathlib.P
     return dmg
 
 
-def find_iscc() -> str | None:
-    env = os.environ.get("ISCC")
+def find_makensis() -> str | None:
+    env = os.environ.get("MAKENSIS")
     if env and pathlib.Path(env).is_file():
         return env
-    for name in ["iscc", "ISCC", "ISCC.exe"]:
+    for name in ["makensis", "makensis.exe", "makensis"]:
         found = shutil.which(name)
         if found:
             return found
@@ -420,31 +432,44 @@ def find_iscc() -> str | None:
         pathlib.Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")),
         pathlib.Path(os.environ.get("ProgramFiles", r"C:\Program Files")),
     ]:
-        candidate = base / "Inno Setup 6" / "ISCC.exe"
-        if candidate.is_file():
-            return str(candidate)
+        for sub in ["NSIS\\makensis.exe", "NSIS\\Bin\\makensis.exe"]:
+            candidate = base / sub
+            if candidate.is_file():
+                return str(candidate)
     return None
 
 
+def numeric_version(version: str) -> str:
+    parts = [int(p) for p in re.findall(r"\d+", version)[:4]]
+    while len(parts) < 4:
+        parts.append(0)
+    return ".".join(str(p) for p in parts)
+
+
 def build_installer(stage: pathlib.Path, out_dir: pathlib.Path, stamp: str) -> pathlib.Path:
-    iscc = find_iscc()
-    if iscc is None:
-        raise SystemExit("Inno Setup (ISCC.exe) not found; set ISCC or build the zip only")
+    makensis = find_makensis()
+    if makensis is None:
+        raise SystemExit(
+            "NSIS (makensis) not found; install NSIS, set MAKENSIS, or build the zip only"
+        )
     version = stamp.split("+", 1)[0]
-    iss = ROOT / "packaging" / "windows" / "chesstle.iss"
-    subprocess.run(
-        [
-            iscc,
-            f"/DAppVersion={version}",
-            f"/DSourceDir={stage.resolve().as_posix()}",
-            f"/DOutputDir={out_dir.resolve().as_posix()}",
-            str(iss),
-        ],
-        check=True,
-    )
-    exe = out_dir / f"Chesstle-{version}-windows-x86-64-setup.exe"
+    base_name = f"Chesstle-{version}-windows-x86-64-setup"
+    nsi = ROOT / "packaging" / "windows" / "chesstle.nsi"
+    cmd = [
+        makensis,
+        "/V2",
+        f"/DAppVersion={version}",
+        f"/DNumericVersion={numeric_version(version)}",
+        f"/DSourceDir={stage.resolve()}",
+        f"/DOutputDir={out_dir.resolve()}",
+        f"/DOutputBaseFilename={base_name}",
+        f"/DIconFile={(ROOT / 'assets' / 'icons' / 'brand.ico').resolve()}",
+        str(nsi),
+    ]
+    subprocess.run(cmd, check=True)
+    exe = out_dir / f"{base_name}.exe"
     if not exe.is_file():
-        raise SystemExit(f"Inno Setup did not produce {exe}")
+        raise SystemExit(f"NSIS did not produce {exe}")
     return exe
 
 
