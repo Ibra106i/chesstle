@@ -2120,7 +2120,7 @@ impl App {
         shell::draw(self, ui);
         self.perf_tracker.end_frame(&ctx, frame_start);
         if self.show_perf_overlay {
-            crate::perf::draw_overlay(&ctx, &mut self.perf_tracker);
+            crate::perf::draw_overlay(&ctx, &mut self.perf_tracker, &self.theme);
         }
 
         // A running clock and a pending search both need a steady frame rate:

@@ -348,7 +348,7 @@ fn bot_card(
 
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            if widgets::button(ui, theme, "Play", ButtonKind::Primary).clicked() {
+            if widgets::button(ui, theme, "Play", ButtonKind::Secondary).clicked() {
                 play = true;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

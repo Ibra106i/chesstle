@@ -192,7 +192,7 @@ impl Tracker {
 }
 
 /// Draw the F3 developer overlay. Reads the tracker; never calls into app state.
-pub fn draw_overlay(ctx: &egui::Context, tracker: &mut Tracker) {
+pub fn draw_overlay(ctx: &egui::Context, tracker: &mut Tracker, theme: &crate::theme::Theme) {
     let s = tracker.summary();
     egui::Area::new(egui::Id::unique("ct-perf-overlay"))
         .order(egui::Order::Foreground)
@@ -200,17 +200,14 @@ pub fn draw_overlay(ctx: &egui::Context, tracker: &mut Tracker) {
         .interactable(false)
         .show(ctx, |ui| {
             egui::Frame::NONE
-                .fill(egui::Color32::from_rgba_unmultiplied(11, 11, 12, 232))
-                .stroke(egui::Stroke::new(
-                    1.0,
-                    egui::Color32::from_rgb(50, 52, 58),
-                ))
+                .fill(theme.surface.with_alpha(232))
+                .stroke(egui::Stroke::new(1.0, theme.border.c()))
                 .corner_radius(egui::CornerRadius::same(6))
                 .inner_margin(egui::Margin::same(8))
                 .show(ui, |ui| {
                     let font = egui::FontId::monospace(10.5);
-                    let text = egui::Color32::from_rgb(232, 232, 232);
-                    let dim = egui::Color32::from_rgb(152, 152, 152);
+                    let text = theme.text.c();
+                    let dim = theme.text_dim.c();
                     ui.label(
                         egui::RichText::new(format!(
                             "F3 PERF  {:.0} fps · frame {:.2} ms (ui {:.2})",

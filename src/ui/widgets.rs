@@ -1,24 +1,30 @@
-//! Shared monochrome components matching the dark minimal reference.
+//! Shared theme-token components for every screen.
 //!
-//! Surfaces are near-black fills with a hairline border and a generous radius;
-//! primary actions are white pills with dark text, secondary actions are dark
-//! pills with a faint rim. Depth comes from the surface steps and the border —
-//! no shadows or glass effects.
+//! Cards are raised surfaces with a hairline border, 12 px radius and 16 px
+//! padding. Primary actions are green buttons with dark text, a 10 px radius
+//! and a darker 2 px bottom edge; secondary actions sit on the raised surface
+//! with a hairline border. Every metric lives in the theme module on the 8 px
+//! grid.
 
 use egui::{
     Align2, Color32, CornerRadius, FontId, Response, RichText, Sense, Stroke, Ui, pos2, vec2,
 };
 
 use crate::assets::fonts;
-use crate::theme::Theme;
+use crate::theme::{
+    BUTTON_EDGE, BUTTON_ICON, BUTTON_ICON_GAP, BUTTON_PAD_X, BUTTON_PAD_Y, CARD_PAD,
+    CHIP_PAD_X, CHIP_PAD_Y, CONTROL_RADIUS, ICON_BUTTON, SEGMENT_H, TABLE_ROW_H, Theme,
+};
 
-pub const GAP: f32 = 12.0;
+/// Shared vertical rhythm between cards and sections (8 px grid).
+pub const GAP: f32 = 16.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ButtonKind {
-    /// Soft-white fill with dark text. One per screen region at most.
+    /// Green fill with dark text and a darker 2 px bottom edge. At most one
+    /// per screen state.
     Primary,
-    /// Flat dark-grey fill with a hairline border.
+    /// Raised surface fill with a 1 px border and a lighter hover fill.
     Secondary,
     /// Transparent until hovered.
     Ghost,
@@ -31,8 +37,11 @@ pub fn panel_fill(theme: &Theme) -> Color32 {
     theme.surface.c()
 }
 
-pub fn card<R>(ui: &mut Ui, theme: &Theme, padding: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
-    card_sized(ui, theme, padding, None, add)
+/// Standard card: `surface` fill, 1 px border, 12 px radius and the shared
+/// 16 px padding. The padding argument is kept for call-site compatibility and
+/// ignored; cards always use the shared metric.
+pub fn card<R>(ui: &mut Ui, theme: &Theme, _padding: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    card_sized(ui, theme, CARD_PAD, None, add)
 }
 
 pub fn card_sized<R>(
@@ -131,9 +140,8 @@ fn button_frame_state(
     state: ButtonVisualState,
 ) -> CornerRadius {
     let p = ui.painter();
-    // Buttons are full capsules, as in the reference navigation and actions.
-    let pill = (rect.height() * 0.5).round().clamp(0.0, 255.0) as u8;
-    let cr = CornerRadius::same(pill);
+    let radius = CONTROL_RADIUS.min(rect.height() * 0.5).round() as u8;
+    let cr = CornerRadius::same(radius);
     let hovered = state != ButtonVisualState::Normal;
     let pressed = state == ButtonVisualState::Pressed;
     match kind {
@@ -146,9 +154,27 @@ fn button_frame_state(
                 theme.accent.c()
             };
             p.rect_filled(rect, cr, fill);
+            // 2 px darker bottom border on the green primary action.
+            let edge_h = BUTTON_EDGE.min(rect.height() * 0.25);
+            let edge = egui::Rect::from_min_max(
+                pos2(rect.left(), rect.bottom() - edge_h),
+                rect.max,
+            );
+            let edge_cr = CornerRadius {
+                nw: 0,
+                ne: 0,
+                sw: radius,
+                se: radius,
+            };
+            p.rect_filled(edge, edge_cr, theme.accent_edge.c());
         }
         ButtonKind::Secondary => {
-            p.rect_filled(rect, cr, theme.secondary.c());
+            let fill = if hovered || pressed {
+                theme.surface_3.c()
+            } else {
+                theme.secondary.c()
+            };
+            p.rect_filled(rect, cr, fill);
             p.rect_stroke(
                 rect,
                 cr,
@@ -209,7 +235,7 @@ pub fn button(ui: &mut Ui, theme: &Theme, label: &str, kind: ButtonKind) -> Resp
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_owned(), font.clone(), text_colour);
-    let pad = vec2(19.0, 10.0);
+    let pad = vec2(BUTTON_PAD_X, BUTTON_PAD_Y);
     let size = galley.size() + pad * 2.0;
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let cr = button_frame(ui, theme, rect, &response, kind);
@@ -227,9 +253,9 @@ pub fn disabled_button(ui: &mut Ui, theme: &Theme, label: &str) -> Response {
     let font = fonts::heading(13.0);
     let colour = theme.text_dim.c().gamma_multiply(0.7);
     let galley = ui.painter().layout_no_wrap(label.to_owned(), font, colour);
-    let size = galley.size() + vec2(38.0, 20.0);
+    let size = galley.size() + vec2(BUTTON_PAD_X * 2.0, BUTTON_PAD_Y * 2.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-    let cr = CornerRadius::same((size.y * 0.5).round() as u8);
+    let cr = CornerRadius::same(CONTROL_RADIUS as u8);
     ui.painter().rect_filled(rect, cr, theme.secondary.c());
     ui.painter().rect_stroke(
         rect,
@@ -256,10 +282,10 @@ pub fn button_with_icon(
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_owned(), font.clone(), text_colour);
-    let icon_px = 16.0;
-    let gap = 7.0;
+    let icon_px = BUTTON_ICON;
+    let gap = BUTTON_ICON_GAP;
     let content_w = icon_px + gap + galley.size().x;
-    let pad = vec2(18.0, 10.0);
+    let pad = vec2(BUTTON_PAD_X, BUTTON_PAD_Y);
     let size = vec2(content_w + pad.x * 2.0, galley.size().y + pad.y * 2.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let cr = button_frame(ui, theme, rect, &response, kind);
@@ -293,9 +319,9 @@ pub fn icon_button(
 ) -> Response {
     let _span = tracing::trace_span!("icon_button_frame").entered();
     let text_colour = button_text_colour(theme, kind);
-    let (rect, response) = ui.allocate_exact_size(vec2(34.0, 30.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(ICON_BUTTON, ICON_BUTTON), Sense::click());
     let cr = button_frame(ui, theme, rect, &response, kind);
-    let icon_rect = egui::Rect::from_center_size(rect.center(), vec2(20.0, 20.0));
+    let icon_rect = egui::Rect::from_center_size(rect.center(), vec2(18.0, 18.0));
     crate::assets::icons::paint(ui, icon, icon_rect, text_colour);
     if response.has_focus() {
         focus_outline(ui, theme, rect, cr.nw);
@@ -308,9 +334,9 @@ pub fn chip(ui: &mut Ui, theme: &Theme, text: &str, colour: Color32) -> Response
     let galley = ui
         .painter()
         .layout_no_wrap(text.to_owned(), FontId::proportional(11.0), colour);
-    let size = galley.size() + vec2(14.0, 6.0);
+    let size = galley.size() + vec2(CHIP_PAD_X, CHIP_PAD_Y);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-    let pill = CornerRadius::same((size.y * 0.5).round() as u8);
+    let pill = CornerRadius::same(CONTROL_RADIUS.min(size.y * 0.5).round() as u8);
     ui.painter().rect_filled(rect, pill, theme.surface_2.c());
     ui.painter().rect_stroke(
         rect,
@@ -380,9 +406,9 @@ pub fn segmented_width(
         .fold(0.0f32, f32::max);
     let seg_w = (preferred / count).max(widest + 18.0);
     let total_w = (seg_w * count).min(available);
-    let h = 32.0;
+    let h = SEGMENT_H;
     let (rect, _) = ui.allocate_exact_size(vec2(total_w, h), Sense::hover());
-    let cr = CornerRadius::same((h * 0.5).round() as u8);
+    let cr = CornerRadius::same(CONTROL_RADIUS as u8);
     ui.painter().rect_filled(rect, cr, theme.surface.c());
     ui.painter().rect_stroke(
         rect,
@@ -397,20 +423,26 @@ pub fn segmented_width(
             pos2(rect.left() + seg_w * i as f32 + 2.0, rect.top() + 2.0),
             vec2(seg_w - 4.0, h - 4.0),
         );
-        let seg_cr = CornerRadius::same(((h - 4.0) * 0.5).round() as u8);
+        let seg_cr = CornerRadius::same((CONTROL_RADIUS - 2.0) as u8);
         let resp = ui.interact(seg, id.with(i), Sense::click());
         if resp.clicked() && *selected != i {
             *selected = i;
             changed = true;
         }
         if *selected == i {
-            ui.painter().rect_filled(seg, seg_cr, theme.accent.c());
+            // Selected chip: raised fill with a 2 px green outline.
+            ui.painter().rect_filled(seg, seg_cr, theme.surface_2.c());
+            ui.painter().rect_stroke(
+                seg,
+                seg_cr,
+                Stroke::new(2.0, theme.accent.c()),
+                egui::StrokeKind::Inside,
+            );
         } else if resp.hovered() {
-            ui.painter()
-                .rect_filled(seg, seg_cr, theme.text.with_alpha(10));
+            ui.painter().rect_filled(seg, seg_cr, theme.surface_2.c());
         }
         let colour = if *selected == i {
-            theme.on_accent()
+            theme.text.c()
         } else {
             theme.text_dim.c()
         };
@@ -505,11 +537,12 @@ pub fn toggle(ui: &mut Ui, theme: &Theme, on: &mut bool, label: &str) -> Respons
     } else {
         track.left() + 11.0
     };
-    ui.painter().circle_filled(
-        pos2(knob_x, track.center().y),
-        8.5,
-        theme.bg.c(),
-    );
+    let knob = if *on {
+        theme.on_accent()
+    } else {
+        theme.text_dim.c()
+    };
+    ui.painter().circle_filled(pos2(knob_x, track.center().y), 8.5, knob);
     if response.has_focus() {
         ui.painter().rect_stroke(
             rect,
@@ -592,7 +625,7 @@ fn text_field_sized_inner(
     // top of it. Painting the fill after adding the widget would cover the
     // typed text and the hint, leaving an apparently empty field.
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-    let corner = CornerRadius::same(theme.radius.min(10.0) as u8);
+    let corner = CornerRadius::same(CONTROL_RADIUS as u8);
     ui.painter().rect_filled(rect, corner, theme.surface.c());
     ui.painter().rect_stroke(
         rect,
@@ -646,7 +679,7 @@ pub fn text_area(
     let row_height = ui.fonts_mut(|f| f.row_height(&font));
     let height = row_height * rows as f32 + margin.sum().y;
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-    let corner = CornerRadius::same(theme.radius.min(10.0) as u8);
+    let corner = CornerRadius::same(CONTROL_RADIUS as u8);
     ui.painter().rect_filled(rect, corner, theme.surface.c());
     ui.painter().rect_stroke(
         rect,
@@ -722,11 +755,11 @@ pub fn progress(ui: &mut Ui, theme: &Theme, fraction: f32, height: f32) {
     let (rect, _) = ui.allocate_exact_size(vec2(w, height), Sense::hover());
     let f = fraction.clamp(0.0, 1.0);
     ui.painter()
-        .rect_filled(rect, CornerRadius::same(2), theme.text.with_alpha(18));
+        .rect_filled(rect, CornerRadius::same(2), theme.rail_surface.c());
     if f > 0.0 {
         let filled = egui::Rect::from_min_size(rect.min, vec2(rect.width() * f, height));
         ui.painter()
-            .rect_filled(filled, CornerRadius::same(2), theme.text_dim.c());
+            .rect_filled(filled, CornerRadius::same(2), theme.accent.c());
     }
 }
 
@@ -785,7 +818,7 @@ pub fn slider(
     );
 
     let p = ui.painter();
-    p.rect_filled(track, CornerRadius::same(2), theme.text.with_alpha(26));
+    p.rect_filled(track, CornerRadius::same(2), theme.rail_surface.c());
 
     let handle_x = track_left + (track_right - track_left) * t;
     if handle_x > track_left {
@@ -814,6 +847,42 @@ pub fn slider(
     );
 
     response
+}
+
+/// Standard table row: 64 px tall, hover fill on the raised surface and a
+/// hairline separator underneath. The closure draws the cells inside the row.
+pub fn table_row<R>(
+    ui: &mut Ui,
+    theme: &Theme,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    table_row_sized(ui, theme, TABLE_ROW_H, add)
+}
+
+/// [`table_row`] at an explicit height.
+pub fn table_row_sized<R>(
+    ui: &mut Ui,
+    theme: &Theme,
+    height: f32,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    if response.hovered() {
+        ui.painter().rect_filled(rect, 0, theme.surface_2.c());
+    }
+    ui.painter().line_segment(
+        [rect.left_bottom(), rect.right_bottom()],
+        Stroke::new(1.0, theme.border.c()),
+    );
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt(("table-row", response.id.value()))
+            .max_rect(rect.shrink2(vec2(crate::theme::TABLE_ROW_PAD_X, 0.0)))
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    child.spacing_mut().item_spacing.x = 8.0;
+    add(&mut child)
 }
 
 #[cfg(test)]

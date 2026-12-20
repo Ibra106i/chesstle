@@ -1139,7 +1139,7 @@ fn anchor_card(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme, la
         ui.horizontal(|ui| {
             let ready = performance.is_some() && chesscom.is_some() && fide.is_some();
             ui.add_enabled_ui(!anchor_busy, |ui| {
-                if widgets::button(ui, theme, "Apply anchor", ButtonKind::Primary).clicked() {
+                if widgets::button(ui, theme, "Apply anchor", ButtonKind::Secondary).clicked() {
                     action = Some(match (performance.is_some(), chesscom, fide) {
                         (true, Some(c), Some(f)) => AnchorAction::Apply { chesscom: c, fide: f },
                         (false, ..) => AnchorAction::Toast(format!(

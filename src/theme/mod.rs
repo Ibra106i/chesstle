@@ -68,6 +68,36 @@ impl Rgba {
 /// the same neutral palette.
 pub const CLASS_SHADES: [u8; 10] = [0xF2, 0xDC, 0xE6, 0xC6, 0xB4, 0x9C, 0xCE, 0xD6, 0xA8, 0x88];
 
+/// Classification badge ink and outline colours. They are neutral so every
+/// review class keeps its readable disc in both themes.
+pub const BADGE_OUTLINE: Color32 = Color32::from_rgb(10, 10, 10);
+pub const BADGE_INK_DARK: Color32 = Color32::from_rgb(12, 12, 12);
+pub const BADGE_INK_LIGHT: Color32 = Color32::from_rgb(250, 250, 250);
+
+/// Multiplier tint for board and piece textures (pure white = unchanged).
+pub const IMAGE_TINT: Color32 = Color32::WHITE;
+
+/// Neutral shade for classification index `index` in [`crate::review::Classification::ALL`].
+pub fn class_shade(index: usize) -> Color32 {
+    let shade = CLASS_SHADES[index.min(CLASS_SHADES.len() - 1)];
+    Color32::from_rgb(shade, shade, shade)
+}
+
+/// Shared control metrics on the 8 px spacing grid.
+pub const CONTROL_RADIUS: f32 = 10.0;
+pub const CARD_PAD: f32 = 16.0;
+pub const BUTTON_PAD_X: f32 = 16.0;
+pub const BUTTON_PAD_Y: f32 = 8.0;
+pub const BUTTON_EDGE: f32 = 2.0;
+pub const ICON_BUTTON: f32 = 32.0;
+pub const BUTTON_ICON: f32 = 16.0;
+pub const BUTTON_ICON_GAP: f32 = 8.0;
+pub const CHIP_PAD_X: f32 = 14.0;
+pub const CHIP_PAD_Y: f32 = 6.0;
+pub const SEGMENT_H: f32 = 32.0;
+pub const TABLE_ROW_H: f32 = 64.0;
+pub const TABLE_ROW_PAD_X: f32 = 12.0;
+
 /// Floating left rail: 68 px container, inset 8 px from the window edge. The
 /// slot is what the content layout reserves; the container floats inside it.
 pub const RAIL_W: f32 = 68.0;
@@ -313,6 +343,8 @@ pub struct Theme {
     pub accent: Rgba,
     pub accent_hover: Rgba,
     pub accent_deep: Rgba,
+    /// Darker 2 px bottom border under the green primary button.
+    pub accent_edge: Rgba,
     pub accent_highlight: Rgba,
     pub text: Rgba,
     pub text_dim: Rgba,
@@ -349,6 +381,7 @@ impl Theme {
         let shared_accent = Rgba::rgb(0x78, 0xA8, 0x44);
         let shared_accent_hover = Rgba::rgb(0x88, 0xB9, 0x54);
         let shared_accent_pressed = Rgba::rgb(0x66, 0x94, 0x37);
+        let shared_accent_edge = Rgba::rgb(0x4A, 0x6B, 0x28);
         let shared_focus = Rgba::rgb(0xA9, 0xD0, 0x7A);
         let shared_success = Rgba::rgb(0x78, 0xA8, 0x44);
         let shared_neutral = Rgba::rgb(0x9C, 0x9A, 0x94);
@@ -375,6 +408,7 @@ impl Theme {
                 accent: shared_accent,
                 accent_hover: shared_accent_hover,
                 accent_deep: shared_accent_pressed,
+                accent_edge: shared_accent_edge,
                 accent_highlight: shared_focus,
                 text: Rgba::rgb(0xE6, 0xE6, 0xE6),
                 text_dim: Rgba::rgb(0x8A, 0x8B, 0x90),
@@ -411,6 +445,7 @@ impl Theme {
                 accent: shared_accent,
                 accent_hover: shared_accent_hover,
                 accent_deep: shared_accent_pressed,
+                accent_edge: shared_accent_edge,
                 accent_highlight: shared_focus,
                 text: Rgba::rgb(0xF1, 0xEA, 0xE2),
                 text_dim: Rgba::rgb(0xB7, 0xA8, 0x96),
@@ -487,8 +522,15 @@ impl Theme {
         visuals.widgets.active.bg_fill = self.accent.with_alpha(32);
         visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, self.accent.c());
         visuals.window_corner_radius = egui::CornerRadius::same(self.radius as u8);
+        visuals.window_stroke = egui::Stroke::new(1.0, self.border.c());
         visuals.window_shadow = egui::epaint::Shadow::NONE;
         visuals.popup_shadow = egui::epaint::Shadow::NONE;
+        let control_radius = egui::CornerRadius::same(CONTROL_RADIUS as u8);
+        visuals.widgets.noninteractive.corner_radius = control_radius;
+        visuals.widgets.inactive.corner_radius = control_radius;
+        visuals.widgets.hovered.corner_radius = control_radius;
+        visuals.widgets.active.corner_radius = control_radius;
+        visuals.widgets.open.corner_radius = control_radius;
 
         ctx.set_visuals_of(egui::Theme::Dark, visuals.clone());
         ctx.set_visuals_of(egui::Theme::Light, visuals);

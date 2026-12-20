@@ -1985,7 +1985,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                                     {
                                         preview_action = Some(PreviewAction::Back);
                                     }
-                                    if widgets::button(ui, &theme, "Next", ButtonKind::Primary)
+                                    if widgets::button(ui, &theme, "Next", ButtonKind::Secondary)
                                         .clicked()
                                     {
                                         preview_action = Some(PreviewAction::Next);

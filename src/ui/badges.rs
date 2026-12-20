@@ -6,17 +6,16 @@ use egui::{Color32, Painter, Pos2, Response, Sense, Stroke, Ui, pos2, vec2};
 
 use crate::review::Classification;
 
-pub const OUTLINE: Color32 = Color32::from_rgb(10, 10, 10);
+pub const OUTLINE: Color32 = crate::theme::BADGE_OUTLINE;
 
 pub fn colour(class: Classification) -> Color32 {
-    // The theme is monochrome: every class gets a neutral shade, never a
-    // saturated accent colour.
+    // Classification shades stay neutral in both themes; every colour token
+    // lives in the theme module.
     let index = Classification::ALL
         .iter()
         .position(|c| *c == class)
         .unwrap_or(0);
-    let shade = crate::theme::CLASS_SHADES[index.min(crate::theme::CLASS_SHADES.len() - 1)];
-    Color32::from_rgb(shade, shade, shade)
+    crate::theme::class_shade(index)
 }
 
 pub fn with_alpha(colour: Color32, alpha: u8) -> Color32 {
@@ -26,9 +25,9 @@ pub fn with_alpha(colour: Color32, alpha: u8) -> Color32 {
 fn ink_for(fill: Color32) -> Color32 {
     let luminance = 0.299 * fill.r() as f32 + 0.587 * fill.g() as f32 + 0.114 * fill.b() as f32;
     if luminance > 150.0 {
-        Color32::from_rgb(12, 12, 12)
+        crate::theme::BADGE_INK_DARK
     } else {
-        Color32::from_rgb(250, 250, 250)
+        crate::theme::BADGE_INK_LIGHT
     }
 }
 

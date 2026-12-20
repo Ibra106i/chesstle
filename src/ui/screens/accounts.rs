@@ -564,7 +564,7 @@ fn accounts_column(
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 let link =
-                    widgets::button(ui, theme, "Link account", ButtonKind::Primary).clicked();
+                    widgets::button(ui, theme, "Link account", ButtonKind::Secondary).clicked();
                 if link || submitted {
                     match validate_username(state.platform(), &state.username) {
                         Ok(name) => {

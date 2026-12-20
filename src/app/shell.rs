@@ -239,7 +239,7 @@ fn draw_game_setup(app: &mut App, ctx: &egui::Context) {
             ui.horizontal_wrapped(|ui| {
                 for (i, label) in labels.iter().enumerate() {
                     let kind = if setup.control == i {
-                        ButtonKind::Primary
+                        ButtonKind::Secondary
                     } else {
                         ButtonKind::Ghost
                     };
@@ -1324,7 +1324,7 @@ fn draw_profile_menu(app: &mut App, ctx: &egui::Context) {
                     .hint_text("Name")
                     .desired_width(180.0);
                 ui.add(edit);
-                if widgets::button(ui, &theme, "Create", ButtonKind::Primary).clicked() {
+                if widgets::button(ui, &theme, "Create", ButtonKind::Secondary).clicked() {
                     match app.create_profile(ui.ctx()) {
                         Ok(()) => close = true,
                         Err(e) => app.toast(format!("Could not create profile: {e}"), true),

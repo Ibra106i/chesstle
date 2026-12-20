@@ -1145,7 +1145,7 @@ fn piece_shapes(
     };
     let image = Rect::from_center_size(cell.center(), vec2(target, target));
     let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-    vec![Shape::image(texture_id, image, uv, Color32::WHITE)]
+    vec![Shape::image(texture_id, image, uv, crate::theme::IMAGE_TINT)]
 }
 
 fn draw_piece(

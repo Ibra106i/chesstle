@@ -922,9 +922,9 @@ fn personality(
         ui.horizontal_wrapped(|ui| {
             for style in OpeningStyle::ALL {
                 let kind = if state.draft.personality.opening_style == style {
-                    ButtonKind::Primary
-                } else {
                     ButtonKind::Secondary
+                } else {
+                    ButtonKind::Ghost
                 };
                 if widgets::button(ui, theme, style.label(), kind).clicked() {
                     state.draft.personality.opening_style = style;
@@ -1027,9 +1027,9 @@ fn personality(
         ui.horizontal_wrapped(|ui| {
             for signature in SignatureTrait::ALL {
                 let kind = if state.draft.personality.signature == signature {
-                    ButtonKind::Primary
-                } else {
                     ButtonKind::Secondary
+                } else {
+                    ButtonKind::Ghost
                 };
                 if widgets::button(ui, theme, signature.label(), kind).clicked() {
                     state.draft.personality.signature = signature;

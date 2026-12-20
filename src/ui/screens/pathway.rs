@@ -939,7 +939,7 @@ fn draw_details(
         }
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
-            if widgets::button(ui, theme, "Open step", ButtonKind::Primary).clicked() {
+            if widgets::button(ui, theme, "Open step", ButtonKind::Secondary).clicked() {
                 *open_node_id = Some(node.id);
             }
             let pin_label = if node.pinned { "Unpin" } else { "Pin" };
