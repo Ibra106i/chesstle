@@ -10,12 +10,11 @@
 //! job. The screen only draws state that has already arrived and submits the
 //! player's board moves through the pure [`PuzzlePlay`] engine.
 
-use egui::{Align, Layout, RichText, Ui, vec2};
+use egui::{Align, CornerRadius, Layout, RichText, Sense, Stroke, Ui, pos2, vec2};
 use shakmaty::{Color as PieceColour, Role, Square};
 
 use crate::app::App;
-use crate::app::shell::page_header;
-use crate::assets::fonts;
+use crate::assets::{fonts, icons};
 use crate::assets::pieces::PieceArt;
 use crate::data::format_date;
 use crate::data::mistakes::{MistakePuzzle, MistakeSource};
@@ -30,8 +29,14 @@ use crate::learn::puzzles::{
     band_bounds, band_for_rating, band_label,
 };
 use crate::learn::tactics;
-use crate::theme::Theme;
+use crate::theme::{
+    PUZZLE_CTRL_GAP, PUZZLE_CTRL_H, PUZZLE_FOOTER_GAP, PUZZLE_MARK, PUZZLE_MARK_GAP,
+    PUZZLE_MARK_ICON, PUZZLE_PROGRESS_H, PUZZLE_SECTION_GAP, PUZZLE_STAT_GAP, PUZZLE_STAT_H,
+    PUZZLE_STAT_ICON, PUZZLE_STAT_ICON_GAP, PUZZLE_STAT_PAD_X, PUZZLE_STAT_SIZE,
+    SPLIT_FOOTER_GAP, SPLIT_FOOTER_H, SPLIT_SECTION_GAP, SPLIT_SMALL_SIZE, Theme,
+};
 use crate::ui::board::{self, BoardAction, BoardOverlay, BoardState, Mode};
+use crate::ui::split;
 use crate::ui::widgets::{self, ButtonKind};
 
 /// One background import of the bundled puzzle pack.
@@ -58,6 +63,7 @@ pub enum PuzzleMode {
 struct BankData {
     profile: PuzzleProfile,
     summary: PuzzleSummary,
+    recent: Vec<bool>,
     theme_stats: Vec<ThemeStats>,
     bank_count: i64,
     mistake_count: i64,
@@ -88,6 +94,7 @@ pub struct PuzzlesUi {
 
     profile: PuzzleProfile,
     summary: PuzzleSummary,
+    recent: Vec<bool>,
     theme_stats: Vec<ThemeStats>,
     bank_count: i64,
     mistake_count: i64,
@@ -150,6 +157,7 @@ impl Default for PuzzlesUi {
             data_key: None,
             profile: PuzzleProfile::default(),
             summary: PuzzleSummary::default(),
+            recent: Vec::new(),
             theme_stats: Vec::new(),
             bank_count: 0,
             mistake_count: 0,
@@ -180,7 +188,7 @@ impl Default for PuzzlesUi {
             pieces: PieceArt::new(),
             pieces_rev: None,
             started_at: 0,
-            want_next: true,
+            want_next: false,
             mistake_active: false,
             mistake_queue: Vec::new(),
             mistake_index: 0,
@@ -242,7 +250,6 @@ impl PuzzlesUi {
             && self.data_job.is_none()
             && self.next_job.is_none()
             && self.mistake_job.is_none()
-            && (self.play.is_some() || self.feedback.is_some() || self.error.is_some())
     }
 
     /// Harness-only: number of puzzles in the local bank.
@@ -281,6 +288,7 @@ impl PuzzlesUi {
                 Ok(data) => {
                     self.profile = data.profile;
                     self.summary = data.summary;
+                    self.recent = data.recent;
                     self.theme_stats = data.theme_stats;
                     self.bank_count = data.bank_count;
                     self.mistake_count = data.mistake_count;
@@ -380,6 +388,9 @@ impl PuzzlesUi {
             let summary = db
                 .puzzle_summary(profile)
                 .map_err(|e| format!("Could not read puzzle totals: {e}"))?;
+            let recent = db
+                .puzzle_recent_results(profile, 10)
+                .map_err(|e| format!("Could not read recent puzzle results: {e}"))?;
             let theme_stats = db
                 .puzzle_theme_stats(profile)
                 .map_err(|e| format!("Could not read theme accuracy: {e}"))?;
@@ -434,6 +445,7 @@ impl PuzzlesUi {
             Ok(BankData {
                 profile: profile_row,
                 summary,
+                recent,
                 theme_stats,
                 bank_count,
                 mistake_count,
@@ -978,6 +990,8 @@ pub fn current_fen(app: &App) -> Option<String> {
 #[derive(Default)]
 struct Pending {
     board_action: Option<BoardAction>,
+    mode_change: Option<PuzzleMode>,
+    solve: bool,
     hint: bool,
     solution: bool,
     retry: bool,
@@ -989,6 +1003,16 @@ struct Pending {
     rush_seconds_change: Option<u32>,
     restart_rush: bool,
     reload_daily: bool,
+}
+
+fn mode_description(mode: PuzzleMode) -> &'static str {
+    match mode {
+        PuzzleMode::Standard => "Standard mode. Unlimited offline puzzles, rated to your level.",
+        PuzzleMode::Rush => "Rush mode. Three or five minutes, three strikes, rising difficulty.",
+        PuzzleMode::Daily => {
+            "Daily puzzle. The same position for everyone in your rating band today."
+        }
+    }
 }
 
 /// Draw the Puzzles screen.
@@ -1026,8 +1050,9 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     state.ensure_data(app);
     state.pump();
 
-    // Auto-start the first puzzle once the bank has rows and the screen is
-    // idle. Selection is a worker job, so this never blocks the frame.
+    // Start a puzzle when a pathway handoff, keyboard Next or the green
+    // Solve Puzzles button asked for one. Opening Puzzles from the rail stays
+    // idle with the start position on the board.
     if state.mode == PuzzleMode::Standard
         && state.want_next
         && state.loaded
@@ -1045,116 +1070,80 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
 
     let mut pending = Pending::default();
 
-    let subtitle = match state.mode {
-        PuzzleMode::Standard => "Standard mode. Unlimited offline puzzles, rated to your level.",
-        PuzzleMode::Rush => "Rush mode. Three or five minutes, three strikes, rising difficulty.",
-        PuzzleMode::Daily => {
-            "Daily puzzle. The same position for everyone in your rating band today."
-        }
-    };
-    page_header(ui, &theme, "Puzzles", subtitle, |ui| {
-        let label = if !state.pack_label.is_empty() {
-            state.pack_label.clone()
-        } else if state.bank_count > 0 {
-            "Offline bank".to_string()
+    let window = ui.ctx().content_rect();
+    let area = ui.available_rect_before_wrap();
+    let geo = split::geometry(window, area);
+
+    // Left: shared live-size board, always exactly the split board side.
+    let mut board_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("puzzles-board")
+            .max_rect(geo.board_rect)
+            .layout(Layout::top_down(Align::Min)),
+    );
+    board_ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+    if let Some(play) = state.play.as_ref() {
+        let overlay = overlay_for(play, state.hint.as_deref(), animate);
+        let mode = if play.status == PlayStatus::Playing {
+            Mode::Play {
+                player: play.game.turn(),
+            }
         } else {
-            "Bank empty".to_string()
+            Mode::Locked
         };
-        widgets::chip(ui, &theme, &label, theme.text_dim.c());
-        if state.mistake_active {
-            widgets::chip(ui, &theme, "Mistake session", theme.warn.c());
+        let (_, action) = board::show(
+            &mut board_ui,
+            &board_theme,
+            &mut state.pieces,
+            &play.game,
+            state.flip,
+            geo.board_side,
+            &mut state.board,
+            &overlay,
+            mode,
+        );
+        if let Some(action) = action {
+            pending.board_action = Some(action);
         }
-    });
-
-    let mut mode_idx = match state.mode {
-        PuzzleMode::Standard => 0usize,
-        PuzzleMode::Rush => 1,
-        PuzzleMode::Daily => 2,
-    };
-    if widgets::segmented(
-        ui,
-        &theme,
-        egui::Id::unique("puzzle-mode"),
-        &["Standard", "Rush", "Daily"],
-        &mut mode_idx,
-    ) {
-        let new_mode = match mode_idx {
-            1 => PuzzleMode::Rush,
-            2 => PuzzleMode::Daily,
-            _ => PuzzleMode::Standard,
-        };
-        state.switch_mode(app, new_mode);
-    }
-    ui.add_space(widgets::GAP);
-
-    if let Some(error) = state.error.clone() {
-        widgets::card(ui, &theme, 14.0, |ui| {
-            ui.label(
-                RichText::new(error)
-                    .font(fonts::prose(12.5))
-                    .color(theme.bad.c()),
-            );
-        });
-        ui.add_space(widgets::GAP);
-    }
-
-    if importing && state.bank_count == 0 {
-        widgets::card(ui, &theme, 18.0, |ui| {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.add_space(8.0);
-                ui.label(
-                    RichText::new("Importing the offline puzzle bank. This happens once.")
-                        .font(fonts::prose(12.5))
-                        .color(theme.text.c()),
-                );
-            });
-        });
-        ui.add_space(widgets::GAP);
-    } else if state.loaded && state.bank_count == 0 && !importing {
-        widgets::card(ui, &theme, 18.0, |ui| {
-            widgets::section_label(ui, &theme, "No puzzles yet");
-            ui.add_space(6.0);
-            ui.label(
-                RichText::new(
-                    "The puzzle bank is empty. Build the packed puzzle file with tools/build_puzzle_pack.rs and place it in assets/puzzles/lichess_db_puzzle.sqlite.",
-                )
-                .font(fonts::prose(12.0))
-                .color(theme.text_dim.c()),
-            );
-        });
-        ui.add_space(widgets::GAP);
-    }
-
-    if state.mistake_active || state.mistake_note.is_some() {
-        draw_mistake_banner(&mut state, &mut pending, &theme, ui);
-        ui.add_space(widgets::GAP);
-    }
-
-    let total_w = ui.available_width();
-    if total_w >= 860.0 {
-        let board_w = (total_w * 0.56).clamp(340.0, 600.0);
-        ui.horizontal_top(|ui| {
-            ui.allocate_ui_with_layout(vec2(board_w, 0.0), Layout::top_down(Align::Min), |ui| {
-                draw_board_card(&mut state, &theme, &board_theme, ui, &mut pending, animate);
-            });
-            ui.add_space(widgets::GAP);
-            ui.vertical(|ui| {
-                draw_side_cards(&mut state, &theme, ui, &mut pending);
-            });
-        });
     } else {
-        draw_board_card(&mut state, &theme, &board_theme, ui, &mut pending, animate);
-        ui.add_space(widgets::GAP);
-        draw_side_cards(&mut state, &theme, ui, &mut pending);
+        let game = crate::chess_core::Game::new();
+        let overlay = BoardOverlay::default();
+        let _ = board::show(
+            &mut board_ui,
+            &board_theme,
+            &mut state.pieces,
+            &game,
+            false,
+            geo.board_side,
+            &mut state.board,
+            &overlay,
+            Mode::Locked,
+        );
     }
 
-    ui.add_space(widgets::GAP);
-    draw_theme_accuracy(&state, &theme, ui);
+    // Right: one side panel, matching the live panel surface and width.
+    if !geo.collapsed {
+        split::panel(ui, &theme, geo.panel_rect, "puzzles-panel", |pui, _inner| {
+            draw_panel(pui, &theme, &mut state, &mut pending, importing);
+        });
+    }
 
     // Apply the actions collected while drawing.
     if let Some(action) = pending.board_action.take() {
         state.apply_board_action(app, action);
+    }
+    if let Some(new_mode) = pending.mode_change.take() {
+        state.switch_mode(app, new_mode);
+    }
+    if pending.solve {
+        state.mistake_active = false;
+        state.mistake_note = None;
+        state.mistake_source = None;
+        state.mistake_puzzle_id = None;
+        state.feedback = None;
+        state.play = None;
+        state.board.clear();
+        state.want_next = true;
     }
     if pending.hint {
         state.apply_hint();
@@ -1250,113 +1239,526 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
-fn draw_mistake_banner(state: &mut PuzzlesUi, pending: &mut Pending, theme: &Theme, ui: &mut Ui) {
-    widgets::card(ui, theme, 16.0, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            widgets::section_label(ui, theme, "Practice my mistakes");
-            if state.mistake_active && !state.mistake_queue.is_empty() {
-                widgets::chip(
-                    ui,
-                    theme,
-                    &format!(
-                        "{} of {}",
-                        (state.mistake_index + 1).min(state.mistake_queue.len()),
-                        state.mistake_queue.len()
-                    ),
-                    theme.accent.c(),
-                );
-            }
-        });
-        ui.add_space(6.0);
-        if let Some(note) = state.mistake_note.clone() {
+fn draw_panel(
+    ui: &mut Ui,
+    theme: &Theme,
+    state: &mut PuzzlesUi,
+    pending: &mut Pending,
+    importing: bool,
+) {
+    split::panel_header(ui, theme, "route-puzzles", "Puzzles");
+    ui.add_space(SPLIT_SECTION_GAP);
+
+    draw_stats_row(ui, theme, state);
+    ui.add_space(PUZZLE_SECTION_GAP);
+
+    split::bubble(ui, theme, "route-puzzles", mode_description(state.mode));
+    ui.add_space(PUZZLE_SECTION_GAP);
+
+    draw_progress_summary(ui, theme, state);
+    ui.add_space(PUZZLE_SECTION_GAP);
+
+    let footer_h = footer_height(state);
+    let scroll_h = (ui.available_height() - footer_h - SPLIT_FOOTER_GAP).max(120.0);
+    let width = ui.available_width();
+    ui.allocate_ui_with_layout(vec2(width, scroll_h), Layout::top_down(Align::Min), |ui| {
+        egui::ScrollArea::vertical()
+            .id_salt("puzzles-panel-scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                draw_scroll(ui, theme, state, pending, importing);
+            });
+    });
+    ui.add_space(SPLIT_FOOTER_GAP);
+    draw_footer(ui, theme, state, pending);
+}
+
+/// Idle stat chips under the panel header: rating and streak (flame + count).
+fn draw_stats_row(ui: &mut Ui, theme: &Theme, state: &PuzzlesUi) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = PUZZLE_STAT_GAP;
+        let rating = stat_chip(
+            ui,
+            theme,
+            None,
+            &format!("Rating {}", state.profile.rating),
+            theme.text.c(),
+            theme.text_dim.c(),
+        );
+        rating.on_hover_text("Puzzle rating");
+        let (streak_colour, flame_colour) = if state.profile.streak > 0 {
+            (theme.text.c(), theme.accent.c())
+        } else {
+            (theme.text_dim.c(), theme.text_dim.c())
+        };
+        let streak = stat_chip(
+            ui,
+            theme,
+            Some("flame"),
+            &state.profile.streak.to_string(),
+            streak_colour,
+            flame_colour,
+        );
+        streak.on_hover_text("Current streak");
+    });
+}
+
+fn stat_chip(
+    ui: &mut Ui,
+    theme: &Theme,
+    icon: Option<&str>,
+    text: &str,
+    text_colour: egui::Color32,
+    icon_colour: egui::Color32,
+) -> egui::Response {
+    let galley =
+        ui.painter()
+            .layout_no_wrap(text.to_owned(), fonts::heading(PUZZLE_STAT_SIZE), text_colour);
+    let icon_w = if icon.is_some() {
+        PUZZLE_STAT_ICON + PUZZLE_STAT_ICON_GAP
+    } else {
+        0.0
+    };
+    let width = galley.size().x + icon_w + PUZZLE_STAT_PAD_X * 2.0;
+    let (rect, response) = ui.allocate_exact_size(vec2(width, PUZZLE_STAT_H), Sense::hover());
+    let cr = CornerRadius::same((theme.radius.clamp(0.0, 10.0) as u8).min(10));
+    let painter = ui.painter();
+    painter.rect_filled(rect, cr, theme.surface_2.c());
+    painter.rect_stroke(
+        rect,
+        cr,
+        Stroke::new(1.0, theme.border.c()),
+        egui::StrokeKind::Inside,
+    );
+    let mut left = rect.left() + PUZZLE_STAT_PAD_X;
+    if let Some(name) = icon {
+        let icon_rect = egui::Rect::from_center_size(
+            pos2(left + PUZZLE_STAT_ICON * 0.5, rect.center().y),
+            vec2(PUZZLE_STAT_ICON, PUZZLE_STAT_ICON),
+        );
+        icons::paint(ui, name, icon_rect, icon_colour);
+        left += PUZZLE_STAT_ICON + PUZZLE_STAT_ICON_GAP;
+    }
+    ui.painter().galley(
+        pos2(left, rect.center().y - galley.size().y * 0.5),
+        galley,
+        text_colour,
+    );
+    response
+}
+
+/// Progress toward the next rating band, or the last ten results once the
+/// top band has no next goal left to climb.
+fn draw_progress_summary(ui: &mut Ui, theme: &Theme, state: &PuzzlesUi) {
+    let rating = state.profile.rating.max(0) as u32;
+    let band = band_for_rating(rating);
+    if band + 1 < BAND_LABELS.len() {
+        let (lo, _) = band_bounds(band);
+        let next_lo = band_bounds(band + 1).0;
+        let frac = if next_lo > lo {
+            (rating.saturating_sub(lo) as f32) / ((next_lo - lo) as f32)
+        } else {
+            1.0
+        };
+        ui.horizontal(|ui| {
             ui.label(
+                RichText::new(format!("Next band · {}", band_label(band + 1)))
+                    .font(fonts::prose(SPLIT_SMALL_SIZE))
+                    .color(theme.text_dim.c()),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(
+                    RichText::new(format!("{rating} / {next_lo}"))
+                        .font(fonts::mono(10.5))
+                        .color(theme.text_dim.c()),
+                );
+            });
+        });
+        ui.add_space(4.0);
+        widgets::progress(ui, theme, frac.clamp(0.0, 1.0), PUZZLE_PROGRESS_H);
+    } else {
+        draw_recent_strip(ui, theme, &state.recent);
+    }
+}
+
+fn draw_recent_strip(ui: &mut Ui, theme: &Theme, recent: &[bool]) {
+    ui.label(
+        RichText::new("Last 10")
+            .font(fonts::prose(SPLIT_SMALL_SIZE))
+            .color(theme.text_dim.c()),
+    );
+    ui.add_space(4.0);
+    if recent.is_empty() {
+        ui.label(
+            RichText::new("No attempts yet")
+                .font(fonts::prose(SPLIT_SMALL_SIZE))
+                .color(theme.text_dim.c()),
+        );
+        return;
+    }
+    let start = recent.len().saturating_sub(10);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = PUZZLE_MARK_GAP;
+        for solved in &recent[start..] {
+            let (rect, response) =
+                ui.allocate_exact_size(vec2(PUZZLE_MARK, PUZZLE_MARK), Sense::hover());
+            let radius = CornerRadius::same((PUZZLE_MARK * 0.3).round() as u8);
+            if *solved {
+                ui.painter().rect_filled(rect, radius, theme.good.c());
+                let icon_rect = egui::Rect::from_center_size(
+                    rect.center(),
+                    vec2(PUZZLE_MARK_ICON, PUZZLE_MARK_ICON),
+                );
+                icons::paint(ui, "check", icon_rect, theme.on_accent());
+            } else {
+                ui.painter().rect_filled(rect, radius, theme.surface_2.c());
+                ui.painter().rect_stroke(
+                    rect,
+                    radius,
+                    Stroke::new(1.0, theme.bad.c()),
+                    egui::StrokeKind::Inside,
+                );
+                let icon_rect = egui::Rect::from_center_size(
+                    rect.center(),
+                    vec2(PUZZLE_MARK_ICON, PUZZLE_MARK_ICON),
+                );
+                icons::paint(ui, "result-loss", icon_rect, theme.bad.c());
+            }
+            let _ = response.on_hover_text(if *solved { "Solved" } else { "Not solved" });
+        }
+    });
+}
+
+fn draw_scroll(
+    ui: &mut Ui,
+    theme: &Theme,
+    state: &mut PuzzlesUi,
+    pending: &mut Pending,
+    importing: bool,
+) {
+    let mut mode_idx = match state.mode {
+        PuzzleMode::Standard => 0usize,
+        PuzzleMode::Rush => 1,
+        PuzzleMode::Daily => 2,
+    };
+    if widgets::segmented(
+        ui,
+        theme,
+        egui::Id::unique("puzzle-mode"),
+        &["Standard", "Rush", "Daily"],
+        &mut mode_idx,
+    ) {
+        let new_mode = match mode_idx {
+            1 => PuzzleMode::Rush,
+            2 => PuzzleMode::Daily,
+            _ => PuzzleMode::Standard,
+        };
+        pending.mode_change = Some(new_mode);
+    }
+    ui.add_space(PUZZLE_SECTION_GAP);
+
+    if let Some(error) = state.error.clone() {
+        ui.add(
+            egui::Label::new(
+                RichText::new(error)
+                    .font(fonts::prose(12.5))
+                    .color(theme.bad.c()),
+            )
+            .wrap(),
+        );
+        ui.add_space(PUZZLE_SECTION_GAP);
+    }
+
+    if importing && state.bank_count == 0 {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.add_space(8.0);
+            ui.add(
+                egui::Label::new(
+                    RichText::new("Importing the offline puzzle bank. This happens once.")
+                        .font(fonts::prose(12.5))
+                        .color(theme.text.c()),
+                )
+                .wrap(),
+            );
+        });
+        ui.add_space(PUZZLE_SECTION_GAP);
+    } else if state.loaded && state.bank_count == 0 && !importing {
+        widgets::section_label(ui, theme, "No puzzles yet");
+        ui.add_space(4.0);
+        ui.add(
+            egui::Label::new(
+                RichText::new(
+                    "The puzzle bank is empty. Build the packed puzzle file with tools/build_puzzle_pack.rs and place it in assets/puzzles/lichess_db_puzzle.sqlite.",
+                )
+                .font(fonts::prose(12.0))
+                .color(theme.text_dim.c()),
+            )
+            .wrap(),
+        );
+        ui.add_space(PUZZLE_SECTION_GAP);
+    }
+
+    if state.play.is_none()
+        && let Some(feedback) = state.feedback.clone()
+    {
+        ui.add(
+            egui::Label::new(
+                RichText::new(feedback)
+                    .font(fonts::prose(12.5))
+                    .color(theme.text_dim.c()),
+            )
+            .wrap(),
+        );
+        ui.add_space(PUZZLE_SECTION_GAP);
+    }
+
+    if state.play.is_some() {
+        draw_active_status(ui, theme, state, pending);
+        ui.add_space(PUZZLE_SECTION_GAP);
+    }
+    if state.mistake_active || state.mistake_note.is_some() {
+        draw_mistake_section(ui, theme, state, pending);
+        ui.add_space(PUZZLE_SECTION_GAP);
+    }
+    if state.mode != PuzzleMode::Standard {
+        draw_mode_section(ui, theme, state, pending);
+        ui.add_space(PUZZLE_SECTION_GAP);
+        widgets::divider(ui, theme);
+        ui.add_space(PUZZLE_SECTION_GAP);
+    }
+    draw_training_section(ui, theme, state);
+    ui.add_space(PUZZLE_SECTION_GAP);
+    widgets::divider(ui, theme);
+    ui.add_space(PUZZLE_SECTION_GAP);
+    draw_filters_section(ui, theme, state, pending);
+    ui.add_space(PUZZLE_SECTION_GAP);
+    widgets::divider(ui, theme);
+    ui.add_space(PUZZLE_SECTION_GAP);
+    draw_theme_accuracy_section(ui, theme, state);
+}
+
+fn draw_active_status(
+    ui: &mut Ui,
+    theme: &Theme,
+    state: &mut PuzzlesUi,
+    pending: &mut Pending,
+) {
+    let Some(play) = state.play.as_ref() else {
+        return;
+    };
+    let status = play.status;
+    let rating = play.record.rating;
+    let themes: Vec<String> = play.record.themes.iter().take(3).cloned().collect();
+    let opening = play
+        .record
+        .opening_tags
+        .first()
+        .cloned()
+        .unwrap_or_default();
+    let turn = play.game.turn();
+    let promo = state.board.pending_promotion;
+
+    ui.horizontal_wrapped(|ui| {
+        if state.mode == PuzzleMode::Rush
+            && let Some(rush) = state.rush.as_ref()
+        {
+            let secs = rush.remaining_ms / 1000;
+            widgets::chip(
+                ui,
+                theme,
+                &format!("{:02}:{:02}", secs / 60, secs % 60),
+                if rush.remaining_ms <= 30_000 {
+                    theme.bad.c()
+                } else {
+                    theme.accent.c()
+                },
+            );
+            widgets::chip(ui, theme, &format!("Score {}", rush.score), theme.text.c());
+            widgets::chip(
+                ui,
+                theme,
+                &format!(
+                    "Strikes {}/{}",
+                    rush.strikes,
+                    crate::learn::puzzles::RUSH_STRIKES
+                ),
+                theme.warn.c(),
+            );
+        } else if state.mode == PuzzleMode::Daily {
+            widgets::chip(ui, theme, "Daily", theme.accent.c());
+        }
+        widgets::chip(
+            ui,
+            theme,
+            &format!("Rating {rating}"),
+            theme.text_dim.c(),
+        );
+        for t in &themes {
+            widgets::chip(ui, theme, t, theme.accent.c());
+        }
+        if !opening.trim().is_empty() {
+            ui.label(
+                RichText::new(opening)
+                    .font(fonts::prose(11.0))
+                    .color(theme.text_dim.c()),
+            );
+        }
+    });
+    ui.add_space(8.0);
+
+    if let Some((from, to)) = promo {
+        let mut chosen = None;
+        ui.horizontal(|ui| {
+            widgets::section_label(ui, theme, "Promote to");
+            chosen = board::promotion_picker(ui, theme, &mut state.pieces, turn, 42.0);
+        });
+        if let Some(role) = chosen {
+            state.board.pending_promotion = None;
+            pending.board_action = Some(BoardAction::Move {
+                from,
+                to,
+                promotion: Some(role),
+            });
+        }
+        ui.add_space(8.0);
+    }
+
+    let feedback = state.feedback.clone().or_else(|| match status {
+        PlayStatus::Playing => Some("Find the best move for the side to play.".to_string()),
+        PlayStatus::Solved => Some("Solved.".to_string()),
+        PlayStatus::Failed => Some("Not solved yet. Retry or show the solution.".to_string()),
+    });
+    if let Some(text) = feedback {
+        let colour = match status {
+            PlayStatus::Solved => theme.good.c(),
+            PlayStatus::Failed => theme.bad.c(),
+            PlayStatus::Playing => theme.text.c(),
+        };
+        ui.add(
+            egui::Label::new(RichText::new(text).font(fonts::prose(12.5)).color(colour)).wrap(),
+        );
+    }
+    if !state.solution.is_empty() {
+        ui.add_space(4.0);
+        ui.add(
+            egui::Label::new(
+                RichText::new(format!("Solution: {}", state.solution.join(" ")))
+                    .font(fonts::mono(11.5))
+                    .color(theme.text_dim.c()),
+            )
+            .wrap(),
+        );
+    }
+}
+
+fn draw_mistake_section(
+    ui: &mut Ui,
+    theme: &Theme,
+    state: &mut PuzzlesUi,
+    pending: &mut Pending,
+) {
+    widgets::section_label(ui, theme, "Practice my mistakes");
+    if state.mistake_active && !state.mistake_queue.is_empty() {
+        ui.add_space(4.0);
+        widgets::chip(
+            ui,
+            theme,
+            &format!(
+                "{} of {}",
+                (state.mistake_index + 1).min(state.mistake_queue.len()),
+                state.mistake_queue.len()
+            ),
+            theme.accent.c(),
+        );
+    }
+    ui.add_space(4.0);
+    if let Some(note) = state.mistake_note.clone() {
+        ui.add(
+            egui::Label::new(
                 RichText::new(note)
                     .font(fonts::prose(12.0))
                     .color(theme.text_dim.c()),
-            );
-            return;
-        }
-        if let Some(source) = state.mistake_source.as_ref() {
-            let date = source
-                .played_at
-                .map(format_date)
-                .unwrap_or_else(|| "date unknown".into());
-            let move_no = state
-                .mistake_queue
-                .get(state.mistake_index)
-                .map(|p| p.source_ply / 2 + 1)
-                .unwrap_or(1);
-            ui.label(
+            )
+            .wrap(),
+        );
+        return;
+    }
+    if let Some(source) = state.mistake_source.as_ref() {
+        let date = source
+            .played_at
+            .map(format_date)
+            .unwrap_or_else(|| "date unknown".into());
+        let move_no = state
+            .mistake_queue
+            .get(state.mistake_index)
+            .map(|p| p.source_ply / 2 + 1)
+            .unwrap_or(1);
+        ui.add(
+            egui::Label::new(
                 RichText::new(format!(
                     "{} vs {} · move {} · {}",
                     source.white, source.black, move_no, date
                 ))
                 .font(fonts::prose(12.0))
                 .color(theme.text.c()),
-            );
-            ui.add_space(8.0);
-            ui.horizontal_wrapped(|ui| {
-                let game_id = source.game_id;
-                let ply = state
-                    .mistake_queue
-                    .get(state.mistake_index)
-                    .map(|p| p.source_ply)
-                    .unwrap_or(0);
-                if widgets::button(ui, theme, "Open in Review", ButtonKind::Secondary).clicked() {
-                    pending.open_review = Some((game_id, ply));
-                }
-                if widgets::button(ui, theme, "Exit session", ButtonKind::Ghost).clicked() {
-                    pending.exit_mistake = true;
-                }
-            });
-        } else {
-            ui.label(
-                RichText::new("This puzzle comes from one of your reviewed games.")
-                    .font(fonts::prose(12.0))
-                    .color(theme.text_dim.c()),
-            );
-            ui.add_space(6.0);
+            )
+            .wrap(),
+        );
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            let game_id = source.game_id;
+            let ply = state
+                .mistake_queue
+                .get(state.mistake_index)
+                .map(|p| p.source_ply)
+                .unwrap_or(0);
+            if widgets::button(ui, theme, "Open in Review", ButtonKind::Secondary).clicked() {
+                pending.open_review = Some((game_id, ply));
+            }
             if widgets::button(ui, theme, "Exit session", ButtonKind::Ghost).clicked() {
                 pending.exit_mistake = true;
             }
+        });
+    } else {
+        ui.add(
+            egui::Label::new(
+                RichText::new("This puzzle comes from one of your reviewed games.")
+                    .font(fonts::prose(12.0))
+                    .color(theme.text_dim.c()),
+            )
+            .wrap(),
+        );
+        ui.add_space(6.0);
+        if widgets::button(ui, theme, "Exit session", ButtonKind::Ghost).clicked() {
+            pending.exit_mistake = true;
         }
-    });
+    }
 }
 
-fn draw_board_card(
-    state: &mut PuzzlesUi,
-    theme: &Theme,
-    board_theme: &Theme,
+fn draw_mode_section(
     ui: &mut Ui,
+    theme: &Theme,
+    state: &mut PuzzlesUi,
     pending: &mut Pending,
-    animate: bool,
 ) {
-    widgets::card(ui, theme, 14.0, |ui| {
-        let Some(play) = state.play.as_ref() else {
-            widgets::section_label(ui, theme, "Puzzle board");
-            ui.add_space(8.0);
-            let message = state.feedback.clone().unwrap_or_else(|| {
-                if state.loading || state.next_job.is_some() || state.mistake_job.is_some() {
-                    "Loading a puzzle.".to_string()
-                } else if state.bank_count == 0 {
-                    "The puzzle board fills once the bank is ready.".to_string()
-                } else {
-                    "Pick a theme or band and press Next puzzle.".to_string()
-                }
-            });
-            ui.label(
-                RichText::new(message)
-                    .font(fonts::prose(12.5))
-                    .color(theme.text_dim.c()),
-            );
-            return;
-        };
-
-        ui.horizontal_wrapped(|ui| {
-            if state.mode == PuzzleMode::Rush
-                && let Some(rush) = state.rush.as_ref()
-            {
-                let secs = rush.remaining_ms / 1000;
+    if state.mode == PuzzleMode::Rush {
+        widgets::section_label(ui, theme, "Rush");
+        ui.add_space(8.0);
+        let mut idx = if state.rush_seconds == 300 { 1 } else { 0 };
+        if widgets::segmented(
+            ui,
+            theme,
+            egui::Id::unique("rush-seconds"),
+            &["3 minutes", "5 minutes"],
+            &mut idx,
+        ) {
+            pending.rush_seconds_change = Some(if idx == 1 { 300 } else { 180 });
+        }
+        ui.add_space(8.0);
+        if let Some(rush) = state.rush.as_ref() {
+            let secs = rush.remaining_ms / 1000;
+            ui.horizontal_wrapped(|ui| {
                 widgets::chip(
                     ui,
                     theme,
@@ -1371,189 +1773,13 @@ fn draw_board_card(
                 widgets::chip(
                     ui,
                     theme,
-                    &format!(
-                        "Strikes {}/{}",
-                        rush.strikes,
-                        crate::learn::puzzles::RUSH_STRIKES
-                    ),
-                    theme.warn.c(),
+                    &format!("Target {}", rush.target_rating().round() as u32),
+                    theme.text_dim.c(),
                 );
-            } else if state.mode == PuzzleMode::Daily {
-                widgets::chip(ui, theme, "Daily", theme.accent.c());
-            }
-            widgets::chip(
-                ui,
-                theme,
-                &format!("Rating {}", play.record.rating),
-                theme.text_dim.c(),
-            );
-            for t in play.record.themes.iter().take(3) {
-                widgets::chip(ui, theme, t, theme.accent.c());
-            }
-            if let Some(opening) = play.record.opening_tags.first()
-                && !opening.trim().is_empty()
-            {
-                ui.label(
-                    RichText::new(opening)
-                        .font(fonts::prose(11.0))
-                        .color(theme.text_dim.c()),
-                );
-            }
-        });
-        ui.add_space(8.0);
-
-        let window = ui.ctx().content_rect();
-        let side = crate::theme::fit_board_side(
-            window.width(),
-            window.height(),
-            ui.available_width() - 8.0,
-            f32::MAX,
-        );
-        let overlay = overlay_for(play, state.hint.as_deref(), animate);
-        let mode = if play.status == PlayStatus::Playing {
-            Mode::Play {
-                player: play.game.turn(),
-            }
-        } else {
-            Mode::Locked
-        };
-        ui.horizontal(|ui| {
-            let pad = ((ui.available_width() - side) * 0.5).max(0.0);
-            ui.add_space(pad);
-            let (_, action) = board::show(
-                ui,
-                board_theme,
-                &mut state.pieces,
-                &play.game,
-                state.flip,
-                side,
-                &mut state.board,
-                &overlay,
-                mode,
-            );
-            if let Some(action) = action {
-                pending.board_action = Some(action);
-            }
-        });
-
-        if let Some((from, to)) = state.board.pending_promotion {
-            let colour = play.game.turn();
-            ui.add_space(4.0);
-            let mut chosen = None;
-            ui.horizontal(|ui| {
-                widgets::section_label(ui, theme, "Promote to");
-                chosen = board::promotion_picker(ui, theme, &mut state.pieces, colour, 42.0);
             });
-            if let Some(role) = chosen {
-                state.board.pending_promotion = None;
-                pending.board_action = Some(BoardAction::Move {
-                    from,
-                    to,
-                    promotion: Some(role),
-                });
-            }
-        }
-
-        ui.add_space(8.0);
-        let status = play.status;
-        let next_label = if state.mistake_active {
-            "Next mistake"
-        } else {
-            "Next puzzle"
-        };
-        let rush_over = state.rush.as_ref().is_some_and(|rush| rush.finished);
-        ui.horizontal_wrapped(|ui| {
-            if state.mode != PuzzleMode::Daily {
-                if widgets::button(ui, theme, "Hint", ButtonKind::Secondary).clicked() {
-                    pending.hint = true;
-                }
-                if widgets::button(ui, theme, "Solution", ButtonKind::Ghost).clicked() {
-                    pending.solution = true;
-                }
-                if widgets::button(ui, theme, "Retry", ButtonKind::Ghost).clicked() {
-                    pending.retry = true;
-                }
-            }
-            if state.mode == PuzzleMode::Daily {
-                if widgets::button(ui, theme, "Reload", ButtonKind::Secondary).clicked() {
-                    pending.reload_daily = true;
-                }
-            } else if state.mode == PuzzleMode::Rush && rush_over {
-                if widgets::button(ui, theme, "New Rush", ButtonKind::Primary).clicked() {
-                    pending.restart_rush = true;
-                }
-            } else if widgets::button(ui, theme, next_label, ButtonKind::Primary).clicked() {
-                pending.next = true;
-            }
-            if widgets::button(ui, theme, "Flip", ButtonKind::Ghost).clicked() {
-                state.flip = !state.flip;
-            }
-        });
-        ui.add_space(6.0);
-
-        let feedback = state.feedback.clone().or_else(|| match status {
-            PlayStatus::Playing => Some("Find the best move for the side to play.".to_string()),
-            PlayStatus::Solved => Some("Solved.".to_string()),
-            PlayStatus::Failed => Some("Not solved yet. Retry or show the solution.".to_string()),
-        });
-        if let Some(text) = feedback {
-            let colour = match status {
-                PlayStatus::Solved => theme.good.c(),
-                PlayStatus::Failed => theme.bad.c(),
-                PlayStatus::Playing => theme.text.c(),
-            };
-            ui.label(RichText::new(text).font(fonts::prose(12.5)).color(colour));
-        }
-        if !state.solution.is_empty() {
             ui.add_space(4.0);
-            ui.label(
-                RichText::new(format!("Solution: {}", state.solution.join(" ")))
-                    .font(fonts::mono(11.5))
-                    .color(theme.text_dim.c()),
-            );
-        }
-    });
-}
-
-fn draw_mode_card(state: &mut PuzzlesUi, theme: &Theme, ui: &mut Ui, pending: &mut Pending) {
-    widgets::card(ui, theme, 18.0, |ui| {
-        if state.mode == PuzzleMode::Rush {
-            widgets::section_label(ui, theme, "Rush");
-            ui.add_space(8.0);
-            let mut idx = if state.rush_seconds == 300 { 1 } else { 0 };
-            if widgets::segmented(
-                ui,
-                theme,
-                egui::Id::unique("rush-seconds"),
-                &["3 minutes", "5 minutes"],
-                &mut idx,
-            ) {
-                pending.rush_seconds_change = Some(if idx == 1 { 300 } else { 180 });
-            }
-            ui.add_space(8.0);
-            if let Some(rush) = state.rush.as_ref() {
-                let secs = rush.remaining_ms / 1000;
-                ui.horizontal_wrapped(|ui| {
-                    widgets::chip(
-                        ui,
-                        theme,
-                        &format!("{:02}:{:02}", secs / 60, secs % 60),
-                        if rush.remaining_ms <= 30_000 {
-                            theme.bad.c()
-                        } else {
-                            theme.accent.c()
-                        },
-                    );
-                    widgets::chip(ui, theme, &format!("Score {}", rush.score), theme.text.c());
-                    widgets::chip(
-                        ui,
-                        theme,
-                        &format!("Target {}", rush.target_rating().round() as u32),
-                        theme.text_dim.c(),
-                    );
-                });
-                ui.add_space(4.0);
-                ui.label(
+            ui.add(
+                egui::Label::new(
                     RichText::new(format!(
                         "Strikes {}/{} · starts at rating minus {} and climbs {} per solve.",
                         rush.strikes,
@@ -1563,393 +1789,524 @@ fn draw_mode_card(state: &mut PuzzlesUi, theme: &Theme, ui: &mut Ui, pending: &m
                     ))
                     .font(fonts::prose(11.0))
                     .color(theme.text_dim.c()),
-                );
-                if rush_saved_label(rush) {
-                    ui.add_space(4.0);
-                    ui.label(
-                        RichText::new("Run finished. Score saved to your profile.")
-                            .font(fonts::prose(11.5))
-                            .color(theme.good.c()),
-                    );
-                }
-            }
-            ui.add_space(8.0);
-            if widgets::button(ui, theme, "Restart Rush", ButtonKind::Secondary).clicked() {
-                pending.restart_rush = true;
-            }
-            ui.add_space(10.0);
-            widgets::divider(ui, theme);
-            ui.add_space(8.0);
-            widgets::section_label(ui, theme, "High scores");
-            ui.add_space(4.0);
-            let scores = if state.rush_seconds == 300 {
-                &state.rush_300
-            } else {
-                &state.rush_180
-            };
-            if scores.is_empty() {
-                ui.label(
-                    RichText::new("No Rush scores yet for this time control.")
-                        .font(fonts::prose(11.5))
-                        .color(theme.text_dim.c()),
-                );
-            } else {
-                for (i, score) in scores.iter().enumerate() {
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(format!("{}. {}", i + 1, score.score))
-                                .font(fonts::mono(11.5))
-                                .color(theme.text.c()),
-                        );
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.label(
-                                RichText::new(format!(
-                                    "{} puzzles · {} strikes",
-                                    score.puzzles, score.strikes
-                                ))
-                                .font(fonts::mono(10.0))
-                                .color(theme.text_dim.c()),
-                            );
-                        });
-                    });
-                }
-            }
-        } else {
-            widgets::section_label(ui, theme, "Daily puzzle");
-            ui.add_space(8.0);
-            let day = if state.daily_day.is_empty() {
-                crate::data::format_date(crate::data::now())
-            } else {
-                state.daily_day.clone()
-            };
-            let band = band_for_rating(state.profile.rating.max(0) as u32);
-            ui.label(
-                RichText::new(format!("{} · {}", day, band_label(band)))
-                    .font(fonts::heading(14.0))
-                    .color(theme.text.c()),
+                )
+                .wrap(),
             );
-            ui.add_space(4.0);
+            if rush_saved_label(rush) {
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new("Run finished. Score saved to your profile.")
+                        .font(fonts::prose(11.5))
+                        .color(theme.good.c()),
+                );
+            }
+        }
+        ui.add_space(8.0);
+        if widgets::button(ui, theme, "Restart Rush", ButtonKind::Secondary).clicked() {
+            pending.restart_rush = true;
+        }
+        ui.add_space(10.0);
+        widgets::divider(ui, theme);
+        ui.add_space(8.0);
+        widgets::section_label(ui, theme, "High scores");
+        ui.add_space(4.0);
+        let scores = if state.rush_seconds == 300 {
+            &state.rush_300
+        } else {
+            &state.rush_180
+        };
+        if scores.is_empty() {
             ui.label(
+                RichText::new("No Rush scores yet for this time control.")
+                    .font(fonts::prose(11.5))
+                    .color(theme.text_dim.c()),
+            );
+        } else {
+            for (i, score) in scores.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!("{}. {}", i + 1, score.score))
+                            .font(fonts::mono(11.5))
+                            .color(theme.text.c()),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(format!(
+                                "{} puzzles · {} strikes",
+                                score.puzzles, score.strikes
+                            ))
+                            .font(fonts::mono(10.0))
+                            .color(theme.text_dim.c()),
+                        );
+                    });
+                });
+            }
+        }
+    } else {
+        widgets::section_label(ui, theme, "Daily puzzle");
+        ui.add_space(8.0);
+        let day = if state.daily_day.is_empty() {
+            crate::data::format_date(crate::data::now())
+        } else {
+            state.daily_day.clone()
+        };
+        let band = band_for_rating(state.profile.rating.max(0) as u32);
+        ui.label(
+            RichText::new(format!("{} · {}", day, band_label(band)))
+                .font(fonts::heading(14.0))
+                .color(theme.text.c()),
+        );
+        ui.add_space(4.0);
+        ui.add(
+            egui::Label::new(
                 RichText::new(
                     "Deterministic by date and rating band: every player in the same band sees this position today.",
                 )
                 .font(fonts::prose(11.0))
                 .color(theme.text_dim.c()),
+            )
+            .wrap(),
+        );
+        ui.add_space(8.0);
+        if let Some(result) = state.daily_result.as_ref()
+            && result.day == day
+        {
+            widgets::chip(
+                ui,
+                theme,
+                if result.solved {
+                    "Solved today"
+                } else {
+                    "Attempted today"
+                },
+                if result.solved {
+                    theme.good.c()
+                } else {
+                    theme.warn.c()
+                },
             );
-            ui.add_space(8.0);
-            if let Some(result) = state.daily_result.as_ref()
-                && result.day == day
-            {
-                widgets::chip(
-                    ui,
-                    theme,
-                    if result.solved {
-                        "Solved today"
-                    } else {
-                        "Attempted today"
-                    },
-                    if result.solved {
-                        theme.good.c()
-                    } else {
-                        theme.warn.c()
-                    },
-                );
-            } else {
-                widgets::chip(ui, theme, "Not completed yet", theme.text_dim.c());
-            }
-            ui.add_space(8.0);
-            if widgets::button(ui, theme, "Reload Daily", ButtonKind::Secondary).clicked() {
-                pending.reload_daily = true;
-            }
+        } else {
+            widgets::chip(ui, theme, "Not completed yet", theme.text_dim.c());
         }
-    });
+        ui.add_space(8.0);
+        if widgets::button(ui, theme, "Reload Daily", ButtonKind::Secondary).clicked() {
+            pending.reload_daily = true;
+        }
+    }
 }
 
 fn rush_saved_label(rush: &RushState) -> bool {
     rush.finished
 }
 
-fn draw_side_cards(state: &mut PuzzlesUi, theme: &Theme, ui: &mut Ui, pending: &mut Pending) {
-    if state.mode != PuzzleMode::Standard {
-        draw_mode_card(state, theme, ui, pending);
-        ui.add_space(widgets::GAP);
-    }
-    widgets::card(ui, theme, 18.0, |ui| {
-        widgets::section_label(ui, theme, "Your training");
-        ui.add_space(8.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.label(
-                RichText::new(format!("{}", state.profile.rating))
-                    .font(fonts::heading(24.0))
-                    .color(theme.text.c()),
-            );
-            ui.label(
-                RichText::new("puzzle rating")
-                    .font(fonts::prose(11.5))
-                    .color(theme.text_dim.c()),
-            );
-        });
-        ui.add_space(6.0);
-        ui.horizontal_wrapped(|ui| {
+fn draw_training_section(ui: &mut Ui, theme: &Theme, state: &PuzzlesUi) {
+    widgets::section_label(ui, theme, "Your training");
+    ui.add_space(8.0);
+    ui.horizontal_wrapped(|ui| {
+        widgets::chip(
+            ui,
+            theme,
+            &format!("Best {}", state.profile.best_streak),
+            theme.text_dim.c(),
+        );
+        if let Some(acc) = state.summary.accuracy() {
+            widgets::chip(ui, theme, &format!("{acc:.0}% solved"), theme.good.c());
+        } else {
+            widgets::chip(ui, theme, "No attempts yet", theme.text_dim.c());
+        }
+        if state.mistake_count > 0 {
             widgets::chip(
                 ui,
                 theme,
-                &format!("Streak {}", state.profile.streak),
-                theme.accent.c(),
+                &format!("{} mistake puzzles", state.mistake_count),
+                theme.warn.c(),
             );
-            widgets::chip(
-                ui,
-                theme,
-                &format!("Best {}", state.profile.best_streak),
-                theme.text_dim.c(),
-            );
-            if let Some(acc) = state.summary.accuracy() {
-                widgets::chip(ui, theme, &format!("{acc:.0}% solved"), theme.good.c());
-            } else {
-                widgets::chip(ui, theme, "No attempts yet", theme.text_dim.c());
-            }
-            if state.mistake_count > 0 {
-                widgets::chip(
-                    ui,
-                    theme,
-                    &format!("{} mistake puzzles", state.mistake_count),
-                    theme.warn.c(),
-                );
-            }
-        });
-        ui.add_space(4.0);
-        ui.label(
-            RichText::new(format!(
-                "{} attempts across the offline bank",
-                state.summary.attempts
-            ))
+        }
+    });
+    ui.add_space(4.0);
+    ui.label(
+        RichText::new(format!(
+            "{} attempts across the offline bank",
+            state.summary.attempts
+        ))
+        .font(fonts::prose(11.5))
+        .color(theme.text_dim.c()),
+    );
+}
+
+fn draw_filters_section(
+    ui: &mut Ui,
+    theme: &Theme,
+    state: &mut PuzzlesUi,
+    pending: &mut Pending,
+) {
+    widgets::section_label(ui, theme, "Filters");
+    ui.add_space(8.0);
+    let mut theme_changed = false;
+    ui.label(
+        RichText::new("Theme")
             .font(fonts::prose(11.5))
             .color(theme.text_dim.c()),
-        );
-    });
-
-    ui.add_space(widgets::GAP);
-    widgets::card(ui, theme, 18.0, |ui| {
-        widgets::section_label(ui, theme, "Filters");
-        ui.add_space(8.0);
-        let mut theme_changed = false;
-        ui.label(
-            RichText::new("Theme")
-                .font(fonts::prose(11.5))
-                .color(theme.text_dim.c()),
-        );
-        ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
+    );
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        if widgets::button(
+            ui,
+            theme,
+            "All themes",
+            if state.theme.is_none() {
+                ButtonKind::Secondary
+            } else {
+                ButtonKind::Ghost
+            },
+        )
+        .clicked()
+        {
+            state.theme = None;
+            theme_changed = true;
+        }
+        for option in tactics::themes() {
+            let selected = state.theme.as_deref() == Some(option.lichess.as_str());
             if widgets::button(
                 ui,
                 theme,
-                "All themes",
-                if state.theme.is_none() {
+                &option.title,
+                if selected {
                     ButtonKind::Secondary
                 } else {
                     ButtonKind::Ghost
                 },
             )
             .clicked()
+                && !selected
             {
-                state.theme = None;
+                state.theme = Some(option.lichess.clone());
                 theme_changed = true;
-            }
-            for option in tactics::themes() {
-                let selected = state.theme.as_deref() == Some(option.lichess.as_str());
-                if widgets::button(
-                    ui,
-                    theme,
-                    &option.title,
-                    if selected {
-                        ButtonKind::Secondary
-                    } else {
-                        ButtonKind::Ghost
-                    },
-                )
-                .clicked()
-                    && !selected
-                {
-                    state.theme = Some(option.lichess.clone());
-                    theme_changed = true;
-                }
-            }
-        });
-        ui.add_space(10.0);
-
-        ui.label(
-            RichText::new("Rating band")
-                .font(fonts::prose(11.5))
-                .color(theme.text_dim.c()),
-        );
-        ui.add_space(4.0);
-        let mut band_idx = state.band_filter.map(|b| b + 1).unwrap_or(0);
-        let options = [
-            "Any rating",
-            BAND_LABELS[0],
-            BAND_LABELS[1],
-            BAND_LABELS[2],
-            BAND_LABELS[3],
-        ];
-        let band_changed = widgets::segmented(
-            ui,
-            theme,
-            egui::Id::unique("puzzle-band-filter"),
-            &options,
-            &mut band_idx,
-        );
-        if band_changed {
-            state.band_filter = (band_idx > 0).then(|| band_idx - 1);
-        }
-        ui.add_space(10.0);
-
-        ui.label(
-            RichText::new("Opening tag")
-                .font(fonts::prose(11.5))
-                .color(theme.text_dim.c()),
-        );
-        ui.add_space(4.0);
-        let row_w = ui.available_width();
-        ui.horizontal(|ui| {
-            let field_w = (row_w - 84.0).max(80.0);
-            let response = widgets::text_field_sized(
-                ui,
-                theme,
-                &mut state.opening,
-                "e.g. italian game",
-                false,
-                field_w,
-            );
-            if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                pending.apply_opening = true;
-            }
-            if widgets::button(ui, theme, "Apply", ButtonKind::Ghost).clicked() {
-                pending.apply_opening = true;
-            }
-        });
-
-        if theme_changed || band_changed {
-            pending.filters_changed = true;
-        }
-
-        if !state.band.is_empty() {
-            ui.add_space(12.0);
-            widgets::divider(ui, theme);
-            ui.add_space(10.0);
-            widgets::section_label(
-                ui,
-                theme,
-                &format!(
-                    "Band mastery: {}",
-                    state.theme.as_deref().unwrap_or("theme")
-                ),
-            );
-            ui.add_space(4.0);
-            for band in &state.band {
-                let state_text = if band.mastered {
-                    "Mastered"
-                } else if band.unlocked {
-                    if band.attempts > 0 {
-                        "In progress"
-                    } else {
-                        "Available"
-                    }
-                } else {
-                    "Locked"
-                };
-                let colour = if band.mastered {
-                    theme.good.c()
-                } else if band.unlocked {
-                    theme.accent.c()
-                } else {
-                    theme.text_dim.c()
-                };
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(band_label(band.band))
-                            .font(fonts::prose(11.5))
-                            .color(theme.text.c()),
-                    );
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let detail = match band.accuracy {
-                            Some(acc) => {
-                                format!("{state_text} {acc:.0}% ({} tries)", band.attempts)
-                            }
-                            None => state_text.to_string(),
-                        };
-                        ui.label(RichText::new(detail).font(fonts::mono(10.5)).color(colour));
-                    });
-                });
-                ui.add_space(4.0);
-                let fraction = band.recent.iter().filter(|solved| **solved).count() as f32
-                    / band.recent.len().max(1) as f32;
-                widgets::progress(ui, theme, fraction, 4.0);
-                ui.add_space(4.0);
             }
         }
     });
+    ui.add_space(10.0);
+
+    ui.label(
+        RichText::new("Rating band")
+            .font(fonts::prose(11.5))
+            .color(theme.text_dim.c()),
+    );
+    ui.add_space(4.0);
+    let current_band = state.band_filter;
+    let band_options: [(&str, Option<usize>); 5] = [
+        ("Any rating", None),
+        (BAND_LABELS[0], Some(0)),
+        (BAND_LABELS[1], Some(1)),
+        (BAND_LABELS[2], Some(2)),
+        (BAND_LABELS[3], Some(3)),
+    ];
+    let mut band_changed = false;
+    ui.horizontal_wrapped(|ui| {
+        for (label, value) in band_options {
+            let selected = current_band == value;
+            if widgets::button(
+                ui,
+                theme,
+                label,
+                if selected {
+                    ButtonKind::Secondary
+                } else {
+                    ButtonKind::Ghost
+                },
+            )
+            .clicked()
+                && !selected
+            {
+                state.band_filter = value;
+                band_changed = true;
+            }
+        }
+    });
+    ui.add_space(10.0);
+
+    ui.label(
+        RichText::new("Opening tag")
+            .font(fonts::prose(11.5))
+            .color(theme.text_dim.c()),
+    );
+    ui.add_space(4.0);
+    let row_w = ui.available_width();
+    ui.horizontal(|ui| {
+        let field_w = (row_w - 84.0).max(80.0);
+        let response = widgets::text_field_sized(
+            ui,
+            theme,
+            &mut state.opening,
+            "e.g. italian game",
+            false,
+            field_w,
+        );
+        if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            pending.apply_opening = true;
+        }
+        if widgets::button(ui, theme, "Apply", ButtonKind::Ghost).clicked() {
+            pending.apply_opening = true;
+        }
+    });
+
+    if theme_changed || band_changed {
+        pending.filters_changed = true;
+    }
+
+    if !state.band.is_empty() {
+        ui.add_space(12.0);
+        widgets::divider(ui, theme);
+        ui.add_space(10.0);
+        widgets::section_label(
+            ui,
+            theme,
+            &format!(
+                "Band mastery: {}",
+                state.theme.as_deref().unwrap_or("theme")
+            ),
+        );
+        ui.add_space(4.0);
+        for band in &state.band {
+            let state_text = if band.mastered {
+                "Mastered"
+            } else if band.unlocked {
+                if band.attempts > 0 {
+                    "In progress"
+                } else {
+                    "Available"
+                }
+            } else {
+                "Locked"
+            };
+            let colour = if band.mastered {
+                theme.good.c()
+            } else if band.unlocked {
+                theme.accent.c()
+            } else {
+                theme.text_dim.c()
+            };
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(band_label(band.band))
+                        .font(fonts::prose(11.5))
+                        .color(theme.text.c()),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let detail = match band.accuracy {
+                        Some(acc) => {
+                            format!("{state_text} {acc:.0}% ({} tries)", band.attempts)
+                        }
+                        None => state_text.to_string(),
+                    };
+                    ui.label(RichText::new(detail).font(fonts::mono(10.5)).color(colour));
+                });
+            });
+            ui.add_space(4.0);
+            let fraction = band.recent.iter().filter(|solved| **solved).count() as f32
+                / band.recent.len().max(1) as f32;
+            widgets::progress(ui, theme, fraction, 4.0);
+            ui.add_space(4.0);
+        }
+    }
 }
 
-fn draw_theme_accuracy(state: &PuzzlesUi, theme: &Theme, ui: &mut Ui) {
-    widgets::card(ui, theme, 18.0, |ui| {
-        widgets::section_label(ui, theme, "Theme accuracy");
-        ui.add_space(8.0);
-        if state.theme_stats.is_empty() {
-            ui.label(
+fn draw_theme_accuracy_section(ui: &mut Ui, theme: &Theme, state: &PuzzlesUi) {
+    widgets::section_label(ui, theme, "Theme accuracy");
+    ui.add_space(8.0);
+    if state.theme_stats.is_empty() {
+        ui.add(
+            egui::Label::new(
                 RichText::new(
                     "Solve puzzles to build accuracy per tactical theme. The same figures feed Insights.",
                 )
                 .font(fonts::prose(12.0))
                 .color(theme.text_dim.c()),
-            );
-            return;
-        }
-        let max_rows = 12usize;
-        for row in state.theme_stats.iter().take(max_rows) {
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(&row.theme)
-                        .font(fonts::prose(12.0))
-                        .color(theme.text.c()),
-                );
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let acc = row.accuracy().unwrap_or(0.0);
-                    let colour = if acc >= 80.0 {
-                        theme.good.c()
-                    } else if acc < 60.0 {
-                        theme.bad.c()
-                    } else {
-                        theme.text_dim.c()
-                    };
-                    ui.label(
-                        RichText::new(format!(
-                            "{:.0}% of {} ({} solved)",
-                            acc, row.attempts, row.solved
-                        ))
-                        .font(fonts::mono(10.5))
-                        .color(colour),
-                    );
-                });
-            });
-            ui.add_space(4.0);
-            let fraction = row
-                .accuracy()
-                .map(|a| (a / 100.0) as f32)
-                .unwrap_or_default();
-            widgets::progress(ui, theme, fraction, 4.0);
-            ui.add_space(4.0);
-        }
-        if state.theme_stats.len() > max_rows {
+            )
+            .wrap(),
+        );
+        return;
+    }
+    let max_rows = 12usize;
+    for row in state.theme_stats.iter().take(max_rows) {
+        ui.horizontal(|ui| {
             ui.label(
-                RichText::new(format!(
-                    "{} more themes in Insights.",
-                    state.theme_stats.len() - max_rows
-                ))
-                .font(fonts::prose(11.0))
-                .color(theme.text_dim.c()),
+                RichText::new(&row.theme)
+                    .font(fonts::prose(12.0))
+                    .color(theme.text.c()),
             );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let acc = row.accuracy().unwrap_or(0.0);
+                let colour = if acc >= 80.0 {
+                    theme.good.c()
+                } else if acc < 60.0 {
+                    theme.bad.c()
+                } else {
+                    theme.text_dim.c()
+                };
+                ui.label(
+                    RichText::new(format!(
+                        "{:.0}% of {} ({} solved)",
+                        acc, row.attempts, row.solved
+                    ))
+                    .font(fonts::mono(10.5))
+                    .color(colour),
+                );
+            });
+        });
+        ui.add_space(4.0);
+        let fraction = row
+            .accuracy()
+            .map(|a| (a / 100.0) as f32)
+            .unwrap_or_default();
+        widgets::progress(ui, theme, fraction, 4.0);
+        ui.add_space(4.0);
+    }
+    if state.theme_stats.len() > max_rows {
+        ui.label(
+            RichText::new(format!(
+                "{} more themes in Insights.",
+                state.theme_stats.len() - max_rows
+            ))
+            .font(fonts::prose(11.0))
+            .color(theme.text_dim.c()),
+        );
+    }
+}
+
+fn footer_height(state: &PuzzlesUi) -> f32 {
+    if state.play.is_some() {
+        match state.mode {
+            PuzzleMode::Daily => PUZZLE_CTRL_H,
+            _ => PUZZLE_CTRL_H + PUZZLE_FOOTER_GAP + SPLIT_FOOTER_H,
         }
-    });
+    } else {
+        SPLIT_FOOTER_H
+    }
+}
+
+fn draw_footer(ui: &mut Ui, theme: &Theme, state: &mut PuzzlesUi, pending: &mut Pending) {
+    let width = ui.available_width();
+    if state.play.is_some() {
+        let rush_over = state.rush.as_ref().is_some_and(|rush| rush.finished);
+        let daily = state.mode == PuzzleMode::Daily;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = PUZZLE_CTRL_GAP;
+            if !daily {
+                if widgets::button(ui, theme, "Hint", ButtonKind::Secondary).clicked() {
+                    pending.hint = true;
+                }
+                if widgets::button(ui, theme, "Solution", ButtonKind::Ghost).clicked() {
+                    pending.solution = true;
+                }
+                if widgets::button(ui, theme, "Retry", ButtonKind::Ghost).clicked() {
+                    pending.retry = true;
+                }
+            } else if widgets::button(ui, theme, "Reload", ButtonKind::Secondary).clicked() {
+                pending.reload_daily = true;
+            }
+            if widgets::button(ui, theme, "Flip", ButtonKind::Ghost).clicked() {
+                state.flip = !state.flip;
+            }
+        });
+        if !daily {
+            ui.add_space(PUZZLE_FOOTER_GAP);
+            let label = if state.mode == PuzzleMode::Rush && rush_over {
+                "New Rush"
+            } else if state.mistake_active {
+                "Next mistake"
+            } else {
+                "Next puzzle"
+            };
+            if widgets::wide_button(
+                ui,
+                theme,
+                None,
+                label,
+                ButtonKind::Primary,
+                width,
+                SPLIT_FOOTER_H,
+            )
+            .clicked()
+            {
+                if state.mode == PuzzleMode::Rush && rush_over {
+                    pending.restart_rush = true;
+                } else {
+                    pending.next = true;
+                }
+            }
+        }
+        return;
+    }
+
+    let loading = state.next_job.is_some() || state.mistake_job.is_some() || state.loading;
+    if state.mode == PuzzleMode::Standard {
+        if state.loaded && state.bank_count > 0 && !loading {
+            if widgets::wide_button(
+                ui,
+                theme,
+                Some("play"),
+                "Solve Puzzles",
+                ButtonKind::Primary,
+                width,
+                SPLIT_FOOTER_H,
+            )
+            .clicked()
+            {
+                pending.solve = true;
+            }
+        } else if loading {
+            wide_disabled_button(ui, theme, "Loading…", width, SPLIT_FOOTER_H);
+        } else {
+            wide_disabled_button(ui, theme, "Solve Puzzles", width, SPLIT_FOOTER_H);
+        }
+    } else if loading {
+        wide_disabled_button(ui, theme, "Loading…", width, SPLIT_FOOTER_H);
+    } else if state.mode == PuzzleMode::Rush {
+        if widgets::wide_button(
+            ui,
+            theme,
+            None,
+            "New Rush",
+            ButtonKind::Primary,
+            width,
+            SPLIT_FOOTER_H,
+        )
+        .clicked()
+        {
+            pending.restart_rush = true;
+        }
+    } else {
+        wide_disabled_button(ui, theme, "Daily puzzle", width, SPLIT_FOOTER_H);
+    }
+}
+
+fn wide_disabled_button(
+    ui: &mut Ui,
+    theme: &Theme,
+    label: &str,
+    width: f32,
+    height: f32,
+) -> egui::Response {
+    let font = fonts::heading(13.0);
+    let colour = theme.text_dim.c();
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font, colour);
+    let size = vec2(
+        width.max(galley.size().x + 32.0),
+        height.max(galley.size().y + 16.0),
+    );
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    let cr = CornerRadius::same(theme.radius.clamp(1.0, 24.0).round() as u8);
+    ui.painter().rect_filled(rect, cr, theme.secondary.c());
+    ui.painter().rect_stroke(
+        rect,
+        cr,
+        Stroke::new(1.0, theme.border.c()),
+        egui::StrokeKind::Inside,
+    );
+    ui.painter()
+        .galley(rect.center() - galley.size() * 0.5, galley, colour);
+    response
 }
 
 /// Small helper used by tests to inspect the loaded bank label.
@@ -1978,6 +2335,29 @@ mod tests {
             themes: themes.iter().map(|t| t.to_string()).collect(),
             opening_tags: Vec::new(),
             game_url: None,
+        }
+    }
+
+    #[test]
+    fn puzzles_board_matches_the_live_board_at_reference_windows() {
+        use crate::theme::{RAIL_SLOT_W, board_side, live_layout};
+        let windows = [
+            (1366.0_f32, 768.0_f32),
+            (1440.0, 900.0),
+            (1818.0, 1075.0),
+            (1859.0, 1128.0),
+        ];
+        for (w, h) in windows {
+            let window = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(w, h));
+            let area = egui::Rect::from_min_max(pos2(RAIL_SLOT_W, 0.0), pos2(w, h));
+            let geo = split::geometry(window, area);
+            let (live_board, live_panel, collapsed) = live_layout(w, h);
+            assert_eq!(geo.board_side, live_board, "puzzles board at {w}x{h}");
+            assert_eq!(geo.board_side, board_side(w, h), "live board side at {w}x{h}");
+            assert_eq!(geo.panel_w, live_panel, "puzzles panel at {w}x{h}");
+            assert_eq!(geo.collapsed, collapsed, "collapse at {w}x{h}");
+            assert_eq!(geo.board_rect.width(), geo.board_side);
+            assert_eq!(geo.board_rect.height(), geo.board_side);
         }
     }
 

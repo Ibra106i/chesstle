@@ -25,10 +25,8 @@ use crate::learn::course::{Course, LessonKind};
 use crate::learn::pathway::NodeKind;
 use crate::theme::{
     PATH_AMP, PATH_EDGE_PAD, PATH_LABEL_GAP, PATH_LABEL_SIZE, PATH_LINE_W, PATH_NODE,
-    PATH_NODE_ICON, PATH_NODE_RADIUS, PATH_RING_W, PATH_ROW_H, SPLIT_AVATAR, SPLIT_AVATAR_GAP,
-    SPLIT_BUBBLE_PAD_X, SPLIT_BUBBLE_PAD_Y,
-    SPLIT_BUBBLE_RADIUS, SPLIT_FOOTER_GAP, SPLIT_FOOTER_H, SPLIT_SECTION_GAP, SPLIT_SECTION_H,
-    SPLIT_SMALL_SIZE, Theme,
+    PATH_NODE_ICON, PATH_NODE_RADIUS, PATH_RING_W, PATH_ROW_H, SPLIT_FOOTER_GAP, SPLIT_FOOTER_H,
+    SPLIT_SECTION_GAP, SPLIT_SECTION_H, SPLIT_SMALL_SIZE, Theme,
 };
 use crate::ui::board::{self, BoardState};
 use crate::ui::screens::lesson;
@@ -708,7 +706,7 @@ fn draw_panel(
 
     let bubble_text = state.path.bubble.clone().filter(|s| !s.trim().is_empty());
     if let Some(text) = bubble_text {
-        instructor_bubble(ui, theme, &text);
+        split::bubble(ui, theme, "route-learn", &text);
         ui.add_space(SPLIT_SECTION_GAP);
     }
 
@@ -759,55 +757,6 @@ fn draw_panel(
             actions.next_clicked = true;
         }
     });
-}
-
-fn instructor_bubble(ui: &mut Ui, theme: &Theme, text: &str) {
-    ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = SPLIT_AVATAR_GAP;
-        let (avatar_rect, _) =
-            ui.allocate_exact_size(vec2(SPLIT_AVATAR, SPLIT_AVATAR), Sense::hover());
-        let painter = ui.painter_at(avatar_rect);
-        painter.circle_filled(avatar_rect.center(), SPLIT_AVATAR * 0.5, theme.surface_2.c());
-        painter.circle_stroke(
-            avatar_rect.center(),
-            SPLIT_AVATAR * 0.5,
-            Stroke::new(1.0, theme.border.c()),
-        );
-        let icon_rect = egui::Rect::from_center_size(avatar_rect.center(), vec2(18.0, 18.0));
-        icons::paint(ui, "route-learn", icon_rect, theme.accent.c());
-
-        let avail = (ui.available_width()).max(80.0);
-        let frame = egui::Frame::NONE
-            .fill(theme.surface_2.c())
-            .stroke(Stroke::new(1.0, theme.border.c()))
-            .corner_radius(CornerRadius::same(SPLIT_BUBBLE_RADIUS as u8))
-            .inner_margin(egui::Margin::symmetric(
-                SPLIT_BUBBLE_PAD_X as i8,
-                SPLIT_BUBBLE_PAD_Y as i8,
-            ));
-        frame.show(ui, |ui| {
-            let text_w = (avail - SPLIT_BUBBLE_PAD_X * 2.0 - 4.0).max(40.0);
-            ui.set_max_width(text_w);
-            ui.add(
-                egui::Label::new(
-                    RichText::new(shorten(text, 150))
-                        .font(fonts::prose(12.0))
-                        .color(theme.text.c()),
-                )
-                .wrap(),
-            );
-        });
-    });
-}
-
-fn shorten(text: &str, max_chars: usize) -> String {
-    let clean: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if clean.chars().count() <= max_chars {
-        return clean;
-    }
-    let mut out: String = clean.chars().take(max_chars.saturating_sub(1)).collect();
-    out.push('…');
-    out
 }
 
 fn truncate_chars(text: &str, max_chars: usize) -> String {

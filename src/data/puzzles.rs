@@ -959,6 +959,25 @@ impl Db {
         })
     }
 
+    /// The most recent standard puzzle results for one profile, oldest
+    /// first, capped at `limit`. Used by the Puzzles progress strip when
+    /// there is no next rating band left to climb.
+    pub fn puzzle_recent_results(&self, profile_id: i64, limit: usize) -> Result<Vec<bool>> {
+        let limit = limit.clamp(1, 100) as i64;
+        let mut stmt = self.conn.prepare(
+            "SELECT solved FROM puzzle_attempts
+             WHERE profile_id = ?1 AND source = 'standard'
+             ORDER BY attempted_at DESC, id DESC
+             LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![profile_id, limit], |r| {
+            Ok(r.get::<_, i64>(0)? != 0)
+        })?;
+        let mut results = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        results.reverse();
+        Ok(results)
+    }
+
     /// How many distinct puzzles this profile has solved.
     #[cfg(test)]
     pub fn solved_puzzle_count(&self, profile_id: i64) -> Result<i64> {

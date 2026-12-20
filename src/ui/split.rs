@@ -16,7 +16,8 @@ use egui::{Align2, CornerRadius, Rect, Sense, Stroke, Ui, pos2, vec2};
 
 use crate::assets::{fonts, icons};
 use crate::theme::{
-    LIVE_GAP, LIVE_MARGIN_Y, LIVE_PANEL_PAD, SPLIT_HEADER_GAP, SPLIT_HEADER_ICON,
+    LIVE_GAP, LIVE_MARGIN_Y, LIVE_PANEL_PAD, SPLIT_AVATAR, SPLIT_AVATAR_GAP, SPLIT_BUBBLE_PAD_X,
+    SPLIT_BUBBLE_PAD_Y, SPLIT_BUBBLE_RADIUS, SPLIT_HEADER_GAP, SPLIT_HEADER_ICON,
     SPLIT_TITLE_SIZE, Theme, live_layout,
 };
 
@@ -61,46 +62,6 @@ pub fn geometry(window: Rect, area: Rect) -> SplitGeometry {
     }
 }
 
-/// Draw one split screen frame: a board column on the left and one side panel
-/// on the right.
-///
-/// `board` receives a UI whose bounds are the board square and the resolved
-/// board side; it should call [`crate::ui::board::show`] with that side.
-/// `panel` receives a UI covering the panel rect, the panel rect itself and
-/// whether the layout collapsed the panel.
-pub fn show<R>(
-    ui: &mut Ui,
-    id_salt: &str,
-    board: impl FnOnce(&mut Ui, f32) -> R,
-    panel: impl FnOnce(&mut Ui, Rect, bool),
-) -> (R, SplitGeometry) {
-    let window = ui.ctx().content_rect();
-    let area = ui.available_rect_before_wrap();
-    let geo = geometry(window, area);
-
-    let mut board_ui = ui.new_child(
-        egui::UiBuilder::new()
-            .id_salt(format!("{id_salt}-board"))
-            .max_rect(geo.board_rect)
-            .layout(egui::Layout::top_down(egui::Align::Min)),
-    );
-    board_ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-    let result = board(&mut board_ui, geo.board_side);
-
-    if !geo.collapsed {
-        let mut panel_ui = ui.new_child(
-            egui::UiBuilder::new()
-                .id_salt(format!("{id_salt}-panel"))
-                .max_rect(geo.panel_rect)
-                .layout(egui::Layout::top_down(egui::Align::Min)),
-        );
-        panel_ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-        panel(&mut panel_ui, geo.panel_rect, false);
-    }
-
-    (result, geo)
-}
-
 /// Draw the common side-panel header: a rounded icon tile beside the title.
 pub fn panel_header(ui: &mut Ui, theme: &Theme, icon: &str, title: &str) {
     let width = ui.available_width();
@@ -126,6 +87,57 @@ pub fn panel_header(ui: &mut Ui, theme: &Theme, icon: &str, title: &str) {
         fonts::heading(SPLIT_TITLE_SIZE),
         theme.text.c(),
     );
+}
+
+/// Draw the instructor line shared by Learn and Puzzles: a small circular
+/// icon beside a wrapping speech bubble holding one short sentence.
+pub fn bubble(ui: &mut Ui, theme: &Theme, icon: &str, text: &str) {
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = SPLIT_AVATAR_GAP;
+        let (avatar_rect, _) =
+            ui.allocate_exact_size(vec2(SPLIT_AVATAR, SPLIT_AVATAR), Sense::hover());
+        let painter = ui.painter_at(avatar_rect);
+        painter.circle_filled(avatar_rect.center(), SPLIT_AVATAR * 0.5, theme.surface_2.c());
+        painter.circle_stroke(
+            avatar_rect.center(),
+            SPLIT_AVATAR * 0.5,
+            Stroke::new(1.0, theme.border.c()),
+        );
+        let icon_rect = Rect::from_center_size(avatar_rect.center(), vec2(18.0, 18.0));
+        icons::paint(ui, icon, icon_rect, theme.accent.c());
+
+        let avail = (ui.available_width()).max(80.0);
+        let frame = egui::Frame::NONE
+            .fill(theme.surface_2.c())
+            .stroke(Stroke::new(1.0, theme.border.c()))
+            .corner_radius(CornerRadius::same(SPLIT_BUBBLE_RADIUS as u8))
+            .inner_margin(egui::Margin::symmetric(
+                SPLIT_BUBBLE_PAD_X as i8,
+                SPLIT_BUBBLE_PAD_Y as i8,
+            ));
+        frame.show(ui, |ui| {
+            let text_w = (avail - SPLIT_BUBBLE_PAD_X * 2.0 - 4.0).max(40.0);
+            ui.set_max_width(text_w);
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(shorten(text, 150))
+                        .font(fonts::prose(12.0))
+                        .color(theme.text.c()),
+                )
+                .wrap(),
+            );
+        });
+    });
+}
+
+pub fn shorten(text: &str, max_chars: usize) -> String {
+    let clean: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if clean.chars().count() <= max_chars {
+        return clean;
+    }
+    let mut out: String = clean.chars().take(max_chars.saturating_sub(1)).collect();
+    out.push('…');
+    out
 }
 
 /// Draw content inside a live-style side panel container: raised surface,

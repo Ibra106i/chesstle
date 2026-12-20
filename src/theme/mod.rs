@@ -287,8 +287,19 @@ pub const PATH_NODE_STATE_GAP: f32 = 2.0;
 pub const PUZZLE_CHIP_H: f32 = 32.0;
 pub const PUZZLE_MARK: f32 = 20.0;
 pub const PUZZLE_MARK_GAP: f32 = 4.0;
+pub const PUZZLE_MARK_ICON: f32 = 12.0;
 pub const PUZZLE_PROGRESS_H: f32 = 6.0;
 pub const PUZZLE_BOARD_PAD: f32 = 0.0;
+pub const PUZZLE_STAT_H: f32 = 28.0;
+pub const PUZZLE_STAT_PAD_X: f32 = 10.0;
+pub const PUZZLE_STAT_ICON: f32 = 14.0;
+pub const PUZZLE_STAT_ICON_GAP: f32 = 6.0;
+pub const PUZZLE_STAT_SIZE: f32 = 12.0;
+pub const PUZZLE_STAT_GAP: f32 = 8.0;
+pub const PUZZLE_FOOTER_GAP: f32 = 8.0;
+pub const PUZZLE_CTRL_H: f32 = 36.0;
+pub const PUZZLE_CTRL_GAP: f32 = 6.0;
+pub const PUZZLE_SECTION_GAP: f32 = 10.0;
 
 /// Accounts & Import game archive metrics.
 pub const ARCHIVE_ROW_H: f32 = 96.0;
