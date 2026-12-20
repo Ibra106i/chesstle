@@ -170,7 +170,12 @@ fn run(
         let mut process = match EngineProcess::spawn(&binary.path) {
             Ok(p) => p,
             Err(e) => {
-                let message = format!("could not start {}: {e}", binary.path.display());
+                let message = format!(
+                    "could not start {} ({}): {e} · CPU: {}",
+                    binary.display_name(),
+                    binary.path.display(),
+                    super::cpu_description()
+                );
                 warn!("{message}");
                 if !recovery.should_retry() {
                     events.send(EngineEvent::Failed { role, message });
@@ -184,7 +189,11 @@ fn run(
         let info = match handshake(&mut process, &binary, &options) {
             Some(info) => info,
             None => {
-                let message = "engine did not complete the UCI handshake".to_string();
+                let message = format!(
+                    "{} did not complete the UCI handshake (CPU: {})",
+                    binary.display_name(),
+                    super::cpu_description()
+                );
                 warn!("{message}");
                 process.shutdown();
                 if !recovery.should_retry() {
@@ -225,7 +234,11 @@ fn run(
                 if !recovery.should_retry() {
                     events.send(EngineEvent::Failed {
                         role,
-                        message: "engine crashed repeatedly; automatic recovery stopped".into(),
+                        message: format!(
+                            "{} crashed repeatedly; automatic recovery stopped (CPU: {})",
+                            binary.display_name(),
+                            super::cpu_description()
+                        ),
                     });
                     return;
                 }

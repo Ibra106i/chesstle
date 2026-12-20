@@ -265,6 +265,32 @@ pub struct EngineBinary {
     pub bundled: bool,
 }
 
+impl EngineBinary {
+    /// Human-readable name including which bundled CPU variant was chosen.
+    pub fn display_name(&self) -> String {
+        let file = self
+            .path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("stockfish");
+        let stem = file
+            .strip_suffix(".exe")
+            .or_else(|| file.strip_suffix(".EXE"))
+            .unwrap_or(file);
+        let variant = match stem {
+            "stockfish-avx2" => Some("AVX2/BMI2 build"),
+            "stockfish-sse41-popcnt" => Some("SSE4.1/POPCNT build"),
+            "stockfish-x86-64" => Some("generic x86-64 build"),
+            _ => None,
+        };
+        match (variant, self.bundled) {
+            (Some(v), _) => format!("Stockfish ({v})"),
+            (None, true) => "Stockfish (bundled)".into(),
+            (None, false) => "Stockfish (system)".into(),
+        }
+    }
+}
+
 /// Which platform directory holds the bundled engine for this build.
 fn bundled_platform_dir() -> Option<&'static str> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
@@ -298,13 +324,16 @@ pub fn discover() -> Option<EngineBinary> {
         });
     }
     if let Some(platform) = bundled_platform_dir() {
-        for base in bundled_roots() {
-            let candidate = base.join(platform).join(executable_name());
-            if is_executable(&candidate) {
-                return Some(EngineBinary {
-                    path: candidate,
-                    bundled: true,
-                });
+        let roots = bundled_roots();
+        for name in bundled_candidates(platform) {
+            for base in &roots {
+                let candidate = base.join(platform).join(name);
+                if is_executable(&candidate) {
+                    return Some(EngineBinary {
+                        path: candidate,
+                        bundled: true,
+                    });
+                }
             }
         }
     }
@@ -317,6 +346,77 @@ pub fn discover() -> Option<EngineBinary> {
         }
     }
     None
+}
+
+/// Candidate executable names for a platform, best first for this CPU.
+///
+/// The Windows package ships per-microarchitecture builds of the same
+/// Stockfish release. AVX2+BMI2 machines pick the fastest build, older
+/// x86-64 CPUs fall back to SSE4.1+POPCNT or the generic x86-64 build, and a
+/// plain `stockfish.exe` is still accepted for portable layouts.
+fn bundled_candidates(platform: &str) -> Vec<&'static str> {
+    if platform == "windows-x86-64" {
+        let mut out = windows_variant_candidates();
+        if !out.contains(&"stockfish-x86-64.exe") {
+            out.push("stockfish-x86-64.exe");
+        }
+        if !out.contains(&executable_name()) {
+            out.push(executable_name());
+        }
+        return out;
+    }
+    vec![executable_name()]
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+fn windows_variant_candidates() -> Vec<&'static str> {
+    if is_x86_feature_detected!("avx2") && is_x86_feature_detected!("bmi2") {
+        vec![
+            "stockfish-avx2.exe",
+            "stockfish-sse41-popcnt.exe",
+            "stockfish-x86-64.exe",
+        ]
+    } else if is_x86_feature_detected!("sse4.1") && is_x86_feature_detected!("popcnt") {
+        vec!["stockfish-sse41-popcnt.exe", "stockfish-x86-64.exe"]
+    } else {
+        vec!["stockfish-x86-64.exe"]
+    }
+}
+
+#[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
+fn windows_variant_candidates() -> Vec<&'static str> {
+    vec!["stockfish-x86-64.exe"]
+}
+
+/// A short description of the CPU capabilities the engine selection used.
+/// Included in start-up failures so a user can report unusable hardware.
+pub fn cpu_description() -> String {
+    let arch = std::env::consts::ARCH;
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    {
+        let mut features = Vec::new();
+        if is_x86_feature_detected!("sse4.1") {
+            features.push("sse4.1");
+        }
+        if is_x86_feature_detected!("popcnt") {
+            features.push("popcnt");
+        }
+        if is_x86_feature_detected!("avx2") {
+            features.push("avx2");
+        }
+        if is_x86_feature_detected!("bmi2") {
+            features.push("bmi2");
+        }
+        if features.is_empty() {
+            format!("{arch} (baseline x86-64)")
+        } else {
+            format!("{arch} ({})", features.join(", "))
+        }
+    }
+    #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        arch.to_string()
+    }
 }
 
 /// Places the bundled engine may live, relative to the running binary or the
@@ -913,5 +1013,24 @@ mod tests {
             bundled: false,
         };
         assert_eq!(info.elo_range(), Some((1320, 3190)));
+    }
+
+    #[test]
+    fn windows_variants_fall_back_to_the_generic_build() {
+        let candidates = bundled_candidates("windows-x86-64");
+        assert!(candidates.contains(&"stockfish-avx2.exe") || cfg!(not(any(target_arch = "x86", target_arch = "x86_64"))));
+        assert!(candidates.contains(&"stockfish-x86-64.exe"));
+        assert_eq!(candidates.last(), Some(&"stockfish.exe"));
+        let generic = EngineBinary {
+            path: PathBuf::from("/tmp/stockfish-x86-64.exe"),
+            bundled: true,
+        };
+        assert!(generic.display_name().contains("generic x86-64"));
+        let plain = EngineBinary {
+            path: PathBuf::from("/tmp/stockfish.exe"),
+            bundled: true,
+        };
+        assert_eq!(plain.display_name(), "Stockfish (bundled)");
+        assert!(!cpu_description().is_empty());
     }
 }

@@ -56,7 +56,7 @@ This file is generated from `assets/credits/manifest.json` by
 - Lichess piece sets: 44
 - Lichess board themes: 27
 - Datasets: 6
-- Rust crates: 540
+- Rust crates: 544
 
 ## Application
 
@@ -311,7 +311,7 @@ full notice in `assets/lichess/COPYING.md`.
 | wood3 | the lila authors and pirouetti (https://lichess.org/@/pirouetti) | AGPLv3+ | — | <https://github.com/lichess-org/lila/tree/master/public/images/board/svg> |
 | wood4 | the lila authors and pirouetti (https://lichess.org/@/pirouetti) | AGPLv3+ | — | <https://github.com/lichess-org/lila/tree/master/public/images/board/svg> |
 
-## Rust crates (540)
+## Rust crates (544)
 
 Every third-party crate resolved in `Cargo.lock` (the root
 `chess-trainer` package is listed under Application). Authors and
@@ -677,6 +677,7 @@ authors, its repository is the contact point.
 | serde_derive 1.0.230 | MIT OR Apache-2.0 | Erick Tryzelaar <erick.tryzelaar@gmail.com>, David Tolnay <dtolnay@gmail.com> | <https://github.com/serde-rs/serde> |
 | serde_json 1.0.157 | MIT OR Apache-2.0 | Authors not listed in crate metadata | <https://github.com/serde-rs/json> |
 | serde_repr 0.1.21 | MIT OR Apache-2.0 | David Tolnay <dtolnay@gmail.com> | <https://github.com/dtolnay/serde-repr> |
+| serde_spanned 1.1.3 | MIT OR Apache-2.0 | Authors not listed in crate metadata | <https://github.com/toml-rs/toml> |
 | sha2 0.11.3 | MIT OR Apache-2.0 | RustCrypto Developers | <https://github.com/RustCrypto/hashes> |
 | shakmaty 0.30.3 | GPL-3.0-or-later | Authors not listed in crate metadata | <https://github.com/niklasf/shakmaty> |
 | shakmaty-syzygy 0.28.1 | GPL-3.0-or-later | Authors not listed in crate metadata | <https://github.com/niklasf/shakmaty> |
@@ -723,9 +724,11 @@ authors, its repository is the contact point.
 | tinystr 0.8.5 | Unicode-3.0 | The ICU4X Project Developers | <https://github.com/unicode-org/icu4x> |
 | tinyvec 1.13.3 | Zlib OR Apache-2.0 OR MIT | Lokathor <zefria@gmail.com> | <https://github.com/Lokathor/tinyvec> |
 | tokio 1.54.2 | MIT | Tokio Contributors <team@tokio.rs> | <https://github.com/tokio-rs/tokio> |
+| toml 1.2.3+spec-1.1.0 | MIT OR Apache-2.0 | Authors not listed in crate metadata | <https://github.com/toml-rs/toml> |
 | toml_datetime 1.1.3+spec-1.1.0 | MIT OR Apache-2.0 | Authors not listed in crate metadata | <https://github.com/toml-rs/toml> |
 | toml_edit 0.25.21+spec-1.1.0 | MIT OR Apache-2.0 | Authors not listed in crate metadata | <https://github.com/toml-rs/toml> |
 | toml_parser 1.1.7+spec-1.1.0 | MIT OR Apache-2.0 | Authors not listed in crate metadata | <https://github.com/toml-rs/toml> |
+| toml_writer 1.2.0+spec-1.1.0 | MIT OR Apache-2.0 | Authors not listed in crate metadata | <https://github.com/toml-rs/toml> |
 | tracing 0.1.44 | MIT | Eliza Weisman <eliza@buoyant.io>, Tokio Contributors <team@tokio.rs> | <https://github.com/tokio-rs/tracing> |
 | tracing-attributes 0.1.32 | MIT | Tokio Contributors <team@tokio.rs>, Eliza Weisman <eliza@buoyant.io>, David Barsky <dbarsky@amazon.com> | <https://github.com/tokio-rs/tracing> |
 | tracing-core 0.1.37 | MIT | Tokio Contributors <team@tokio.rs> | <https://github.com/tokio-rs/tracing> |
@@ -818,6 +821,7 @@ authors, its repository is the contact point.
 | windows_x86_64_msvc 0.52.6 | MIT OR Apache-2.0 | Microsoft | <https://github.com/microsoft/windows-rs> |
 | winit 0.30.13 | Apache-2.0 | The winit contributors, Pierre Krieger <pierre.krieger1708@gmail.com> | <https://github.com/rust-windowing/winit> |
 | winnow 1.0.5 | MIT | Authors not listed in crate metadata | <https://github.com/winnow-rs/winnow> |
+| winresource 0.1.34 | MIT | Max Resch <resch.max@gmail.com> | <https://github.com/BenjaminRi/winresource> |
 | wl-clipboard-rs 0.9.5 | MIT OR Apache-2.0 | Ivan Molodetskikh <yalterz@gmail.com> | <https://github.com/YaLTeR/wl-clipboard-rs> |
 | writeable 0.6.4 | Unicode-3.0 | The ICU4X Project Developers | <https://github.com/unicode-org/icu4x> |
 | x11-dl 2.21.0 | MIT | daggerbot <daggerbot@gmail.com>, Erle Pereira <erle@erlepereira.com>, AltF02 <contact@altf2.dev> | <https://github.com/AltF02/x11-rs.git> |
