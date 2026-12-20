@@ -12,8 +12,7 @@ use crate::app::App;
 use crate::assets::fonts;
 use crate::assets::lichess;
 use crate::theme::{
-    APPEARANCE_DEFAULT_BOARD, APPEARANCE_DEFAULT_PIECE, APPEARANCE_DRAWER_W, APPEARANCE_ROW_H,
-    APPEARANCE_TILE, LIVE_GAP, LIVE_MARGIN_Y, Theme,
+    APPEARANCE_DEFAULT_BOARD, APPEARANCE_DEFAULT_PIECE, APPEARANCE_ROW_H, APPEARANCE_TILE, Theme,
 };
 use crate::ui::widgets::{self, ButtonKind};
 
@@ -33,101 +32,29 @@ pub fn is_open(ctx: &egui::Context) -> bool {
 /// be treated as a click outside on the same frame.
 pub fn toggle(ctx: &egui::Context) {
     let open = !is_open(ctx);
-    ctx.data_mut(|d| {
-        d.insert_temp(id("live-appearance-open"), open);
-        if open {
-            d.insert_temp(id("live-appearance-just-opened"), true);
-        }
-    });
+    ctx.data_mut(|d| d.insert_temp(id("live-appearance-open"), open));
 }
 
 pub fn close(ctx: &egui::Context) {
     ctx.data_mut(|d| d.insert_temp(id("live-appearance-open"), false));
 }
 
-/// Draw the drawer when open. Must be called once per frame from the live
-/// screen (only that screen owns the cogwheel).
+/// Draw the drawer sheet. Called once per frame from the live screen, even
+/// while closed, so the shared drawer can play its close slide.
 pub fn draw(app: &mut App, ctx: &egui::Context, theme: &Theme) {
-    if !is_open(ctx) {
-        return;
-    }
-    let just_opened = ctx
-        .data(|d| d.get_temp::<bool>(id("live-appearance-just-opened")))
-        .unwrap_or(false);
-    ctx.data_mut(|d| d.insert_temp(id("live-appearance-just-opened"), false));
-
-    let screen = ctx.content_rect();
-    // Cover the live side panel completely rather than letting its edge peek
-    // out beside the drawer; never grow past the room the window offers.
-    let (_, panel_w, _) = crate::theme::live_layout(screen.width(), screen.height());
-    let width = APPEARANCE_DRAWER_W
-        .max(panel_w)
-        .min((screen.width() - 2.0 * LIVE_GAP).max(240.0));
-    let top = screen.top() + LIVE_MARGIN_Y;
-    let bottom = screen.bottom() - LIVE_MARGIN_Y;
-    let right = screen.right() - LIVE_GAP;
-    let rect = egui::Rect::from_min_max(
-        egui::pos2(right - width, top),
-        egui::pos2(right, bottom),
-    );
-
-    let esc = ctx.input_mut(|i| {
-        i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
-    });
-    let clicked_outside = ctx.input(|i| {
-        i.pointer.any_pressed()
-            && i.pointer
-                .interact_pos()
-                .is_some_and(|p| !rect.contains(p))
-    });
-    if esc || (!just_opened && clicked_outside) {
-        close(ctx);
-        return;
-    }
-
-    let mut tab = ctx
-        .data(|d| d.get_temp::<usize>(id("live-appearance-tab")))
-        .unwrap_or(0);
-
-    let area = egui::Area::new(id("live-appearance-drawer"))
-        .order(egui::Order::Foreground)
-        .fixed_pos(rect.min)
-        .constrain(false)
-        .show(ctx, |ui| {
-            let (outer, _) = ui.allocate_exact_size(rect.size(), egui::Sense::hover());
-            let radius = CornerRadius::same(theme.radius.min(20.0) as u8);
-            ui.painter().rect_filled(outer, radius, theme.surface.c());
-            ui.painter().rect_stroke(
-                outer,
-                radius,
-                Stroke::new(1.0, theme.border.c()),
-                egui::StrokeKind::Inside,
-            );
-            let pad = 18.0;
-            let inner = outer.shrink(pad);
-            let mut content = ui.new_child(
-                egui::UiBuilder::new()
-                    .id_salt("live-appearance-content")
-                    .max_rect(inner)
-                    .layout(egui::Layout::top_down(egui::Align::Min)),
-            );
-            content.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-
-            content.horizontal(|ui| {
-                ui.label(
-                    RichText::new("Appearance")
-                        .font(fonts::heading(16.0))
-                        .color(theme.text.c()),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if widgets::button(ui, theme, "Close", ButtonKind::Ghost).clicked() {
-                        close(ctx);
-                    }
-                });
-            });
-            content.add_space(10.0);
+    let open = is_open(ctx);
+    let close_requested = crate::ui::drawer::show(
+        ctx,
+        theme,
+        "live-appearance",
+        "Appearance",
+        open,
+        |content, theme| {
+            let mut tab = ctx
+                .data(|d| d.get_temp::<usize>(id("live-appearance-tab")))
+                .unwrap_or(0);
             widgets::segmented(
-                &mut content,
+                content,
                 theme,
                 id("live-appearance-tabs"),
                 &TABS,
@@ -135,9 +62,10 @@ pub fn draw(app: &mut App, ctx: &egui::Context, theme: &Theme) {
             );
             content.add_space(12.0);
 
+            let arena = content.max_rect();
             let list = egui::Rect::from_min_max(
-                egui::pos2(inner.left(), content.cursor().top()),
-                egui::pos2(inner.right(), inner.bottom()),
+                egui::pos2(arena.left(), content.cursor().top()),
+                egui::pos2(arena.right(), arena.bottom()),
             );
             let mut body = content.new_child(
                 egui::UiBuilder::new()
@@ -152,9 +80,12 @@ pub fn draw(app: &mut App, ctx: &egui::Context, theme: &Theme) {
                 2 => sound(app, &mut body, theme),
                 _ => credits(&mut body, theme),
             }
-        });
-    let _ = area;
-    ctx.data_mut(|d| d.insert_temp(id("live-appearance-tab"), tab));
+            ctx.data_mut(|d| d.insert_temp(id("live-appearance-tab"), tab));
+        },
+    );
+    if close_requested {
+        close(ctx);
+    }
 }
 
 fn scroll_style(ui: &mut egui::Ui) {

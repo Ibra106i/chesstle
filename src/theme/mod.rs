@@ -144,6 +144,29 @@ pub const LIVE_PANEL_PAD: f32 = 16.0;
 pub const LIVE_ACTION_ROW_H: f32 = 44.0;
 pub const LIVE_STATUS_H: f32 = 30.0;
 pub const LIVE_MOVE_ROW_H: f32 = 26.0;
+
+/// Game Review side panel: one hairline-divided container the same height as
+/// the live board column, mirroring the live panel rhythm.
+pub const REVIEW_GRAPH_H: f32 = 96.0;
+pub const REVIEW_GRAPH_PAD_X: f32 = 10.0;
+pub const REVIEW_GRAPH_PAD_Y: f32 = 8.0;
+pub const REVIEW_ACC_NUM_SIZE: f32 = 34.0;
+pub const REVIEW_ACC_NAME_SIZE: f32 = 11.5;
+pub const REVIEW_HEADER_SIZE: f32 = 11.0;
+pub const REVIEW_EVAL_SIZE: f32 = 14.0;
+pub const REVIEW_SECTION_GAP: f32 = 12.0;
+pub const REVIEW_CTRL_ROW_H: f32 = 44.0;
+pub const REVIEW_MOVE_ROW_H: f32 = 26.0;
+pub const REVIEW_MOVE_ROW_GAP: f32 = 2.0;
+pub const REVIEW_QUALITY_HEADER_H: f32 = 14.0;
+pub const REVIEW_QUALITY_ROW_H: f32 = 15.5;
+pub const REVIEW_MOVE_NUM_W: f32 = 30.0;
+pub const REVIEW_MOVE_CELL_PAD: f32 = 5.0;
+pub const REVIEW_MOVE_BADGE: f32 = 14.0;
+pub const REVIEW_CTRL_GAP: f32 = 4.0;
+/// Shared right-side drawer sheet padding and header spacing.
+pub const DRAWER_SHEET_PAD: f32 = 18.0;
+pub const DRAWER_SHEET_HEADER_GAP: f32 = 10.0;
 /// Default sound level (40%) and the longest allowed sound duration.
 pub const SOUND_DEFAULT_VOLUME: f32 = 0.4;
 pub const SOUND_MAX_MS: u32 = 250;

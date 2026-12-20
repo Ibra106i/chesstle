@@ -41,7 +41,10 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     let drawer_progress = ui
         .ctx()
         .data(|d| d.get_temp::<f32>(egui::Id::unique("sidebar-drawer-progress")).unwrap_or(0.0));
-    let live_route = matches!(app.route, Route::LiveGame | Route::LiveGameWood);
+    let live_route = matches!(
+        app.route,
+        Route::LiveGame | Route::LiveGameWood | Route::GameReview
+    );
     if !live_route {
         draw_topbar(app, ui, drawer_progress);
         draw_footer(app, ui, drawer_progress);

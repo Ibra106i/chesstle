@@ -12,10 +12,9 @@
 
 use std::time::Duration;
 
-use egui::{Align2, Color32, FontId, RichText, Sense, Stroke, pos2, vec2};
+use egui::{Align2, FontId, RichText, Sense, Stroke, pos2, vec2};
 use shakmaty::Position;
 
-use crate::app::shell::page_header;
 use crate::app::{App, Route};
 use crate::assets::fonts;
 use crate::assets::pieces::PieceArt;
@@ -50,6 +49,11 @@ pub enum FreeStep {
 #[derive(Clone, Debug)]
 pub struct ReviewView {
     pub title: String,
+    /// Player names, used on the board strips and under the accuracy numbers.
+    pub white: String,
+    pub black: String,
+    pub white_elo: Option<u32>,
+    pub black_elo: Option<u32>,
     pub result: String,
     pub start_fen: String,
     /// Position before the game, then after every replayable move.
@@ -157,8 +161,13 @@ impl ReviewView {
     pub fn from_outcome(outcome: &ReviewOutcome) -> Self {
         let moves: Vec<ViewMove> = outcome.moves.iter().map(ViewMove::from_graded).collect();
         let series = compute_eval_series(&moves);
+        let (white, black) = split_title(&outcome.title);
         Self {
             title: outcome.title.clone(),
+            white,
+            black,
+            white_elo: None,
+            black_elo: None,
             result: outcome.result.clone(),
             start_fen: outcome.start_fen.clone(),
             fens: outcome.fens.clone(),
@@ -258,20 +267,16 @@ impl ReviewView {
         }
 
         let series = compute_eval_series(&moves);
+        let white = pgn_name(&first.tags, "White");
+        let black = pgn_name(&first.tags, "Black");
+        let white_elo = pgn_elo(&first.tags, &["WhiteElo", "WhiteRating"]);
+        let black_elo = pgn_elo(&first.tags, &["BlackElo", "BlackRating"]);
         Ok(Self {
-            title: format!(
-                "{} vs {}",
-                first
-                    .tags
-                    .get("White")
-                    .cloned()
-                    .unwrap_or_else(|| "?".into()),
-                first
-                    .tags
-                    .get("Black")
-                    .cloned()
-                    .unwrap_or_else(|| "?".into())
-            ),
+            title: format!("{white} vs {black}"),
+            white,
+            black,
+            white_elo,
+            black_elo,
             result: first.result.clone().unwrap_or_else(|| "*".to_string()),
             start_fen,
             fens,
@@ -396,6 +401,50 @@ impl ReviewView {
         let fen = self.fens.get(ply).unwrap_or(&self.start_fen);
         Game::from_fen(fen).unwrap_or_else(|_| Game::new())
     }
+}
+
+/// Split an outcome title ("White vs Black") into its two player names.
+fn split_title(title: &str) -> (String, String) {
+    match title.split_once(" vs ") {
+        Some((white, black)) => {
+            let white = white.trim();
+            let black = black.trim();
+            (
+                if white.is_empty() { "White" } else { white }.to_string(),
+                if black.is_empty() { "Black" } else { black }.to_string(),
+            )
+        }
+        None => ("White".into(), "Black".into()),
+    }
+}
+
+fn pgn_name(tags: &std::collections::BTreeMap<String, String>, key: &str) -> String {
+    match tags.get(key).map(|s| s.trim()) {
+        Some(value) if !value.is_empty() && value != "?" && value != "-" => value.to_string(),
+        _ => {
+            if key == "White" {
+                "White".into()
+            } else {
+                "Black".into()
+            }
+        }
+    }
+}
+
+fn pgn_elo(tags: &std::collections::BTreeMap<String, String>, keys: &[&str]) -> Option<u32> {
+    for key in keys {
+        let Some(value) = tags.get(*key) else {
+            continue;
+        };
+        let value = value.trim();
+        if value.is_empty() || value == "?" || value == "-" {
+            continue;
+        }
+        if let Ok(rating) = value.parse::<u32>() {
+            return Some(rating);
+        }
+    }
+    None
 }
 
 fn san_to_move(position: &shakmaty::Chess, san: &str) -> Option<shakmaty::Move> {
@@ -581,6 +630,12 @@ pub struct ReviewScreen {
     pub persisted_for: Option<i64>,
     pub pending: Option<i64>,
     pub tab: usize,
+    /// Side-panel tab on the review screen: 0 Moves, 1 Key moments.
+    pub panel_tab: usize,
+    /// Ply to scroll into view on the next Moves redraw, if any.
+    pub panel_scroll_ply: Option<usize>,
+    /// Last ply the Moves list scrolled to, so stepping scrolls once.
+    pub panel_last_ply: usize,
     pub ply: usize,
     pub focus: Option<usize>,
     pub flip: bool,
@@ -662,6 +717,9 @@ impl Default for ReviewScreen {
             persisted_for: None,
             pending: None,
             tab: 0,
+            panel_tab: 0,
+            panel_scroll_ply: None,
+            panel_last_ply: 0,
             ply: 0,
             focus: None,
             flip: false,
@@ -1844,7 +1902,6 @@ fn nearest_problem_index(view: &ReviewView, ply: usize) -> Option<usize> {
 pub fn draw(app: &mut App, ui: &mut egui::Ui, queue: bool) {
     let _span = tracing::trace_span!("review_screen").entered();
     let theme = app.theme().clone();
-    let locale = app.locale;
     let mut screen = app.review.take().unwrap_or_default();
     screen.sync_pieces(app);
     screen.poll_io(app);
@@ -1872,165 +1929,85 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, queue: bool) {
         ui.ctx().request_repaint_after(Duration::from_millis(30));
     }
 
-    let title = if queue { "Review Queue" } else { "Game Review" };
-    let subtitle = match (&screen.view, &screen.run) {
-        (Some(view), _) => {
-            let mut detail = format!("{} · {} · {}", view.title, view.result, view.engine_label);
-            if let Some(opening) = &view.opening {
-                match &view.eco {
-                    Some(eco) => detail = format!("{detail} · {eco} {opening}"),
-                    None => detail = format!("{detail} · {opening}"),
-                }
-            }
-            if let Some(depth) = view.depth {
-                detail = format!("{detail} · depth {depth}");
-            }
-            if view.stored {
-                detail = format!("{detail} · stored pass");
-            }
-            detail
-        }
-        (None, Some(run)) => {
-            let percent = (run.progress() * 100.0).round() as u32;
-            format!(
-                "{} · {} position {} of {} · {percent}%",
-                run.title,
-                locale.pick("analysing", "analyzing"),
-                run.next.min(run.positions()),
-                run.positions()
-            )
-        }
-        (None, None) => {
-            "Local Stockfish analysis, accuracy and classifications for any stored game.".into()
-        }
-    };
-
-    let mut open_latest: Option<i64> = None;
-    let mut batch_start = false;
-    let mut batch_cancel = false;
-    let mut settings_toggle = false;
-    let mut tab = screen.tab;
-    page_header(ui, &theme, title, &subtitle, |ui| {
-        widgets::segmented(
-            ui,
-            &theme,
-            ui.scope_id().with("review-tabs"),
-            &["Review", "Free board"],
-            &mut tab,
-        );
-        ui.add_space(6.0);
-        if let Some(batch) = &screen.batch {
-            let pill = batch.label(screen.run.as_ref().map(ReviewRun::progress));
-            widgets::chip(ui, &theme, &pill, theme.text_dim.c());
-            if widgets::button(ui, &theme, "Stop", widgets::ButtonKind::Ghost).clicked() {
-                batch_cancel = true;
-            }
-        } else {
-            let unreviewed = screen.unreviewed.unwrap_or_default();
-            if unreviewed > 0
-                && widgets::button(
-                    ui,
-                    &theme,
-                    &format!("Review all {unreviewed}"),
-                    widgets::ButtonKind::Primary,
-                )
-                .clicked()
-            {
-                batch_start = true;
-            }
-        }
-        if screen.selected.is_some()
-            && widgets::button(ui, &theme, "Games", widgets::ButtonKind::Ghost).clicked()
-        {
-            open_latest = Some(-1);
-        }
-        if tab == 0 && widgets::button(ui, &theme, "Settings", widgets::ButtonKind::Ghost).clicked()
-        {
-            settings_toggle = true;
-        }
-    });
-
-    if settings_toggle {
-        screen.show_settings = !screen.show_settings;
-    }
-    if screen.show_settings && tab == 0 {
-        screen.ensure_config(app);
-        settings_card(app, ui, &theme, &mut screen);
-        ui.add_space(widgets::GAP);
-    }
-
-    if tab != screen.tab {
-        screen.tab = tab;
-        screen.retry = None;
-        screen.board.clear();
-    }
-    if batch_cancel {
-        if let Some(run) = screen.run.as_mut() {
-            run.cancel();
-        }
-        app.engine.stop(EngineRole::Coach);
-        screen.run = None;
-        screen.batch = None;
-    }
-    if batch_start {
-        screen.batch_start(app);
-    }
-    if open_latest == Some(-1) {
-        screen.selected = None;
-        screen.view = None;
-        screen.run = None;
-        screen.open_job = None;
-        screen.opening = false;
-        screen.retry = None;
-        screen.pending = None;
-        screen.tab = 0;
-    }
-
-    if let Some(err) = &screen.error {
-        ui.add_space(6.0);
-        widgets::card(ui, &theme, 10.0, |ui| {
-            ui.label(
-                RichText::new(err)
-                    .font(FontId::proportional(11.5))
-                    .color(theme.bad.c()),
-            );
-        });
-    }
-
     if screen.tab == 0 {
-        if screen.selected.is_some()
+        let loading = screen.selected.is_some()
             && screen.view.is_none()
             && screen.run.is_none()
             && screen.pending.is_none()
-            && (screen.opening || screen.open_job.is_some() || screen.persist_job.is_some())
-        {
-            widgets::card(ui, &theme, 18.0, |ui| {
-                ui.label(
-                    RichText::new(if screen.persist_job.is_some() {
-                        "Saving review…"
-                    } else {
-                        "Loading game…"
-                    })
-                    .font(fonts::heading(15.0))
-                    .color(theme.text.c()),
-                );
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new("Reading the stored game and analysis in the background.")
-                        .font(FontId::proportional(12.0))
-                        .color(theme.text_dim.c()),
-                );
+            && (screen.opening || screen.open_job.is_some() || screen.persist_job.is_some());
+        let has_body = screen.selected.is_some()
+            && (screen.view.is_some() || screen.run.is_some() || screen.pending.is_some());
+        if loading {
+            padded_review_page(ui, |ui| {
+                if let Some(err) = &screen.error {
+                    review_error(ui, &theme, err);
+                }
+                widgets::card(ui, &theme, 18.0, |ui| {
+                    ui.label(
+                        RichText::new(if screen.persist_job.is_some() {
+                            "Saving review…"
+                        } else {
+                            "Loading game…"
+                        })
+                        .font(fonts::heading(15.0))
+                        .color(theme.text.c()),
+                    );
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new("Reading the stored game and analysis in the background.")
+                            .font(FontId::proportional(12.0))
+                            .color(theme.text_dim.c()),
+                    );
+                });
             });
             ui.ctx().request_repaint_after(Duration::from_millis(30));
-        } else if screen.selected.is_none()
-            || (screen.view.is_none() && screen.run.is_none() && screen.pending.is_none())
-        {
-            game_list(app, ui, &theme, &mut screen);
+        } else if !has_body {
+            padded_review_page(ui, |ui| {
+                if let Some(err) = &screen.error {
+                    review_error(ui, &theme, err);
+                }
+                game_list(app, ui, &theme, &mut screen);
+            });
         } else {
             review_body(app, ui, &theme, &mut screen);
         }
     } else {
-        free_board(app, ui, &theme, &mut screen);
+        // The free board is still reachable from the Analyse freely icon and
+        // the A shortcut; it gets its own small Back control and padding.
+        padded_review_page(ui, |ui| {
+            if let Some(err) = &screen.error {
+                review_error(ui, &theme, err);
+            }
+            if widgets::button(ui, &theme, "Back", widgets::ButtonKind::Ghost).clicked() {
+                screen.tab = 0;
+                screen.retry = None;
+                screen.board.clear();
+                screen.free.board.clear();
+            }
+            ui.add_space(6.0);
+            free_board(app, ui, &theme, &mut screen);
+        });
+    }
+
+    // The analysis settings drawer floats over the side panel while open. It
+    // is called every frame so the close slide can finish.
+    let settings_open = screen.show_settings && screen.tab == 0 && screen.selected.is_some();
+    if settings_open {
+        screen.ensure_config(app);
+    }
+    let ctx = ui.ctx().clone();
+    let close_requested = crate::ui::drawer::show(
+        &ctx,
+        &theme,
+        "review-settings",
+        "Analysis settings",
+        settings_open,
+        |body, theme| {
+            settings_drawer_body(app, body, theme, &mut screen);
+        },
+    );
+    if close_requested {
+        screen.show_settings = false;
     }
 
     for _ in 0..4 {
@@ -2048,10 +2025,32 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui, queue: bool) {
         || screen.explorer.sample_job.is_some()
         || screen.free.io_job.is_some()
         || screen.paste_job.is_some()
+        || screen.config_job.is_some()
     {
         ui.ctx().request_repaint_after(Duration::from_millis(30));
     }
     app.review = Some(screen);
+}
+
+/// Pages other than the review board itself still need page padding even
+/// though the review route is full-bleed like the live game.
+fn padded_review_page(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::NONE
+        .inner_margin(egui::Margin::symmetric(24, 16))
+        .show(ui, |ui| {
+            add(ui);
+        });
+}
+
+fn review_error(ui: &mut egui::Ui, theme: &crate::theme::Theme, err: &str) {
+    widgets::card(ui, theme, 10.0, |ui| {
+        ui.label(
+            RichText::new(err)
+                .font(FontId::proportional(11.5))
+                .color(theme.bad.c()),
+        );
+    });
+    ui.add_space(widgets::GAP);
 }
 
 /// The picker and queue: every stored game, with its real review state.
@@ -2211,100 +2210,76 @@ fn game_list(
     }
 }
 
+#[derive(Default)]
+struct ReviewActions {
+    goto: Option<usize>,
+    focus: Option<usize>,
+    retry_start: Option<usize>,
+    retry_move: Option<shakmaty::Move>,
+    retry_again: bool,
+    retry_exit: bool,
+    open_free: Option<Game>,
+    flip: bool,
+    overlay_best: bool,
+    toggle_settings: bool,
+}
+
 fn review_body(
     app: &mut App,
     ui: &mut egui::Ui,
     theme: &crate::theme::Theme,
     screen: &mut ReviewScreen,
 ) {
-    let total_w = ui.available_width();
-    let rail_w = (total_w * 0.34).clamp(320.0, 430.0);
-    let left_w = (total_w - rail_w - widgets::GAP).max(340.0);
-    let body_h = (ui.available_height() - 8.0).max(430.0);
     let window = ui.ctx().content_rect();
-    let board_side = crate::theme::board_side(window.width(), window.height());
-    let board_theme = app.board_theme();
+    let (board_side, panel_w, _) = crate::theme::live_layout(window.width(), window.height());
+    let area = ui.available_rect_before_wrap();
+    let margin_y = crate::theme::LIVE_MARGIN_Y;
+    let gap = crate::theme::LIVE_GAP;
+    let panel_right = window.right() - gap;
+    let panel_left = panel_right - panel_w;
+    let panel_rect = egui::Rect::from_min_max(
+        pos2(panel_left, area.top() + margin_y),
+        pos2(panel_right, area.bottom() - margin_y),
+    );
+    let region_left = area.left() + gap;
+    let region_right = (panel_left - gap).max(region_left);
+    let col_left = region_left + ((region_right - region_left - board_side) * 0.5).max(0.0);
+    let col_h = 2.0 * crate::theme::LIVE_STRIP_H + 2.0 * crate::theme::LIVE_STRIP_GAP + board_side;
+    let col_top = area.top() + ((area.height() - col_h) * 0.5).max(0.0);
 
-    let mut goto: Option<usize> = None;
-    let mut focus = screen.focus;
-    let mut overlay_best = screen.overlay_best;
-    let mut retry_start: Option<usize> = None;
-    let mut retry_move: Option<shakmaty::Move> = None;
-    let mut retry_again = false;
-    let mut retry_exit = false;
-    let mut open_free: Option<Game> = None;
-    let mut flip = screen.flip;
-    let animate_badges = !app.perf.reduced_motion && app.perf.animations;
+    let mut actions = ReviewActions {
+        focus: screen.focus,
+        overlay_best: screen.overlay_best,
+        flip: screen.flip,
+        ..Default::default()
+    };
 
-    ui.horizontal_top(|ui| {
-        ui.vertical(|ui| {
-            ui.set_width(left_w);
-            board_card(
-                ui,
-                theme,
-                &board_theme,
-                screen,
-                board_side,
-                animate_badges,
-                &mut goto,
-                &mut focus,
-                &mut overlay_best,
-                &mut flip,
-                &mut retry_start,
-                &mut retry_move,
-                &mut retry_again,
-                &mut retry_exit,
-            );
-            ui.add_space(widgets::GAP);
-            graph_card(ui, theme, screen, &mut goto);
-        });
-        ui.add_space(widgets::GAP);
-        ui.vertical(|ui| {
-            ui.set_width(rail_w);
-            let locale = app.locale;
-            let rail_scroll = egui::ScrollArea::vertical()
-                .id_salt("review-rail")
-                .auto_shrink([false, false]);
-            #[cfg(feature = "capture-tool")]
-            let rail_scroll = match crate::capture::review_rail_offset() {
-                Some(offset) => rail_scroll.vertical_scroll_offset(offset),
-                None => rail_scroll,
-            };
-            rail_scroll.show(ui, |ui| {
-                report_card(
-                    ui,
-                    theme,
-                    screen,
-                    locale,
-                    &mut focus,
-                    &mut goto,
-                    &mut open_free,
-                );
-                ui.add_space(widgets::GAP);
-                moment_card(ui, theme, screen, &mut focus, &mut goto, &mut retry_start);
-                ui.add_space(widgets::GAP);
-                move_list_card(ui, theme, screen, &mut focus, &mut goto);
-                ui.add_space(widgets::GAP);
-                explorer_card(ui, theme, screen);
-                ui.add_space(widgets::GAP);
-                lines_card(ui, theme, screen);
-                ui.add_space(widgets::GAP);
-                detail_card(
-                    ui,
-                    theme,
-                    screen,
-                    focus,
-                    &mut overlay_best,
-                    &mut retry_start,
-                );
-            });
-        });
-    });
+    if screen.view.is_some() {
+        let board_theme = app.board_theme();
+        let animate_badges = !app.perf.reduced_motion && app.perf.animations;
+        draw_review_column(
+            ui,
+            theme,
+            &board_theme,
+            screen,
+            board_side,
+            col_left,
+            col_top,
+            col_h,
+            animate_badges,
+            &mut actions,
+        );
+    }
+    let locale = app.locale;
+    review_panel(theme, ui, screen, panel_rect, locale, &mut actions);
 
-    screen.flip = flip;
-    screen.overlay_best = overlay_best;
-    screen.focus = focus;
-    if let Some(game) = open_free {
+    screen.flip = actions.flip;
+    screen.overlay_best = actions.overlay_best;
+    screen.focus = actions.focus;
+    if actions.toggle_settings {
+        screen.show_settings = !screen.show_settings;
+    }
+    if let Some(game) = actions.open_free {
         // Carry the reviewed game into the free board as one mainline, so every
         // variation tried there starts from the position the game reached.
         screen.free.tree = AnalysisTree::from_game(&game);
@@ -2317,10 +2292,10 @@ fn review_body(
         ));
         screen.tab = 1;
     }
-    if let Some(ply) = goto {
+    if let Some(ply) = actions.goto {
         screen.goto(ply);
     }
-    if let Some(index) = retry_start
+    if let Some(index) = actions.retry_start
         && let Some(view) = screen.view.as_ref()
         && let Some(retry) = RetryState::new(view, index)
     {
@@ -2330,7 +2305,9 @@ fn review_body(
         app.engine.stop(EngineRole::Coach);
         app.engine.new_game(EngineRole::Coach);
     }
-    if retry_again && let Some(retry) = screen.retry.as_mut() {
+    if actions.retry_again
+        && let Some(retry) = screen.retry.as_mut()
+    {
         retry.game = Game::from_fen(&retry.fen).unwrap_or_else(|_| Game::new());
         retry.attempt = None;
         retry.attempt_san = None;
@@ -2341,13 +2318,13 @@ fn review_body(
         screen.board.clear();
         app.engine.stop(EngineRole::Coach);
     }
-    if retry_exit {
+    if actions.retry_exit {
         screen.retry = None;
         app.engine.stop(EngineRole::Coach);
     }
 
     // An attempted move is evaluated once it is legal in the retry position.
-    if let Some(mv) = retry_move
+    if let Some(mv) = actions.retry_move
         && let Some(retry) = screen.retry.as_mut()
     {
         let uci = chess_core::move_to_uci(mv);
@@ -2369,40 +2346,425 @@ fn review_body(
     }
 }
 
-/// Header, board, navigation and the retry prompt.
-#[allow(clippy::too_many_arguments)] // review screen card; all arguments are independent view state.
-fn board_card(
+fn elo_short(elo: Option<u32>) -> String {
+    elo.map(|e| e.to_string()).unwrap_or_default()
+}
+
+/// The last move into the position at `ply`, used for the board slide and
+/// highlight, read from the stored move list.
+fn last_move_at(view: &ReviewView, ply: usize) -> Option<(shakmaty::Square, shakmaty::Square)> {
+    if ply == 0 {
+        return None;
+    }
+    let mv = view.moves.get(ply - 1)?;
+    let fen = view.fens.get(mv.ply)?;
+    let game = Game::from_fen(fen).ok()?;
+    let parsed = chess_core::parse_uci(game.position(), &mv.uci)?;
+    Some((chess_core::move_from(parsed)?, chess_core::move_to(parsed)?))
+}
+
+#[allow(clippy::too_many_arguments)] // the column owns the shared geometry and its action sink.
+fn draw_review_column(
     ui: &mut egui::Ui,
     theme: &crate::theme::Theme,
     board_theme: &crate::theme::Theme,
     screen: &mut ReviewScreen,
-    side: f32,
+    board_side: f32,
+    col_left: f32,
+    col_top: f32,
+    col_h: f32,
     animate_badges: bool,
-    goto: &mut Option<usize>,
-    focus: &mut Option<usize>,
-    overlay_best: &mut bool,
-    flip: &mut bool,
-    retry_start: &mut Option<usize>,
-    retry_move: &mut Option<shakmaty::Move>,
-    retry_again: &mut bool,
-    retry_exit: &mut bool,
+    actions: &mut ReviewActions,
 ) {
-    let _span = tracing::trace_span!("review_board_card").entered();
     let Some(view) = screen.view.as_ref() else {
-        widgets::card(ui, theme, 16.0, |ui| {
+        return;
+    };
+    let white = view.white.clone();
+    let black = view.black.clone();
+    let white_short = elo_short(view.white_elo);
+    let black_short = elo_short(view.black_elo);
+    let retry_active = screen.retry.is_some();
+    let can_play = screen
+        .retry
+        .as_ref()
+        .map(|r| r.attempt.is_none() && r.request.is_none() && r.result.is_none())
+        .unwrap_or(false);
+    let game = match screen.retry.as_ref() {
+        Some(retry) => retry.game.clone(),
+        None => view.game_at(screen.ply),
+    };
+    let last_move = if retry_active {
+        None
+    } else {
+        last_move_at(view, screen.ply)
+    };
+    let turn = game.turn();
+    let flip = actions.flip;
+
+    let col_rect = egui::Rect::from_min_size(pos2(col_left, col_top), vec2(board_side, col_h));
+    let mut col = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("review-board-column")
+            .max_rect(col_rect)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    col.spacing_mut().item_spacing = vec2(0.0, 0.0);
+
+    let (top_name, top_short, bottom_name, bottom_short) = if flip {
+        (&white, &white_short, &black, &black_short)
+    } else {
+        (&black, &black_short, &white, &white_short)
+    };
+
+    let (strip_rect, _) =
+        col.allocate_exact_size(vec2(board_side, crate::theme::LIVE_STRIP_H), Sense::hover());
+    crate::ui::player_strip::draw(
+        &mut col,
+        theme,
+        strip_rect,
+        top_name,
+        top_short,
+        top_name,
+        None,
+        false,
+        false,
+        false,
+        "review-top",
+    );
+    col.add_space(crate::theme::LIVE_STRIP_GAP);
+
+    let mut overlay = screen.board_overlay();
+    overlay.animate = animate_badges;
+    let mode = if can_play {
+        board::Mode::Play { player: turn }
+    } else {
+        board::Mode::Locked
+    };
+    screen.board.last_move = last_move;
+    let (response, action) = board::show(
+        &mut col,
+        board_theme,
+        &mut screen.pieces,
+        &game,
+        flip,
+        board_side,
+        &mut screen.board,
+        &overlay,
+        mode,
+    );
+    if retry_active {
+        if let Some(board::BoardAction::Move {
+            from,
+            to,
+            promotion,
+        }) = action
+            && let Some(mv) = game.find_move(from, to, promotion)
+        {
+            actions.retry_move = Some(mv);
+        }
+    } else if response.clicked() {
+        // Clicking the board in review does not move pieces; it just dismisses
+        // the current move focus.
+        actions.focus = None;
+    }
+
+    // A pending promotion is drawn as a small floating chooser over the board,
+    // so opening it never shifts the board column.
+    if can_play && let Some((from, to)) = screen.board.pending_promotion {
+        let anchor = screen
+            .board
+            .last_rect
+            .map(|r| r.center())
+            .unwrap_or_else(|| ui.ctx().content_rect().center());
+        let ctx = ui.ctx().clone();
+        let area = egui::Area::new(egui::Id::unique("review-promotion-chooser"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(anchor - egui::vec2(110.0, 28.0))
+            .show(&ctx, |ui| {
+                egui::Frame::NONE
+                    .fill(theme.surface.c())
+                    .stroke(egui::Stroke::new(1.0, theme.border.c()))
+                    .corner_radius(egui::CornerRadius::same(theme.radius.min(20.0) as u8))
+                    .inner_margin(egui::Margin::same(10))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            board::promotion_picker(ui, theme, &mut screen.pieces, turn, 46.0)
+                        })
+                        .inner
+                    })
+                    .inner
+            });
+        if let Some(role) = area.inner {
+            screen.board.pending_promotion = None;
+            if let Some(mv) = game.find_move(from, to, Some(role)) {
+                actions.retry_move = Some(mv);
+            }
+        }
+    }
+
+    col.add_space(crate::theme::LIVE_STRIP_GAP);
+    let (strip_rect, _) =
+        col.allocate_exact_size(vec2(board_side, crate::theme::LIVE_STRIP_H), Sense::hover());
+    crate::ui::player_strip::draw(
+        &mut col,
+        theme,
+        strip_rect,
+        bottom_name,
+        bottom_short,
+        bottom_name,
+        None,
+        false,
+        false,
+        false,
+        "review-bottom",
+    );
+}
+
+fn review_section_divider(ui: &mut egui::Ui, theme: &crate::theme::Theme) {
+    ui.add_space(crate::theme::REVIEW_SECTION_GAP * 0.5);
+    widgets::divider(ui, theme);
+    ui.add_space(crate::theme::REVIEW_SECTION_GAP * 0.5);
+}
+
+fn review_panel(
+    theme: &crate::theme::Theme,
+    ui: &mut egui::Ui,
+    screen: &mut ReviewScreen,
+    panel_rect: egui::Rect,
+    locale: crate::locale::Locale,
+    actions: &mut ReviewActions,
+) {
+    let painter = ui.painter_at(panel_rect);
+    let radius = egui::CornerRadius::same(theme.radius.min(20.0) as u8);
+    painter.rect_filled(panel_rect, radius, theme.surface.c());
+    painter.rect_stroke(
+        panel_rect,
+        radius,
+        Stroke::new(1.0, theme.border.c()),
+        egui::StrokeKind::Inside,
+    );
+    let pad = crate::theme::LIVE_PANEL_PAD;
+    let inner = panel_rect.shrink(pad);
+    if inner.width() <= 0.0 || inner.height() <= 0.0 {
+        return;
+    }
+    let ctrl_h = crate::theme::REVIEW_CTRL_ROW_H;
+    let ctrl_rect =
+        egui::Rect::from_min_max(pos2(inner.left(), inner.bottom() - ctrl_h), inner.max);
+    let divider_y = ctrl_rect.top() - 4.0;
+    ui.painter_at(panel_rect).line_segment(
+        [
+            pos2(inner.left(), divider_y),
+            pos2(inner.right(), divider_y),
+        ],
+        Stroke::new(1.0, theme.border.c()),
+    );
+    let content_bottom = (divider_y - 6.0).max(inner.top());
+    let content_rect = egui::Rect::from_min_max(inner.min, pos2(inner.right(), content_bottom));
+
+    let mut content_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("review-panel-content")
+            .max_rect(content_rect)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    content_ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+
+    let view_opt = screen.view.take();
+    if screen.panel_last_ply != screen.ply {
+        screen.panel_last_ply = screen.ply;
+        if screen.panel_tab == 0 {
+            screen.panel_scroll_ply = Some(screen.ply);
+        }
+    }
+
+    {
+        let ui = &mut content_ui;
+        if let Some(view) = view_opt.as_ref() {
+            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+            let avail_w = ui.available_width();
+
+            // Header line: result · ECO opening, with the evaluation on the right.
+            let mut header_parts: Vec<String> = Vec::new();
+            if !view.result.is_empty() && view.result != "*" {
+                header_parts.push(view.result.clone());
+            }
+            let mut opening_part = String::new();
+            if let Some(eco) = view.eco.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                opening_part.push_str(eco);
+            }
+            if let Some(opening) = view
+                .opening
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                if !opening_part.is_empty() {
+                    opening_part.push(' ');
+                }
+                opening_part.push_str(opening);
+            }
+            if !opening_part.is_empty() {
+                header_parts.push(opening_part);
+            }
+            let header_line = header_parts.join(" · ");
+            let header_h = crate::theme::REVIEW_EVAL_SIZE + 8.0;
+            let (header_rect, header_resp) =
+                ui.allocate_exact_size(vec2(avail_w, header_h), Sense::hover());
+            let painter = ui.painter();
+            painter.text(
+                header_rect.left_center(),
+                Align2::LEFT_CENTER,
+                header_line,
+                fonts::heading(crate::theme::REVIEW_HEADER_SIZE),
+                theme.text_dim.c(),
+            );
+            painter.text(
+                header_rect.right_center(),
+                Align2::RIGHT_CENTER,
+                eval_text(view, screen.ply),
+                fonts::mono(crate::theme::REVIEW_EVAL_SIZE),
+                theme.text.c(),
+            );
+            let mut tip = view.engine_label.clone();
+            if let Some(depth) = view.depth {
+                if tip.is_empty() {
+                    tip = format!("depth {depth}");
+                } else {
+                    tip.push_str(&format!(" · depth {depth}"));
+                }
+            }
+            if !tip.is_empty() {
+                header_resp.on_hover_text(tip);
+            }
+
+            review_section_divider(ui, theme);
+
+            // Accuracy: two large numbers with the player names beneath.
+            let acc_h =
+                crate::theme::REVIEW_ACC_NUM_SIZE + 4.0 + crate::theme::REVIEW_ACC_NAME_SIZE + 6.0;
+            let (acc_rect, _) = ui.allocate_exact_size(vec2(avail_w, acc_h), Sense::hover());
+            let half = acc_rect.width() * 0.5;
+            let painter = ui.painter();
+            let pairs = [
+                (view.accuracy_white, view.white.as_str(), theme.text.c()),
+                (view.accuracy_black, view.black.as_str(), theme.text_dim.c()),
+            ];
+            for (i, (value, name, colour)) in pairs.into_iter().enumerate() {
+                let clip = egui::Rect::from_min_max(
+                    pos2(acc_rect.left() + half * i as f32, acc_rect.top()),
+                    pos2(acc_rect.left() + half * (i as f32 + 1.0), acc_rect.bottom()),
+                );
+                let p = painter.with_clip_rect(clip);
+                let cx = clip.center().x;
+                let number = value
+                    .map(|v| format!("{v:.1}"))
+                    .unwrap_or_else(|| "–".into());
+                p.text(
+                    pos2(
+                        cx,
+                        acc_rect.top() + crate::theme::REVIEW_ACC_NUM_SIZE * 0.5 + 2.0,
+                    ),
+                    Align2::CENTER_CENTER,
+                    number,
+                    fonts::heading(crate::theme::REVIEW_ACC_NUM_SIZE),
+                    colour,
+                );
+                p.text(
+                    pos2(
+                        cx,
+                        acc_rect.bottom() - crate::theme::REVIEW_ACC_NAME_SIZE * 0.5 - 2.0,
+                    ),
+                    Align2::CENTER_CENTER,
+                    name,
+                    fonts::heading(crate::theme::REVIEW_ACC_NAME_SIZE),
+                    theme.text_dim.c(),
+                );
+            }
+            ui.add_space(2.0);
+            egui::CollapsingHeader::new(
+                RichText::new("Move quality")
+                    .font(fonts::heading(crate::theme::REVIEW_HEADER_SIZE))
+                    .color(theme.text_dim.c()),
+            )
+            .id_salt("review-move-quality")
+            .default_open(false)
+            .show(ui, |ui| {
+                classification_table(ui, theme, view, &mut actions.focus, &mut actions.goto);
+            });
+
+            review_section_divider(ui, theme);
+
+            review_graph(ui, theme, view, screen.ply, &mut actions.goto);
+
+            review_section_divider(ui, theme);
+
+            // Tabs: Moves / Key moments.
+            let mut tab = screen.panel_tab;
+            if widgets::segmented(
+                ui,
+                theme,
+                ui.scope_id().with("review-panel-tabs"),
+                &["Moves", "Key moments"],
+                &mut tab,
+            ) {
+                screen.panel_tab = tab;
+                screen.panel_scroll_ply = if tab == 0 { Some(screen.ply) } else { None };
+            }
+            ui.add_space(8.0);
+
+            if let Some(retry) = screen.retry.as_ref() {
+                retry_panel(ui, theme, retry);
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    if widgets::button(ui, theme, "Try again", widgets::ButtonKind::Secondary)
+                        .clicked()
+                    {
+                        actions.retry_again = true;
+                    }
+                    if widgets::button(ui, theme, "Exit retry", widgets::ButtonKind::Ghost)
+                        .clicked()
+                    {
+                        actions.retry_exit = true;
+                    }
+                });
+                ui.add_space(6.0);
+            }
+
+            let list_h = ui.available_height().max(0.0);
+            let scroll = egui::ScrollArea::vertical()
+                .id_salt("review-rail")
+                .max_height(list_h)
+                .auto_shrink([false, false]);
+            #[cfg(feature = "capture-tool")]
+            let scroll = match crate::capture::review_rail_offset() {
+                Some(offset) => scroll.vertical_scroll_offset(offset),
+                None => scroll,
+            };
+            scroll.show(ui, |ui| {
+                ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                if screen.panel_tab == 1 {
+                    key_moments_list(ui, theme, view, actions);
+                } else {
+                    let mut target = screen.panel_scroll_ply.take();
+                    move_list(ui, theme, view, screen.ply, &mut target, actions);
+                }
+            });
+        } else {
+            let message = if screen.pending.is_some() {
+                "Waiting for the local engine to finish starting…".to_string()
+            } else {
+                let (next, positions) = screen
+                    .run
+                    .as_ref()
+                    .map(|r| (r.next.min(r.positions()), r.positions()))
+                    .unwrap_or((0, 0));
+                format!("Reviewing position {next} of {positions} with the local engine…")
+            };
             ui.horizontal(|ui| {
                 ui.spinner();
                 ui.add_space(6.0);
-                let message = if screen.pending.is_some() {
-                    "Waiting for the local engine to finish starting…".to_string()
-                } else {
-                    let (next, positions) = screen
-                        .run
-                        .as_ref()
-                        .map(|r| (r.next.min(r.positions()), r.positions()))
-                        .unwrap_or((0, 0));
-                    format!("Reviewing position {next} of {positions} with the local engine…")
-                };
                 ui.label(
                     RichText::new(message)
                         .font(FontId::proportional(12.5))
@@ -2413,217 +2775,457 @@ fn board_card(
                 ui.add_space(8.0);
                 widgets::progress(ui, theme, run.progress(), 6.0);
             }
-        });
+        }
+    }
+
+    let mut controls_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("review-controls")
+            .max_rect(ctrl_rect)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    controls_ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+    let buttons_rect = egui::Rect::from_min_size(
+        pos2(ctrl_rect.left(), ctrl_rect.center().y - 15.0),
+        vec2(ctrl_rect.width(), 30.0),
+    );
+    review_controls(
+        &mut controls_ui,
+        theme,
+        view_opt.as_ref(),
+        screen,
+        locale,
+        buttons_rect,
+        actions,
+    );
+    screen.view = view_opt;
+}
+
+fn eval_text(view: &ReviewView, ply: usize) -> String {
+    let fen = view
+        .fens
+        .get(ply)
+        .map(String::as_str)
+        .unwrap_or(&view.start_fen);
+    let turn = turn_at(fen);
+    if let Some(score) = eval_at(view, ply) {
+        return score_text(score, turn);
+    }
+    let cp = if ply == 0 {
+        view.moves.first().and_then(ViewMove::white_cp_before)
+    } else {
+        view.moves.get(ply - 1).and_then(ViewMove::white_cp_after)
+    };
+    match cp {
+        Some(cp) => format!("{:+.2}", cp as f32 / 100.0),
+        None => "–".into(),
+    }
+}
+
+fn review_graph(
+    ui: &mut egui::Ui,
+    theme: &crate::theme::Theme,
+    view: &ReviewView,
+    ply: usize,
+    goto: &mut Option<usize>,
+) {
+    let _span = tracing::trace_span!("review_graph_card").entered();
+    if view.moves.is_empty() {
+        return;
+    }
+    let series = eval_series(view);
+    let (rect, response) = ui.allocate_exact_size(
+        vec2(ui.available_width(), crate::theme::REVIEW_GRAPH_H),
+        Sense::click(),
+    );
+    let painter = ui.painter();
+    let cr = egui::CornerRadius::same(8);
+    painter.rect_filled(rect, cr, theme.bg.c().gamma_multiply(1.7));
+    painter.rect_stroke(
+        rect,
+        cr,
+        Stroke::new(1.0, theme.border.c()),
+        egui::StrokeKind::Inside,
+    );
+    let inner = rect.shrink2(vec2(
+        crate::theme::REVIEW_GRAPH_PAD_X,
+        crate::theme::REVIEW_GRAPH_PAD_Y,
+    ));
+    let n = series.len();
+    let x_at = |i: usize| -> f32 {
+        if n <= 1 {
+            inner.left()
+        } else {
+            inner.left() + inner.width() * i as f32 / (n - 1) as f32
+        }
+    };
+    let y_at = |v: f32| -> f32 { inner.bottom() - inner.height() * v.clamp(0.0, 1.0) };
+    for frac in [0.25, 0.5, 0.75] {
+        let y = y_at(frac);
+        let alpha = if (frac - 0.5).abs() < 0.01 { 30 } else { 12 };
+        painter.line_segment(
+            [pos2(inner.left(), y), pos2(inner.right(), y)],
+            Stroke::new(1.0, theme.text.with_alpha(alpha)),
+        );
+    }
+
+    let accent = theme.text_dim.c();
+    let mid = y_at(0.5);
+    for (i, value) in series.iter().enumerate() {
+        let x = x_at(i);
+        let y = y_at(*value);
+        if (mid - y).abs() > 0.5 {
+            painter.line_segment(
+                [pos2(x, mid), pos2(x, y)],
+                Stroke::new(2.5, accent.gamma_multiply(0.22)),
+            );
+        }
+    }
+    let points: Vec<egui::Pos2> = (0..n).map(|i| pos2(x_at(i), y_at(series[i]))).collect();
+    painter.add(egui::Shape::line(points, Stroke::new(1.6, accent)));
+
+    // Key moments sit on the same curve, in their own classification colour.
+    for ply in view.key_moments() {
+        let i = (ply + 1).min(n - 1);
+        let colour = view
+            .moves
+            .get(ply)
+            .and_then(|m| m.class)
+            .map(crate::ui::badges::colour)
+            .unwrap_or(accent);
+        let centre = pos2(x_at(i), y_at(series[i]));
+        painter.circle_filled(centre, 4.0, colour);
+        painter.circle_stroke(centre, 4.0, Stroke::new(1.5, crate::ui::badges::OUTLINE));
+    }
+
+    let here = ply.min(n - 1);
+    painter.line_segment(
+        [
+            pos2(x_at(here), inner.top()),
+            pos2(x_at(here), inner.bottom()),
+        ],
+        Stroke::new(1.4, theme.text.with_alpha(110)),
+    );
+    painter.circle_filled(pos2(x_at(here), y_at(series[here])), 3.0, theme.text.c());
+
+    if let Some(hover) = response.hover_pos() {
+        let ratio = ((hover.x - inner.left()) / inner.width().max(1.0)).clamp(0.0, 1.0);
+        let i = (ratio * (n - 1) as f32).round() as usize;
+        let label = match i.checked_sub(1).and_then(|p| view.moves.get(p)) {
+            Some(mv) => format!(
+                "{} {} · {:+.2}",
+                mv.move_label(),
+                mv.san,
+                (series[i] - 0.5) * 2.0
+            ),
+            None => "start".to_string(),
+        };
+        painter.text(
+            inner.left_top() + vec2(2.0, 0.0),
+            Align2::LEFT_TOP,
+            label,
+            fonts::mono(10.5),
+            theme.text.c(),
+        );
+    }
+    if response.clicked()
+        && let Some(pos) = response.interact_pointer_pos()
+    {
+        let ratio = ((pos.x - inner.left()) / inner.width().max(1.0)).clamp(0.0, 1.0);
+        *goto = Some((ratio * (n - 1) as f32).round() as usize);
+    }
+}
+
+fn review_controls(
+    ui: &mut egui::Ui,
+    theme: &crate::theme::Theme,
+    view: Option<&ReviewView>,
+    screen: &ReviewScreen,
+    locale: crate::locale::Locale,
+    rect: egui::Rect,
+    actions: &mut ReviewActions,
+) {
+    let Some(view) = view else {
         return;
     };
-
-    let retry_active = screen.retry.is_some();
-    let game = if let Some(retry) = screen.retry.as_ref() {
-        retry.game.clone()
+    let mut row = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("review-control-buttons")
+            .max_rect(rect)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    row.spacing_mut().item_spacing = vec2(crate::theme::REVIEW_CTRL_GAP, 0.0);
+    let ply = screen.ply;
+    if widgets::icon_button(
+        &mut row,
+        theme,
+        "skip-back",
+        "First move",
+        widgets::ButtonKind::Ghost,
+    )
+    .clicked()
+    {
+        actions.goto = Some(0);
+    }
+    if widgets::icon_button(
+        &mut row,
+        theme,
+        "step-back",
+        "Previous move",
+        widgets::ButtonKind::Ghost,
+    )
+    .clicked()
+    {
+        actions.goto = Some(ply.saturating_sub(1));
+    }
+    if widgets::icon_button(
+        &mut row,
+        theme,
+        "step-forward",
+        "Next move",
+        widgets::ButtonKind::Ghost,
+    )
+    .clicked()
+    {
+        actions.goto = Some((ply + 1).min(view.last_ply()));
+    }
+    if widgets::icon_button(
+        &mut row,
+        theme,
+        "skip-forward",
+        "Last move",
+        widgets::ButtonKind::Ghost,
+    )
+    .clicked()
+    {
+        actions.goto = Some(view.last_ply());
+    }
+    if widgets::icon_button(
+        &mut row,
+        theme,
+        "flip",
+        "Flip board",
+        widgets::ButtonKind::Ghost,
+    )
+    .clicked()
+    {
+        actions.flip = !actions.flip;
+    }
+    let bulb_kind = if actions.overlay_best {
+        widgets::ButtonKind::Secondary
     } else {
-        view.game_at(screen.ply)
+        widgets::ButtonKind::Ghost
     };
-    let turn = game.turn();
-    let mut overlay = screen.board_overlay();
-    overlay.animate = animate_badges;
-    // The retry accepts exactly one attempt; once it is on the board the
-    // position is evidence, not a plaything.
-    let can_play = screen
-        .retry
-        .as_ref()
-        .map(|r| r.attempt.is_none() && r.request.is_none() && r.result.is_none())
-        .unwrap_or(false);
-    let mode = if can_play {
-        board::Mode::Play { player: turn }
+    let bulb_label = if actions.overlay_best {
+        "Hide best move"
     } else {
-        board::Mode::Locked
+        "Best move hint"
     };
+    if widgets::icon_button(&mut row, theme, "bulb", bulb_label, bulb_kind).clicked() {
+        actions.overlay_best = !actions.overlay_best;
+    }
+    if widgets::icon_button(
+        &mut row,
+        theme,
+        "play",
+        locale.pick("Analyse freely", "Analyze freely"),
+        widgets::ButtonKind::Ghost,
+    )
+    .clicked()
+    {
+        actions.open_free = Some(view.position_at(view.moves.len()));
+    }
+    let cog_kind = if screen.show_settings {
+        widgets::ButtonKind::Secondary
+    } else {
+        widgets::ButtonKind::Ghost
+    };
+    if widgets::icon_button(&mut row, theme, "cog", "Analysis settings", cog_kind).clicked() {
+        actions.toggle_settings = true;
+    }
+}
 
-    widgets::card(ui, theme, 12.0, |ui| {
-        ui.horizontal(|ui| {
-            let chip = if retry_active {
-                "Retry mistake".to_string()
+fn move_cell(
+    ui: &mut egui::Ui,
+    theme: &crate::theme::Theme,
+    rect: egui::Rect,
+    mv: &ViewMove,
+    current: bool,
+) -> bool {
+    let resp = ui.interact(
+        rect,
+        ui.scope_id().with(("review-move-cell", mv.ply)),
+        Sense::click(),
+    );
+    let cr = egui::CornerRadius::same(4);
+    let painter = ui.painter();
+    if current {
+        painter.rect_filled(rect, cr, theme.surface_3.c());
+        painter.rect_stroke(
+            rect,
+            cr,
+            Stroke::new(1.0, theme.accent.with_alpha(140)),
+            egui::StrokeKind::Inside,
+        );
+    } else if resp.hovered() {
+        painter.rect_filled(rect, cr, theme.text.with_alpha(12));
+    }
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let colour = mv
+        .class
+        .map(crate::ui::badges::colour)
+        .unwrap_or(theme.text.c());
+    painter.text(
+        pos2(
+            rect.left() + crate::theme::REVIEW_MOVE_CELL_PAD,
+            rect.center().y,
+        ),
+        Align2::LEFT_CENTER,
+        &mv.san,
+        fonts::mono(11.0),
+        colour,
+    );
+    if let Some(class) = mv.class {
+        let centre = pos2(
+            rect.right()
+                - crate::theme::REVIEW_MOVE_CELL_PAD
+                - crate::theme::REVIEW_MOVE_BADGE * 0.5,
+            rect.center().y,
+        );
+        crate::ui::badges::paint_badge(
+            painter,
+            centre,
+            crate::theme::REVIEW_MOVE_BADGE,
+            class,
+            1.0,
+        );
+    }
+    resp.clicked()
+}
+
+fn move_list(
+    ui: &mut egui::Ui,
+    theme: &crate::theme::Theme,
+    view: &ReviewView,
+    screen_ply: usize,
+    target: &mut Option<usize>,
+    actions: &mut ReviewActions,
+) {
+    let _span = tracing::trace_span!("review_move_list").entered();
+    let rows = view.move_rows();
+    for (first_index, second_index) in rows {
+        let first = &view.moves[first_index];
+        let number = first.ply / 2 + 1;
+        let (row_rect, _) = ui.allocate_exact_size(
+            vec2(ui.available_width(), crate::theme::REVIEW_MOVE_ROW_H),
+            Sense::hover(),
+        );
+        if let Some(target_ply) = *target
+            && (first.ply == target_ply
+                || second_index.is_some_and(|i| view.moves[i].ply == target_ply))
+        {
+            ui.scroll_to_rect(row_rect, Some(egui::Align::Center));
+            *target = None;
+        }
+        {
+            let painter = ui.painter();
+            let label = if first.is_white() {
+                format!("{number}.")
             } else {
-                format!(
-                    "{} · move {} of {}",
-                    if turn == shakmaty::Color::White {
-                        "White"
-                    } else {
-                        "Black"
-                    },
-                    screen.ply,
-                    view.plies()
-                )
+                format!("{number}…")
             };
-            widgets::chip(ui, theme, &chip, theme.text_dim.c());
-            if let Some(score) = eval_at(view, screen.ply) {
-                widgets::chip(
-                    ui,
-                    theme,
-                    &format!("eval {}", score_text(score, turn)),
-                    theme.text_dim.c(),
+            painter.text(
+                pos2(row_rect.left() + 2.0, row_rect.center().y),
+                Align2::LEFT_CENTER,
+                label,
+                fonts::mono(10.5),
+                theme.text_dim.c(),
+            );
+        }
+        let cells_left = row_rect.left() + crate::theme::REVIEW_MOVE_NUM_W;
+        let cell_gap = crate::theme::REVIEW_MOVE_ROW_GAP;
+        let cell_w =
+            ((row_rect.width() - crate::theme::REVIEW_MOVE_NUM_W - cell_gap) * 0.5).max(40.0);
+        let first_rect = egui::Rect::from_min_size(
+            pos2(cells_left, row_rect.top()),
+            vec2(cell_w, row_rect.height()),
+        );
+        if move_cell(ui, theme, first_rect, first, screen_ply == first.ply + 1) {
+            actions.focus = Some(first.ply);
+            actions.goto = Some(first.ply + 1);
+        }
+        if let Some(second_index) = second_index {
+            let second = &view.moves[second_index];
+            let second_rect = egui::Rect::from_min_size(
+                pos2(cells_left + cell_w + cell_gap, row_rect.top()),
+                vec2(cell_w, row_rect.height()),
+            );
+            if move_cell(ui, theme, second_rect, second, screen_ply == second.ply + 1) {
+                actions.focus = Some(second.ply);
+                actions.goto = Some(second.ply + 1);
+            }
+        }
+        ui.add_space(crate::theme::REVIEW_MOVE_ROW_GAP);
+    }
+}
+
+fn key_moments_list(
+    ui: &mut egui::Ui,
+    theme: &crate::theme::Theme,
+    view: &ReviewView,
+    actions: &mut ReviewActions,
+) {
+    let moments = view.key_moments();
+    if moments.is_empty() {
+        ui.label(
+            RichText::new("No inaccuracy, mistake, miss or blunder was found.")
+                .font(FontId::proportional(11.5))
+                .color(theme.text_dim.c()),
+        );
+        return;
+    }
+    for ply in moments {
+        let Some(mv) = view.moves.get(ply) else {
+            continue;
+        };
+        ui.horizontal(|ui| {
+            let label = format!("{} {}", mv.move_label(), mv.san);
+            if widgets::button(ui, theme, &label, widgets::ButtonKind::Ghost).clicked() {
+                actions.focus = Some(mv.ply);
+                actions.goto = Some(mv.ply + 1);
+            }
+            if let Some(class) = mv.class {
+                let badge = crate::ui::badges::badge(ui, class, 16.0);
+                let chip =
+                    widgets::chip(ui, theme, class.label(), crate::ui::badges::colour(class));
+                if badge.clicked() || chip.clicked() {
+                    actions.focus = Some(mv.ply);
+                    actions.goto = Some(mv.ply + 1);
+                }
+            }
+            if let Some(loss) = mv.win_loss {
+                ui.label(
+                    RichText::new(format!("-{:.0}%", loss * 100.0))
+                        .font(fonts::mono(10.5))
+                        .color(theme.text_dim.c()),
+                );
+            }
+            if let Some(best) = &mv.best_san {
+                ui.label(
+                    RichText::new(format!("best {best}"))
+                        .font(fonts::mono(10.0))
+                        .color(theme.text_dim.c()),
                 );
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if widgets::button(ui, theme, "Flip", widgets::ButtonKind::Ghost).clicked() {
-                    *flip = !*flip;
-                }
-                let label = if *overlay_best {
-                    "Hide best"
-                } else {
-                    "Best move"
-                };
-                if widgets::button(ui, theme, label, widgets::ButtonKind::Ghost).clicked() {
-                    *overlay_best = !*overlay_best;
+                if widgets::button(ui, theme, "Retry", widgets::ButtonKind::Secondary).clicked() {
+                    actions.retry_start = Some(mv.ply);
                 }
             });
         });
-        ui.add_space(2.0);
-        ui.horizontal(|ui| {
-            ui.add_space((ui.available_width() - side).max(0.0) / 2.0);
-            let (response, action) = board::show(
-                ui,
-                board_theme,
-                &mut screen.pieces,
-                &game,
-                *flip,
-                side,
-                &mut screen.board,
-                &overlay,
-                mode,
-            );
-            if retry_active {
-                if let Some(board::BoardAction::Move {
-                    from,
-                    to,
-                    promotion,
-                }) = action
-                    && let Some(mv) = game.find_move(from, to, promotion)
-                {
-                    *retry_move = Some(mv);
-                }
-            } else if response.clicked() {
-                // Clicking the board in review does not move pieces; it just
-                // dismisses the current move focus.
-                *focus = None;
-            }
-        });
-        // An underpromotion ask is completed here, with the full picker.
-        if can_play && let Some((from, to)) = screen.board.pending_promotion {
-            ui.add_space(4.0);
-            let chosen = widgets::card(ui, theme, 8.0, |ui| {
-                ui.horizontal(|ui| {
-                    widgets::section_label(ui, theme, "Promote to");
-                    board::promotion_picker(ui, theme, &mut screen.pieces, turn, 34.0)
-                })
-                .inner
-            });
-            if let Some(role) = chosen {
-                screen.board.pending_promotion = None;
-                if let Some(mv) = game.find_move(from, to, Some(role)) {
-                    *retry_move = Some(mv);
-                }
-            }
-        }
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            if widgets::icon_button(
-                ui,
-                theme,
-                "skip-back",
-                "First move",
-                widgets::ButtonKind::Ghost,
-            )
-            .clicked()
-            {
-                *goto = Some(0);
-            }
-            if widgets::icon_button(
-                ui,
-                theme,
-                "step-back",
-                "Previous move",
-                widgets::ButtonKind::Ghost,
-            )
-            .clicked()
-            {
-                *goto = Some(screen.ply.saturating_sub(1));
-            }
-            if widgets::icon_button(
-                ui,
-                theme,
-                "step-forward",
-                "Next move",
-                widgets::ButtonKind::Ghost,
-            )
-            .clicked()
-            {
-                *goto = Some((screen.ply + 1).min(view.last_ply()));
-            }
-            if widgets::icon_button(
-                ui,
-                theme,
-                "skip-forward",
-                "Last move",
-                widgets::ButtonKind::Ghost,
-            )
-            .clicked()
-            {
-                *goto = Some(view.last_ply());
-            }
-            if retry_active {
-                ui.add_space(6.0);
-                if widgets::button(ui, theme, "Try again", widgets::ButtonKind::Secondary).clicked()
-                {
-                    *retry_again = true;
-                }
-                if widgets::button(ui, theme, "Exit retry", widgets::ButtonKind::Ghost).clicked() {
-                    *retry_exit = true;
-                }
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if !retry_active
-                    && let Some(mv) = view.moves.get(screen.ply.saturating_sub(1))
-                    && mv.class.is_some_and(Classification::is_problem)
-                    && widgets::button(ui, theme, "Retry this move", widgets::ButtonKind::Secondary)
-                        .clicked()
-                {
-                    *retry_start = Some(mv.ply);
-                }
-            });
-        });
-        ui.add_space(4.0);
-        ui.label(
-            RichText::new(game.fen())
-                .font(fonts::mono(9.5))
-                .color(theme.text_dim.c()),
-        );
-        if screen.show_best_line {
-            let fen = &view.fens[screen.ply.min(view.fens.len().saturating_sub(1))];
-            let line = view
-                .evals
-                .get(screen.ply)
-                .and_then(Option::as_ref)
-                .and_then(PositionEval::best)
-                .map(|line| pv_san(fen, &line.pv, 12));
-            let text = match line {
-                Some(text) if !text.is_empty() => text,
-                _ => view
-                    .best_uci_at(screen.ply)
-                    .map(str::to_string)
-                    .unwrap_or_else(|| "no engine line for this position".into()),
-            };
-            ui.label(
-                RichText::new(format!("Best line: {text}"))
-                    .font(fonts::mono(10.0))
-                    .color(theme.text.c()),
-            );
-        }
-        if let Some(retry) = screen.retry.as_ref() {
-            ui.add_space(6.0);
-            retry_panel(ui, theme, retry);
-        }
-    });
+    }
 }
 
 /// The retry verdict: what was attempted, how it scored, and why.
@@ -2712,7 +3314,7 @@ fn score_text(score: Score, to_move: shakmaty::Color) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// Evaluation graph
+// Evaluation series
 // ---------------------------------------------------------------------------
 
 /// White's expected score after every position, 0.0–1.0.
@@ -2744,223 +3346,6 @@ fn eval_series(view: &ReviewView) -> &[f32] {
     &view.series
 }
 
-fn graph_card(
-    ui: &mut egui::Ui,
-    theme: &crate::theme::Theme,
-    screen: &ReviewScreen,
-    goto: &mut Option<usize>,
-) {
-    let _span = tracing::trace_span!("review_graph_card").entered();
-    let Some(view) = screen.view.as_ref() else {
-        return;
-    };
-    if view.moves.is_empty() {
-        return;
-    }
-    let series = eval_series(view);
-    let last = series.last().copied().unwrap_or(0.5);
-    widgets::card(ui, theme, 12.0, |ui| {
-        ui.horizontal(|ui| {
-            widgets::section_label(ui, theme, "Evaluation");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                widgets::chip(ui, theme, &format!("{last:.0}% White"), theme.text_dim.c());
-            });
-        });
-        ui.add_space(4.0);
-        let (rect, response) =
-            ui.allocate_exact_size(vec2(ui.available_width(), 106.0), Sense::click());
-        let painter = ui.painter();
-        let cr = egui::CornerRadius::same(8);
-        painter.rect_filled(rect, cr, theme.bg.c().gamma_multiply(1.7));
-        painter.rect_stroke(
-            rect,
-            cr,
-            Stroke::new(1.0, theme.border.c()),
-            egui::StrokeKind::Inside,
-        );
-        let inner = rect.shrink2(vec2(8.0, 10.0));
-        let n = series.len();
-        let x_at = |i: usize| -> f32 {
-            if n <= 1 {
-                inner.left()
-            } else {
-                inner.left() + inner.width() * i as f32 / (n - 1) as f32
-            }
-        };
-        let y_at = |v: f32| -> f32 { inner.bottom() - inner.height() * v.clamp(0.0, 1.0) };
-        for frac in [0.25, 0.5, 0.75] {
-            let y = y_at(frac);
-            let alpha = if (frac - 0.5).abs() < 0.01 { 30 } else { 12 };
-            painter.line_segment(
-                [pos2(inner.left(), y), pos2(inner.right(), y)],
-                Stroke::new(1.0, theme.text.with_alpha(alpha)),
-            );
-        }
-
-        let accent = theme.text_dim.c();
-        let mid = y_at(0.5);
-        for (i, value) in series.iter().enumerate() {
-            let x = x_at(i);
-            let y = y_at(*value);
-            if (mid - y).abs() > 0.5 {
-                painter.line_segment(
-                    [pos2(x, mid), pos2(x, y)],
-                    Stroke::new(2.5, accent.gamma_multiply(0.22)),
-                );
-            }
-        }
-        let points: Vec<egui::Pos2> = (0..n).map(|i| pos2(x_at(i), y_at(series[i]))).collect();
-        painter.add(egui::Shape::line(points, Stroke::new(1.6, accent)));
-
-        // Key moments sit on the same curve, in their own classification colour.
-        for ply in view.key_moments() {
-            let i = (ply + 1).min(n - 1);
-            let colour = view
-                .moves
-                .get(ply)
-                .and_then(|m| m.class)
-                .map(crate::ui::badges::colour)
-                .unwrap_or(accent);
-            let centre = pos2(x_at(i), y_at(series[i]));
-            painter.circle_filled(centre, 4.0, colour);
-            painter.circle_stroke(centre, 4.0, Stroke::new(1.5, crate::ui::badges::OUTLINE));
-        }
-
-        let here = screen.ply.min(n - 1);
-        painter.line_segment(
-            [
-                pos2(x_at(here), inner.top()),
-                pos2(x_at(here), inner.bottom()),
-            ],
-            Stroke::new(1.4, theme.text.with_alpha(110)),
-        );
-
-        if let Some(hover) = response.hover_pos() {
-            let ratio = ((hover.x - inner.left()) / inner.width().max(1.0)).clamp(0.0, 1.0);
-            let i = (ratio * (n - 1) as f32).round() as usize;
-            let label = match i.checked_sub(1).and_then(|p| view.moves.get(p)) {
-                Some(mv) => format!(
-                    "{} {} · {:+.2}",
-                    mv.move_label(),
-                    mv.san,
-                    (series[i] - 0.5) * 2.0
-                ),
-                None => "start".to_string(),
-            };
-            painter.text(
-                inner.left_top() + vec2(2.0, 0.0),
-                Align2::LEFT_TOP,
-                label,
-                fonts::mono(10.5),
-                theme.text.c(),
-            );
-        }
-        if response.clicked()
-            && let Some(pos) = response.interact_pointer_pos()
-        {
-            let ratio = ((pos.x - inner.left()) / inner.width().max(1.0)).clamp(0.0, 1.0);
-            *goto = Some((ratio * (n - 1) as f32).round() as usize);
-        }
-    });
-}
-
-// ---------------------------------------------------------------------------
-// Accuracy and counts
-// ---------------------------------------------------------------------------
-
-fn accuracy_ring(
-    ui: &mut egui::Ui,
-    theme: &crate::theme::Theme,
-    label: &str,
-    value: Option<f64>,
-    fill: Color32,
-) {
-    let size = 78.0;
-    let (rect, _) = ui.allocate_exact_size(vec2(size, size + 16.0), Sense::hover());
-    let painter = ui.painter();
-    let centre = pos2(rect.center().x, rect.top() + size / 2.0);
-    let radius = size / 2.0 - 6.0;
-    painter.circle_stroke(centre, radius, Stroke::new(5.0, theme.text.with_alpha(16)));
-    match value {
-        Some(v) => {
-            let steps = 64;
-            let sweep = (v.clamp(0.0, 100.0) / 100.0) as f32 * std::f32::consts::TAU;
-            let mut prev = centre + vec2(0.0, -radius);
-            for step in 1..=steps {
-                let angle = -std::f32::consts::FRAC_PI_2 + sweep * step as f32 / steps as f32;
-                let point = centre + vec2(angle.cos() * radius, angle.sin() * radius);
-                painter.line_segment([prev, point], Stroke::new(5.0, fill));
-                prev = point;
-            }
-            painter.text(
-                centre,
-                Align2::CENTER_CENTER,
-                format!("{v:.1}"),
-                fonts::heading(16.0),
-                theme.text.c(),
-            );
-        }
-        None => {
-            painter.text(
-                centre,
-                Align2::CENTER_CENTER,
-                "-",
-                fonts::heading(16.0),
-                theme.text_dim.c(),
-            );
-        }
-    }
-    painter.text(
-        pos2(centre.x, rect.bottom() - 2.0),
-        Align2::CENTER_BOTTOM,
-        label,
-        fonts::heading(10.5),
-        theme.text_dim.c(),
-    );
-}
-
-fn report_card(
-    ui: &mut egui::Ui,
-    theme: &crate::theme::Theme,
-    screen: &ReviewScreen,
-    locale: crate::locale::Locale,
-    focus: &mut Option<usize>,
-    goto: &mut Option<usize>,
-    open_free: &mut Option<Game>,
-) {
-    let Some(view) = screen.view.as_ref() else {
-        return;
-    };
-    widgets::card(ui, theme, 12.0, |ui| {
-        ui.horizontal(|ui| {
-            widgets::section_label(ui, theme, "Accuracy");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if widgets::button(
-                    ui,
-                    theme,
-                    locale.pick("Analyse freely", "Analyze freely"),
-                    widgets::ButtonKind::Ghost,
-                )
-                .clicked()
-                {
-                    *open_free = Some(view.position_at(view.moves.len()));
-                }
-                if view.stored {
-                    widgets::chip(ui, theme, "Stored pass", theme.text_dim.c());
-                }
-            });
-        });
-        ui.add_space(6.0);
-        ui.horizontal_top(|ui| {
-            accuracy_ring(ui, theme, "White", view.accuracy_white, theme.text.c());
-            ui.add_space(2.0);
-            accuracy_ring(ui, theme, "Black", view.accuracy_black, theme.text_dim.c());
-            ui.add_space(6.0);
-            classification_table(ui, theme, view, focus, goto);
-        });
-    });
-}
-
 /// All ten move classes as a two-colour count table, zeros included.
 ///
 /// A row is clickable when that colour has at least one such move; the click
@@ -2976,8 +3361,8 @@ fn classification_table(
     let counts_white = view.counts(true);
     let counts_black = view.counts(false);
     let width = ui.available_width().max(120.0);
-    let row_h = 15.5;
-    let header_h = 14.0;
+    let row_h = crate::theme::REVIEW_QUALITY_ROW_H;
+    let header_h = crate::theme::REVIEW_QUALITY_HEADER_H;
     let (rect, _) = ui.allocate_exact_size(vec2(width, header_h + row_h * 10.0), Sense::hover());
     let painter = ui.painter().clone();
     let label_x = rect.left() + 18.0;
@@ -3081,166 +3466,6 @@ fn classification_table(
 }
 
 // ---------------------------------------------------------------------------
-// Key moments
-// ---------------------------------------------------------------------------
-
-fn moment_card(
-    ui: &mut egui::Ui,
-    theme: &crate::theme::Theme,
-    screen: &ReviewScreen,
-    focus: &mut Option<usize>,
-    goto: &mut Option<usize>,
-    retry_start: &mut Option<usize>,
-) {
-    let Some(view) = screen.view.as_ref() else {
-        return;
-    };
-    let moments = view.key_moments();
-    widgets::card(ui, theme, 12.0, |ui| {
-        widgets::section_label(ui, theme, "Key moments");
-        ui.add_space(4.0);
-        if moments.is_empty() {
-            ui.label(
-                RichText::new("No inaccuracy, mistake, miss or blunder was found.")
-                    .font(FontId::proportional(11.5))
-                    .color(theme.text_dim.c()),
-            );
-            return;
-        }
-        for ply in moments {
-            let Some(mv) = view.moves.get(ply) else {
-                continue;
-            };
-            ui.horizontal(|ui| {
-                let label = format!("{} {}", mv.move_label(), mv.san);
-                if widgets::button(ui, theme, &label, widgets::ButtonKind::Ghost).clicked() {
-                    *focus = Some(mv.ply);
-                    *goto = Some(mv.ply + 1);
-                }
-                if let Some(class) = mv.class {
-                    let badge = crate::ui::badges::badge(ui, class, 16.0);
-                    let chip =
-                        widgets::chip(ui, theme, class.label(), crate::ui::badges::colour(class));
-                    if badge.clicked() || chip.clicked() {
-                        *focus = Some(mv.ply);
-                        *goto = Some(mv.ply + 1);
-                    }
-                }
-                if let Some(loss) = mv.win_loss {
-                    ui.label(
-                        RichText::new(format!("-{:.0}%", loss * 100.0))
-                            .font(fonts::mono(10.5))
-                            .color(theme.text_dim.c()),
-                    );
-                }
-                if let Some(best) = &mv.best_san {
-                    ui.label(
-                        RichText::new(format!("best {best}"))
-                            .font(fonts::mono(10.0))
-                            .color(theme.text_dim.c()),
-                    );
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if widgets::button(ui, theme, "Retry", widgets::ButtonKind::Secondary).clicked()
-                    {
-                        *retry_start = Some(mv.ply);
-                    }
-                });
-            });
-        }
-    });
-}
-
-// ---------------------------------------------------------------------------
-// Move list
-// ---------------------------------------------------------------------------
-
-fn move_entry(
-    ui: &mut egui::Ui,
-    theme: &crate::theme::Theme,
-    mv: &ViewMove,
-    current: bool,
-) -> bool {
-    let colour = mv
-        .class
-        .map(crate::ui::badges::colour)
-        .unwrap_or(theme.text.c());
-    let mut clicked =
-        widgets::text_button(ui, theme, &mv.san, fonts::mono(11.0), colour, current).clicked();
-    if let Some(class) = mv.class {
-        ui.spacing_mut().item_spacing.x = 2.0;
-        clicked |= crate::ui::badges::badge(ui, class, 16.0).clicked();
-    }
-    clicked
-}
-
-fn move_list_card(
-    ui: &mut egui::Ui,
-    theme: &crate::theme::Theme,
-    screen: &ReviewScreen,
-    focus: &mut Option<usize>,
-    goto: &mut Option<usize>,
-) {
-    let _span = tracing::trace_span!("review_move_list").entered();
-    let Some(view) = screen.view.as_ref() else {
-        return;
-    };
-    widgets::card(ui, theme, 10.0, |ui| {
-        ui.horizontal(|ui| {
-            widgets::section_label(ui, theme, "Moves");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    RichText::new(format!("{} plies", view.moves.len()))
-                        .font(fonts::mono(10.0))
-                        .color(theme.text_dim.c()),
-                );
-            });
-        });
-        ui.add_space(4.0);
-        let rows = view.move_rows();
-        egui::ScrollArea::vertical()
-            .id_salt("review-move-list")
-            .max_height(210.0)
-            .auto_shrink([false, false])
-            .show_rows(ui, 24.0, rows.len(), |ui, row_range| {
-                for row in row_range {
-                    let (first_index, second_index) = rows[row];
-                    let first = &view.moves[first_index];
-                    let number = first.ply / 2 + 1;
-                    let mut clicked: Option<usize> = None;
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(format!("{number}."))
-                                .font(fonts::mono(10.5))
-                                .color(theme.text_dim.c()),
-                        );
-                        if !first.is_white() {
-                            ui.label(
-                                RichText::new("…")
-                                    .font(fonts::mono(10.5))
-                                    .color(theme.text_dim.c()),
-                            );
-                        }
-                        if move_entry(ui, theme, first, screen.ply == first.ply + 1) {
-                            clicked = Some(first.ply);
-                        }
-                        if let Some(second_index) = second_index {
-                            let second = &view.moves[second_index];
-                            if move_entry(ui, theme, second, screen.ply == second.ply + 1) {
-                                clicked = Some(second.ply);
-                            }
-                        }
-                    });
-                    if let Some(ply) = clicked {
-                        *focus = Some(ply);
-                        *goto = Some(ply + 1);
-                    }
-                }
-            });
-    });
-}
-
-// ---------------------------------------------------------------------------
 // Engine lines
 // ---------------------------------------------------------------------------
 
@@ -3268,263 +3493,8 @@ fn turn_at(fen: &str) -> shakmaty::Color {
         .unwrap_or(shakmaty::Color::White)
 }
 
-fn lines_card(ui: &mut egui::Ui, theme: &crate::theme::Theme, screen: &ReviewScreen) {
-    let Some(view) = screen.view.as_ref() else {
-        return;
-    };
-    let fen = view
-        .fens
-        .get(screen.ply)
-        .cloned()
-        .unwrap_or_else(|| view.start_fen.clone());
-    let turn = turn_at(&fen);
-    let eval = view.evals.get(screen.ply).and_then(Option::as_ref);
-    let depth = eval.map(|e| e.depth);
-    // A position the rules settled carries a score but no line: there is no
-    // move to recommend on a board where the game is already over.
-    let lines: Vec<review::Line> = eval
-        .map(|e| {
-            e.lines
-                .iter()
-                .filter(|l| !l.uci.is_empty() || !l.pv.is_empty())
-                .cloned()
-                .collect()
-        })
-        .unwrap_or_default();
-    let settled = eval.filter(|e| !e.lines.is_empty()).and_then(|e| e.score());
-    let stored_best = view
-        .moves
-        .get(screen.ply)
-        .and_then(|m| m.best_uci.clone())
-        .or_else(|| view.best_uci_at(screen.ply).map(str::to_string));
-
-    widgets::card(ui, theme, 12.0, |ui| {
-        ui.horizontal(|ui| {
-            widgets::section_label(ui, theme, "Engine lines");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if let Some(depth) = depth {
-                    widgets::chip(ui, theme, &format!("depth {depth}"), theme.text_dim.c());
-                } else {
-                    widgets::chip(ui, theme, "stored best move", theme.text_dim.c());
-                }
-            });
-        });
-        ui.add_space(4.0);
-        if let Some(score) = settled {
-            ui.horizontal(|ui| {
-                widgets::chip(ui, theme, &score_text(score, turn), theme.text_dim.c());
-                ui.label(
-                    RichText::new("The game ended on the board, so there is no line to play.")
-                        .font(FontId::proportional(11.5))
-                        .color(theme.text_dim.c()),
-                );
-            });
-            return;
-        }
-        if lines.is_empty() {
-            match stored_best {
-                Some(uci) => {
-                    ui.label(
-                        RichText::new(pv_san(&fen, &[uci], 8))
-                            .font(fonts::mono(11.0))
-                            .color(theme.text.c()),
-                    );
-                }
-                None => {
-                    ui.label(
-                        RichText::new("No engine line was stored for this position.")
-                            .font(FontId::proportional(11.5))
-                            .color(theme.text_dim.c()),
-                    );
-                }
-            }
-            return;
-        }
-        let limit = if lines.len() > 1 { 8 } else { 12 };
-        for (rank, line) in lines.iter().take(3).enumerate() {
-            ui.horizontal(|ui| {
-                widgets::chip(ui, theme, &format!("#{}", rank + 1), theme.text_dim.c());
-                widgets::chip(
-                    ui,
-                    theme,
-                    &score_text(line.score, turn),
-                    if rank == 0 {
-                        theme.text.c()
-                    } else {
-                        theme.text_dim.c()
-                    },
-                );
-            });
-            ui.label(
-                RichText::new(pv_san(&fen, &line.pv, limit))
-                    .font(fonts::mono(11.0))
-                    .color(if rank == 0 {
-                        theme.text.c()
-                    } else {
-                        theme.text_dim.c()
-                    }),
-            );
-            if rank + 1 < lines.len().min(3) {
-                ui.add_space(4.0);
-            }
-        }
-    });
-}
-
-// ---------------------------------------------------------------------------
-// Opening explorer
-// ---------------------------------------------------------------------------
-
 fn pct_of(value: f64) -> f32 {
     (value * 100.0) as f32
-}
-
-/// What this profile's own games played from the position on the board.
-///
-/// Every number is a real result from a stored game; the sample size is shown
-/// so a one-game sample cannot be mistaken for opening theory.
-fn explorer_card(ui: &mut egui::Ui, theme: &crate::theme::Theme, screen: &ReviewScreen) {
-    let Some(view) = screen.view.as_ref() else {
-        return;
-    };
-    let Some(report) = screen.explorer.report.as_ref() else {
-        return;
-    };
-    let Some(fen) = view.fens.get(screen.ply) else {
-        return;
-    };
-    let turn = turn_at(fen);
-    let path: Vec<String> = view
-        .moves
-        .iter()
-        .take(screen.ply)
-        .map(|m| m.uci.clone())
-        .collect();
-    let theory = crate::learn::options::theory_depth(&path);
-    let eval = view.evals.get(screen.ply).and_then(Option::as_ref);
-
-    widgets::card(ui, theme, 12.0, |ui| {
-        ui.horizontal(|ui| {
-            widgets::section_label(ui, theme, "Opening explorer");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                widgets::chip(
-                    ui,
-                    theme,
-                    &format!("{} of your games", report.games),
-                    theme.text_dim.c(),
-                );
-            });
-        });
-        ui.add_space(4.0);
-        if screen.explorer.sample.is_empty() {
-            ui.label(
-                RichText::new("No stored games to draw a sample from yet.")
-                    .font(FontId::proportional(11.5))
-                    .color(theme.text_dim.c()),
-            );
-            return;
-        }
-        if report.moves.is_empty() {
-            ui.label(
-                RichText::new("None of your stored games reached this position.")
-                    .font(FontId::proportional(11.5))
-                    .color(theme.text_dim.c()),
-            );
-            return;
-        }
-
-        for mv in report.moves.iter().take(5) {
-            let share = mv.share(report.games);
-            let games = mv.games.max(1);
-            let bar_w = ui.available_width();
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(&mv.san)
-                        .font(fonts::mono(12.0))
-                        .color(theme.text.c()),
-                );
-                widgets::chip(
-                    ui,
-                    theme,
-                    &format!("{:.0}% · {games} game(s)", share * 100.0),
-                    theme.text_dim.c(),
-                );
-                // The engine's own opinion, when this pass searched the position
-                // and considered this very move.
-                if let Some(line) =
-                    eval.and_then(|e| e.lines.iter().find(|l| l.uci.eq_ignore_ascii_case(&mv.uci)))
-                {
-                    widgets::chip(ui, theme, &score_text(line.score, turn), theme.text_dim.c());
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let mut ucis = path.clone();
-                    ucis.push(mv.uci.clone());
-                    if let Some(opening) = crate::learn::options::identify(&ucis) {
-                        widgets::chip(
-                            ui,
-                            theme,
-                            &format!("{} {}", opening.eco, opening.name),
-                            theme.text_dim.c(),
-                        );
-                    }
-                });
-            });
-            // White / draw / black, in the same three colours the rest of the
-            // app uses for results, proportional to the games that played it.
-            let (rect, _) = ui.allocate_exact_size(vec2(bar_w, 4.0), Sense::hover());
-            let painter = ui.painter();
-            let white_w = rect.width() * mv.white_wins as f32 / games as f32;
-            let draw_w = rect.width() * mv.draws as f32 / games as f32;
-            painter.rect_filled(
-                egui::Rect::from_min_size(rect.min, vec2(white_w, 4.0)),
-                egui::CornerRadius::same(2),
-                theme.text.c(),
-            );
-            painter.rect_filled(
-                egui::Rect::from_min_size(
-                    pos2(rect.left() + white_w, rect.top()),
-                    vec2(draw_w, 4.0),
-                ),
-                egui::CornerRadius::ZERO,
-                theme.text_dim.c(),
-            );
-            painter.rect_filled(
-                egui::Rect::from_min_size(
-                    pos2(rect.left() + white_w + draw_w, rect.top()),
-                    vec2((rect.width() - white_w - draw_w).max(0.0), 4.0),
-                ),
-                egui::CornerRadius::ZERO,
-                theme.bg.c().gamma_multiply(2.4),
-            );
-            ui.label(
-                RichText::new(format!(
-                    "{}W · {}D · {}B · {:.0}% White",
-                    mv.white_wins,
-                    mv.draws,
-                    mv.black_wins,
-                    mv.white_score() * 100.0
-                ))
-                .font(fonts::mono(9.5))
-                .color(theme.text_dim.c()),
-            );
-            ui.add_space(5.0);
-        }
-
-        ui.add_space(2.0);
-        let note = if theory > 0 && path.len() <= theory {
-            format!(
-                "Inside the shipped opening table, which runs to ply {theory} in this line. Results are your own games."
-            )
-        } else {
-            "Past the shipped opening table; these are your own games' results, not theory."
-                .to_string()
-        };
-        ui.label(
-            RichText::new(note)
-                .font(FontId::proportional(10.0))
-                .color(theme.text_dim.c()),
-        );
-    });
 }
 
 // ---------------------------------------------------------------------------
@@ -3565,44 +3535,29 @@ fn setting_slider(
 /// A stored pass keeps the numbers it was graded with; this only decides what
 /// the next pass uses. Every stored value is shown again in Move detail, so a
 /// classification can always be traced to the boundaries behind it.
-fn settings_card(
+fn settings_drawer_body(
     app: &mut App,
     ui: &mut egui::Ui,
     theme: &crate::theme::Theme,
     screen: &mut ReviewScreen,
 ) {
     let Some(mut cfg) = screen.config.clone() else {
-        let mut close = false;
-        widgets::card(ui, theme, 14.0, |ui| {
-            ui.horizontal(|ui| {
-                widgets::section_label(ui, theme, "Analysis settings");
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if widgets::button(ui, theme, "Close", widgets::ButtonKind::Ghost).clicked() {
-                        close = true;
-                    }
-                });
-            });
-            if let Some(error) = &screen.config_error {
-                ui.label(
-                    RichText::new(error)
-                        .font(FontId::proportional(10.5))
-                        .color(theme.bad.c()),
-                );
-            } else {
-                ui.label(
-                    RichText::new("Loading the saved analysis settings…")
-                        .font(FontId::proportional(10.5))
-                        .color(theme.text_dim.c()),
-                );
-            }
-        });
-        if close {
-            screen.show_settings = false;
+        if let Some(error) = &screen.config_error {
+            ui.label(
+                RichText::new(error)
+                    .font(FontId::proportional(10.5))
+                    .color(theme.bad.c()),
+            );
+        } else {
+            ui.label(
+                RichText::new("Loading the saved analysis settings…")
+                    .font(FontId::proportional(10.5))
+                    .color(theme.text_dim.c()),
+            );
         }
         return;
     };
     let mut changed = false;
-    let mut close = false;
 
     let mut excellent = pct_of(cfg.thresholds.excellent_max);
     let mut good = pct_of(cfg.thresholds.good_max);
@@ -3619,170 +3574,144 @@ fn settings_card(
         SearchBudget::Depth(d) => d as f32,
     };
 
-    widgets::card(ui, theme, 14.0, |ui| {
-        ui.horizontal(|ui| {
-            widgets::section_label(ui, theme, "Analysis settings");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if widgets::button(ui, theme, "Close", widgets::ButtonKind::Ghost).clicked() {
-                    close = true;
-                }
-                if screen.config_saved && screen.config_error.is_none() {
-                    widgets::chip(ui, theme, "saved for this profile", theme.text_dim.c());
-                }
-            });
-        });
-        ui.label(
-            RichText::new(
-                "These boundaries and the accuracy blend apply to the next review. A stored pass keeps the numbers it was graded with, and Move detail shows them.",
-            )
-            .font(FontId::proportional(10.5))
-            .color(theme.text_dim.c()),
-        );
-        ui.add_space(6.0);
-        ui.columns(2, |cols| {
-            changed |= setting_slider(
-                &mut cols[0],
-                theme,
-                "Excellent at most",
-                &mut excellent,
-                0.0..=10.0,
-                0.5,
-                "%",
-            );
-            changed |= setting_slider(
-                &mut cols[0],
-                theme,
-                "Good at most",
-                &mut good,
-                0.0..=15.0,
-                0.5,
-                "%",
-            );
-            changed |= setting_slider(
-                &mut cols[0],
-                theme,
-                "Inaccuracy at most",
-                &mut inaccuracy,
-                0.0..=25.0,
-                0.5,
-                "%",
-            );
-            changed |= setting_slider(
-                &mut cols[0],
-                theme,
-                "Mistake at most",
-                &mut mistake,
-                0.0..=45.0,
-                0.5,
-                "%",
-            );
-            changed |= setting_slider(
-                &mut cols[0],
-                theme,
-                "Miss from",
-                &mut miss,
-                50.0..=100.0,
-                1.0,
-                "% win",
-            );
-            changed |= setting_slider(
-                &mut cols[0],
-                theme,
-                "Great needs a gap",
-                &mut great,
-                0.0..=30.0,
-                0.5,
-                "%",
-            );
+    widgets::section_label(ui, theme, "Move thresholds");
+    ui.add_space(4.0);
+    changed |= setting_slider(
+        ui,
+        theme,
+        "Excellent at most",
+        &mut excellent,
+        0.0..=10.0,
+        0.5,
+        "%",
+    );
+    changed |= setting_slider(ui, theme, "Good at most", &mut good, 0.0..=15.0, 0.5, "%");
+    changed |= setting_slider(
+        ui,
+        theme,
+        "Inaccuracy at most",
+        &mut inaccuracy,
+        0.0..=25.0,
+        0.5,
+        "%",
+    );
+    changed |= setting_slider(
+        ui,
+        theme,
+        "Mistake at most",
+        &mut mistake,
+        0.0..=45.0,
+        0.5,
+        "%",
+    );
+    changed |= setting_slider(
+        ui,
+        theme,
+        "Miss from",
+        &mut miss,
+        50.0..=100.0,
+        1.0,
+        "% win",
+    );
+    changed |= setting_slider(
+        ui,
+        theme,
+        "Great needs a gap",
+        &mut great,
+        0.0..=30.0,
+        0.5,
+        "%",
+    );
 
-            changed |= setting_slider(
-                &mut cols[1],
-                theme,
-                "Arithmetic share",
-                &mut arith,
-                0.0..=100.0,
-                5.0,
-                "%",
-            );
-            cols[1].label(
-                RichText::new(format!(
-                    "Game accuracy blends {:.0}% arithmetic with {:.0}% harmonic.",
-                    arith,
-                    100.0 - arith
-                ))
-                .font(fonts::mono(9.5))
+    ui.add_space(8.0);
+    widgets::divider(ui, theme);
+    ui.add_space(8.0);
+    widgets::section_label(ui, theme, "Accuracy");
+    ui.add_space(4.0);
+    changed |= setting_slider(
+        ui,
+        theme,
+        "Arithmetic share",
+        &mut arith,
+        0.0..=100.0,
+        5.0,
+        "%",
+    );
+    ui.label(
+        RichText::new(format!(
+            "Game accuracy blends {:.0}% arithmetic with {:.0}% harmonic.",
+            arith,
+            100.0 - arith
+        ))
+        .font(fonts::mono(9.5))
+        .color(theme.text_dim.c()),
+    );
+
+    ui.add_space(8.0);
+    widgets::divider(ui, theme);
+    ui.add_space(8.0);
+    widgets::section_label(ui, theme, "Engine");
+    ui.add_space(4.0);
+    changed |= setting_slider(ui, theme, "Engine lines", &mut multipv, 1.0..=5.0, 1.0, "");
+    let mut mode = usize::from(use_depth);
+    let budget_id = ui.scope_id().with("review-budget");
+    if widgets::segmented(
+        ui,
+        theme,
+        budget_id,
+        &["Time per move", "Depth per move"],
+        &mut mode,
+    ) {
+        use_depth = mode == 1;
+        changed = true;
+    }
+    ui.add_space(4.0);
+    if use_depth {
+        changed |= setting_slider(ui, theme, "Depth", &mut amount, 6.0..=30.0, 1.0, "");
+    } else {
+        changed |= setting_slider(
+            ui,
+            theme,
+            "Milliseconds",
+            &mut amount,
+            200.0..=3000.0,
+            100.0,
+            " ms",
+        );
+    }
+    // The exact budget and width a pass would record, so the identity stored
+    // with a review is never a surprise.
+    let budget_now = if use_depth {
+        SearchBudget::Depth(amount.round().clamp(6.0, 30.0) as u32)
+    } else {
+        SearchBudget::Movetime(amount.round().clamp(200.0, 3000.0) as u64)
+    };
+    ui.label(
+        RichText::new(format!(
+            "{} · {} line(s) per position",
+            budget_now.label(),
+            multipv.round().clamp(1.0, 5.0) as u32
+        ))
+        .font(fonts::mono(9.5))
+        .color(theme.text_dim.c()),
+    );
+
+    if let Some(error) = &screen.config_error {
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(format!("Not saved: {error}"))
+                .font(FontId::proportional(10.5))
+                .color(theme.bad.c()),
+        );
+    }
+    if screen.config_saved && screen.config_error.is_none() {
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new("saved for this profile")
+                .font(FontId::proportional(10.5))
                 .color(theme.text_dim.c()),
-            );
-            cols[1].add_space(4.0);
-            changed |= setting_slider(
-                &mut cols[1],
-                theme,
-                "Engine lines",
-                &mut multipv,
-                1.0..=5.0,
-                1.0,
-                "",
-            );
-            let mut mode = usize::from(use_depth);
-            let budget_id = cols[1].scope_id().with("review-budget");
-            if widgets::segmented(
-                &mut cols[1],
-                theme,
-                budget_id,
-                &["Time per move", "Depth per move"],
-                &mut mode,
-            ) {
-                use_depth = mode == 1;
-                changed = true;
-            }
-            cols[1].add_space(4.0);
-            if use_depth {
-                changed |= setting_slider(
-                    &mut cols[1],
-                    theme,
-                    "Depth",
-                    &mut amount,
-                    6.0..=30.0,
-                    1.0,
-                    "",
-                );
-            } else {
-                changed |= setting_slider(
-                    &mut cols[1],
-                    theme,
-                    "Milliseconds",
-                    &mut amount,
-                    200.0..=3000.0,
-                    100.0,
-                    " ms",
-                );
-            }
-            // The exact budget and width a pass would record, so the identity
-            // stored with a review is never a surprise.
-            let budget_now = if use_depth {
-                SearchBudget::Depth(amount.round().clamp(6.0, 30.0) as u32)
-            } else {
-                SearchBudget::Movetime(amount.round().clamp(200.0, 3000.0) as u64)
-            };
-            cols[1].label(
-                RichText::new(format!(
-                    "{} · {} line(s) per position",
-                    budget_now.label(),
-                    multipv.round().clamp(1.0, 5.0) as u32
-                ))
-                .font(fonts::mono(9.5))
-                .color(theme.text_dim.c()),
-            );
-        });
-        if let Some(error) = &screen.config_error {
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new(format!("Not saved: {error}"))
-                    .font(FontId::proportional(10.5))
-                    .color(theme.bad.c()),
-            );
-        }
-    });
+        );
+    }
 
     cfg.thresholds = Thresholds {
         excellent_max: excellent as f64 / 100.0,
@@ -3822,188 +3751,9 @@ fn settings_card(
             }
         }
     }
-    if changed || screen.config.is_none() || close {
+    if changed || screen.config.is_none() {
         screen.config = Some(cfg);
     }
-    if close {
-        screen.show_settings = false;
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Move detail: every number behind the badge
-// ---------------------------------------------------------------------------
-
-fn metric_row(ui: &mut egui::Ui, theme: &crate::theme::Theme, label: &str, value: &str) {
-    ui.horizontal(|ui| {
-        ui.label(
-            RichText::new(label)
-                .font(FontId::proportional(11.0))
-                .color(theme.text_dim.c()),
-        );
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(
-                RichText::new(value)
-                    .font(fonts::mono(11.0))
-                    .color(theme.text.c()),
-            );
-        });
-    });
-}
-
-fn detail_card(
-    ui: &mut egui::Ui,
-    theme: &crate::theme::Theme,
-    screen: &ReviewScreen,
-    focus: Option<usize>,
-    overlay_best: &mut bool,
-    retry_start: &mut Option<usize>,
-) {
-    let Some(view) = screen.view.as_ref() else {
-        return;
-    };
-    let index = focus.or_else(|| screen.ply.checked_sub(1));
-    let Some(mv) = index.and_then(|i| view.moves.get(i)) else {
-        return;
-    };
-    widgets::card(ui, theme, 12.0, |ui| {
-        ui.horizontal(|ui| {
-            widgets::section_label(ui, theme, "Move detail");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    RichText::new(format!("{} {}", mv.move_label(), mv.san))
-                        .font(fonts::mono(12.0))
-                        .color(theme.text.c()),
-                );
-                let chip_colour = mv
-                    .class
-                    .map(crate::ui::badges::colour)
-                    .unwrap_or(theme.text_dim.c());
-                widgets::chip(ui, theme, mv.class_label(), chip_colour);
-            });
-        });
-        ui.add_space(4.0);
-        if let Some(loss) = mv.win_loss {
-            metric_row(
-                ui,
-                theme,
-                "Expected score lost",
-                &format!("{:.1}%", loss * 100.0),
-            );
-        }
-        if let Some(accuracy) = mv.accuracy {
-            metric_row(ui, theme, "Move accuracy", &format!("{accuracy:.1}"));
-        }
-        let cfg = &view.accuracy_config;
-        metric_row(
-            ui,
-            theme,
-            "Accuracy formula",
-            &format!(
-                "{:.4}·e^(−{:.5}·loss) − {:.4}",
-                cfg.scale, cfg.decay, cfg.offset
-            ),
-        );
-        metric_row(
-            ui,
-            theme,
-            "Game blend",
-            &format!(
-                "{:.0}% arithmetic · {:.0}% harmonic",
-                cfg.arithmetic_weight * 100.0,
-                cfg.harmonic_weight * 100.0
-            ),
-        );
-        if let Some(cp) = mv.cp_before {
-            let side = if mv.is_white() { "White" } else { "Black" };
-            metric_row(
-                ui,
-                theme,
-                &format!("{side} centipawns before"),
-                &format!("{cp:+}"),
-            );
-        }
-        if let Some(cp) = mv.cp_after {
-            metric_row(ui, theme, "Centipawns after (new side)", &format!("{cp:+}"));
-        }
-        if let Some(cp) = mv.white_cp_after() {
-            let share = review::expectation(cp);
-            metric_row(
-                ui,
-                theme,
-                "Win probability after",
-                &format!("{:.0}% White", share * 100.0),
-            );
-        }
-        if let Some(best) = &mv.best_san {
-            let uci = mv.best_uci.as_deref().unwrap_or("");
-            metric_row(ui, theme, "Engine preferred", &format!("{best} ({uci})"));
-        }
-        metric_row(ui, theme, "Engine", &view.engine_label);
-        if !view.settings_hash.is_empty() {
-            metric_row(ui, theme, "Pass identity", &view.settings_hash);
-        }
-        if let Some(nnue) = &view.nnue {
-            metric_row(ui, theme, "Network", nnue);
-        }
-        if let Some(depth) = view.depth {
-            metric_row(ui, theme, "Search depth (floor)", &depth.to_string());
-        }
-        ui.add_space(4.0);
-        widgets::divider(ui, theme);
-        ui.add_space(4.0);
-        let t = &view.thresholds;
-        widgets::section_label(ui, theme, "Thresholds in force");
-        ui.label(
-            RichText::new(format!(
-                "excellent ≤ {:.0}% · good ≤ {:.0}% · inaccuracy ≤ {:.0}% · mistake ≤ {:.0}% · miss from {:.0}% win · great needs a {:.0}% gap",
-                t.excellent_max * 100.0,
-                t.good_max * 100.0,
-                t.inaccuracy_max * 100.0,
-                t.mistake_max * 100.0,
-                t.miss_winning_at * 100.0,
-                t.great_gap * 100.0,
-            ))
-            .font(fonts::mono(9.5))
-            .color(theme.text_dim.c()),
-        );
-        if !mv.comment.is_empty() {
-            ui.add_space(6.0);
-            ui.label(
-                RichText::new(&mv.comment)
-                    .font(FontId::proportional(11.5))
-                    .color(theme.text.c()),
-            );
-        }
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            let label = if *overlay_best {
-                "Hide best move"
-            } else {
-                "Show best move"
-            };
-            if widgets::button(ui, theme, label, widgets::ButtonKind::Ghost).clicked() {
-                *overlay_best = !*overlay_best;
-            }
-            if mv.class.is_some_and(Classification::is_problem)
-                && widgets::button(ui, theme, "Retry this move", widgets::ButtonKind::Secondary)
-                    .clicked()
-            {
-                *retry_start = Some(mv.ply);
-            }
-        });
-        if view.truncated > 0 {
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new(format!(
-                    "{} stored move row(s) could not be replayed and are not shown.",
-                    view.truncated
-                ))
-                .font(FontId::proportional(10.5))
-                .color(theme.text_dim.c()),
-            );
-        }
-    });
 }
 
 // ---------------------------------------------------------------------------
@@ -4023,7 +3773,6 @@ fn free_board(
     let total_w = ui.available_width();
     let rail_w = (total_w * 0.36).clamp(300.0, 470.0);
     let left_w = (total_w - rail_w - widgets::GAP).max(320.0);
-    let body_h = (ui.available_height() - 8.0).max(420.0);
     let window = ui.ctx().content_rect();
     let side = crate::theme::board_side(window.width(), window.height());
     let board_theme = app.board_theme();
