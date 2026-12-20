@@ -1319,11 +1319,10 @@ fn sync_request_for(app: &App, state: &AccountsUi, target: AccountTarget) -> Syn
     let mut request = SyncRequest::new(target);
     request.filters = state.filters.clone();
     request.format = state.format;
+    // Connected Lichess accounts keep their access token in the credential
+    // store; older profiles may still have a token in settings.
     request.token = app
-        .db
-        .get_setting(app.active_profile, TOKEN_KEY)
-        .ok()
-        .flatten()
+        .lichess_access_token(app.active_profile)
         .filter(|t| !t.trim().is_empty());
     if request.target.platform == Platform::ChessCom {
         // Chess.com's public API takes no token; sending one would be noise.
