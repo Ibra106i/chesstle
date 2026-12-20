@@ -48,6 +48,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         "Keyboard",
         "About & legal",
         "Endgames",
+        "Data",
     ];
     if widgets::segmented(
         ui,
@@ -69,6 +70,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         5 => keyboard(ui, &theme, app.locale),
         6 => about(app, ui),
         7 => endgames(app, ui),
+        8 => data_tab(app, ui),
         _ => about(app, ui),
     }
 }
@@ -338,6 +340,220 @@ fn endgames(app: &mut App, ui: &mut egui::Ui) {
         sy.start_verify(app);
     }
     app.syzygy = sy;
+}
+
+/// Data tab: local storage location, backups, profile export/import and
+/// deleting the active profile's local data.
+fn data_tab(app: &mut App, ui: &mut egui::Ui) {
+    let theme = app.theme().clone();
+    let profile = app.active_profile().cloned();
+    let memory = app.db_path == std::path::Path::new(":memory:");
+    let dir = if memory {
+        crate::app::data_dir()
+    } else {
+        app.db_path
+            .parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(crate::app::data_dir)
+    };
+    let busy = app.data.job.is_some();
+    let busy_label = app.data.busy;
+    let message = app.data.message.clone();
+    let error = app.data.error.clone();
+    let backups = if memory {
+        Vec::new()
+    } else {
+        crate::data::safety::list_backups(&app.db_path)
+    };
+
+    widgets::card(ui, &theme, 20.0, |ui| {
+        widgets::section_label(ui, &theme, "Local data");
+        ui.add_space(8.0);
+        ui.label(
+            RichText::new("Data folder")
+                .font(FontId::proportional(12.0))
+                .color(theme.text_dim.c()),
+        );
+        ui.add_space(2.0);
+        ui.add(
+            egui::Label::new(
+                RichText::new(dir.display().to_string())
+                    .font(fonts::mono(11.0))
+                    .color(theme.text.c()),
+            )
+            .selectable(true),
+        );
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new(
+                "Games, reviews, settings and automatic backups are stored in this per-user folder, never in the install directory. Nothing is sent anywhere during play.",
+            )
+            .font(FontId::proportional(11.0))
+            .color(theme.text_dim.c()),
+        );
+        ui.add_space(10.0);
+        if widgets::button(ui, &theme, "Open folder", ButtonKind::Secondary).clicked()
+            && let Err(e) = crate::data::safety::open_folder(&dir)
+        {
+            app.toast(format!("Could not open the data folder: {e}"), true);
+        }
+        ui.add_space(12.0);
+        widgets::divider(ui, &theme);
+        ui.add_space(12.0);
+        ui.label(
+            RichText::new(format!(
+                "Automatic backups: {} kept (one per day and before every schema update).",
+                backups.len()
+            ))
+            .font(FontId::proportional(11.0))
+            .color(theme.text_dim.c()),
+        );
+    });
+
+    ui.add_space(widgets::GAP);
+
+    widgets::card(ui, &theme, 20.0, |ui| {
+        widgets::section_label(ui, &theme, "Profile backup");
+        ui.add_space(6.0);
+        let ulabel = profile
+            .as_ref()
+            .map(|p| p.name.clone())
+            .unwrap_or_else(|| "Profile".into());
+        ui.label(
+            RichText::new(format!(
+                "Export “{ulabel}” to a single file (PGN games plus settings JSON) or import a previously exported profile as a new local profile. Account tokens are never included in an export."
+            ))
+            .font(FontId::proportional(11.5))
+            .color(theme.text_dim.c()),
+        );
+        ui.add_space(10.0);
+        ui.add_enabled_ui(!busy, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                if widgets::button(ui, &theme, "Export profile", ButtonKind::Secondary).clicked()
+                    && let Some(p) = profile.as_ref()
+                {
+                    let slug: String = p
+                        .name
+                        .chars()
+                        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+                        .collect();
+                    let slug = slug.trim_matches('-').to_string();
+                    let default_name = format!(
+                        "{}-chesstle.json",
+                        if slug.is_empty() { "profile" } else { &slug }
+                    );
+                    if let Some(path) = rfd::FileDialog::new()
+                        .set_title("Export profile")
+                        .set_file_name(default_name)
+                        .add_filter("Chesstle profile", &["json"])
+                        .save_file()
+                    {
+                        app.export_profile(path, ui.ctx());
+                    }
+                }
+                if widgets::button(ui, &theme, "Import profile", ButtonKind::Secondary).clicked()
+                    && let Some(path) = rfd::FileDialog::new()
+                        .set_title("Import profile")
+                        .add_filter("Chesstle profile", &["json"])
+                        .pick_file()
+                {
+                    app.import_profile(path, ui.ctx());
+                }
+            });
+        });
+        if let Some(label) = busy_label {
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new(label)
+                    .font(FontId::proportional(11.0))
+                    .color(theme.text_dim.c()),
+            );
+        }
+        if let Some(msg) = message {
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new(msg)
+                    .font(FontId::proportional(11.5))
+                    .color(theme.text.c()),
+            );
+        }
+        if let Some(err) = error {
+            ui.add_space(8.0);
+            egui::Frame::NONE
+                .fill(egui::Color32::TRANSPARENT)
+                .stroke(egui::Stroke::new(1.0, theme.border.c()))
+                .corner_radius(egui::CornerRadius::same(8))
+                .inner_margin(egui::Margin::symmetric(12, 9))
+                .show(ui, |ui| {
+                    ui.label(
+                        RichText::new(err)
+                            .font(FontId::proportional(11.5))
+                            .color(theme.text.c()),
+                    );
+                });
+        }
+    });
+
+    ui.add_space(widgets::GAP);
+
+    widgets::card(ui, &theme, 20.0, |ui| {
+        widgets::section_label(ui, &theme, "Delete local data");
+        ui.add_space(6.0);
+        let Some(p) = profile.clone() else {
+            ui.label(
+                RichText::new("No profile is selected.")
+                    .font(FontId::proportional(11.5))
+                    .color(theme.text_dim.c()),
+            );
+            return;
+        };
+        ui.label(
+            RichText::new(format!(
+                "Deletes the active profile “{}” and all of its games, reviews and settings on this computer. Other local profiles are not touched. Account tokens for this profile are removed from the credential store; deleting your online account is a separate action in Settings > Account.",
+                p.name
+            ))
+            .font(FontId::proportional(11.5))
+            .color(theme.text_dim.c()),
+        );
+        ui.add_space(10.0);
+        if !app.data.delete_prompt {
+            if widgets::button(ui, &theme, "Delete all local data", ButtonKind::Danger).clicked() {
+                app.data.delete_prompt = true;
+                app.data.delete_text.clear();
+            }
+        } else {
+            ui.label(
+                RichText::new("Type DELETE to confirm.")
+                    .font(FontId::proportional(11.5))
+                    .color(theme.text.c()),
+            );
+            ui.add_space(6.0);
+            let mut text = app.data.delete_text.clone();
+            let resp = ui.add(
+                egui::TextEdit::singleline(&mut text)
+                    .desired_width(180.0)
+                    .hint_text("DELETE"),
+            );
+            if resp.changed() {
+                app.data.delete_text = text;
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let confirmed = app.data.delete_text.trim() == "DELETE";
+                ui.add_enabled_ui(confirmed, |ui| {
+                    if widgets::button(ui, &theme, "Delete all local data", ButtonKind::Danger)
+                        .clicked()
+                    {
+                        app.delete_active_profile(ui.ctx());
+                    }
+                });
+                if widgets::button(ui, &theme, "Cancel", ButtonKind::Ghost).clicked() {
+                    app.data.delete_prompt = false;
+                    app.data.delete_text.clear();
+                }
+            });
+        }
+    });
 }
 
 /// About tab: app identity, Terms of Use and Privacy summaries. The full

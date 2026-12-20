@@ -26,6 +26,11 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     app.theme()
         .paint_background(ui.ctx(), ui.painter(), ui.max_rect());
 
+    if app.recovery.issue.is_some() {
+        crate::ui::screens::recovery::draw(app, ui);
+        return;
+    }
+
     if app.active_profile().is_none() {
         crate::ui::screens::welcome::draw(app, ui);
         return;

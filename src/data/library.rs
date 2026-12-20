@@ -1426,6 +1426,9 @@ mod tests {
                  ALTER TABLE pathway_nodes DROP COLUMN sort_order;
                  ALTER TABLE player_profile DROP COLUMN reviewed_games;
                  ALTER TABLE player_profile DROP COLUMN recompute_count;
+                 DROP INDEX idx_profiles_uuid;
+                 ALTER TABLE profiles DROP COLUMN linked_account_id;
+                 ALTER TABLE profiles DROP COLUMN uuid;
                  PRAGMA user_version = 4;",
             )
             .unwrap();

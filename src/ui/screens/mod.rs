@@ -14,6 +14,7 @@ pub mod live_game;
 pub mod pathway;
 pub mod puzzles;
 pub mod queue;
+pub mod recovery;
 pub mod settings;
 pub mod training;
 pub mod vision;

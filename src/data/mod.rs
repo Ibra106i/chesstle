@@ -26,6 +26,7 @@ pub mod ladder;
 pub mod library;
 pub mod mistakes;
 pub mod ratings;
+pub mod safety;
 pub mod today;
 pub mod vision;
 
@@ -289,6 +290,8 @@ pub struct Db {
     /// frame. Cleared whenever any connection commits a mutating statement.
     query_cache: RefCell<HashMap<CacheKey, Box<dyn std::any::Any>>>,
     cache_generation: Cell<u64>,
+    /// Path used for automatic backups; `None` for in-memory databases.
+    migration_backup_path: Option<std::path::PathBuf>,
 }
 
 /// A player profile. The identity that owns games, training and settings.
@@ -338,13 +341,14 @@ impl Db {
             conn,
             query_cache: RefCell::new(HashMap::new()),
             cache_generation: Cell::new(mutation_generation()),
+            migration_backup_path: Some(path.to_path_buf()),
         };
         db.migrate(fresh_file)?;
         Ok(db)
     }
 
-    /// Test harness only: a migrated in-memory database with the same schema.
-    #[cfg(test)]
+    /// A migrated in-memory database with the same schema. Used by tests and
+    /// as the safe placeholder while a corrupted database is being restored.
     pub fn open_in_memory() -> Result<Self> {
         let mut conn = Connection::open_in_memory()?;
         Self::configure(&conn)?;
@@ -353,6 +357,7 @@ impl Db {
             conn,
             query_cache: RefCell::new(HashMap::new()),
             cache_generation: Cell::new(mutation_generation()),
+            migration_backup_path: None,
         };
         db.migrate(false)?;
         Ok(db)
@@ -456,6 +461,14 @@ impl Db {
         if version >= SCHEMA_VERSION {
             return Ok(());
         }
+        // Back up existing user data before any schema change. A brand-new
+        // file has nothing to protect. The backup failure aborts migration.
+        if version > 0
+            && !fresh_file
+            && let Some(path) = self.migration_backup_path.clone()
+        {
+            safety::backup_before_migration(&self.conn, &path)?;
+        }
         let tx = self.conn.transaction()?;
         if version < 1 {
             tx.execute_batch(V1)?;
@@ -513,13 +526,10 @@ impl Db {
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         // Backfill stable public ids for every profile that lacks one.
         let missing: Vec<i64> = {
-            let mut stmt = tx.prepare(
-                "SELECT id FROM profiles WHERE uuid IS NULL OR uuid = '' ORDER BY id",
-            )?;
-            let rows = stmt
-                .query_map([], |r| r.get::<_, i64>(0))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            rows
+            let mut stmt =
+                tx.prepare("SELECT id FROM profiles WHERE uuid IS NULL OR uuid = '' ORDER BY id")?;
+            stmt.query_map([], |r| r.get::<_, i64>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?
         };
         for id in missing {
             let uuid = uuid::Uuid::new_v4().to_string();
@@ -555,13 +565,6 @@ impl Db {
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
-    }
-
-    pub fn profile_by_uuid(&self, uuid: &str) -> Result<Option<Profile>> {
-        Ok(self
-            .profiles()?
-            .into_iter()
-            .find(|p| p.uuid == uuid))
     }
 
     pub fn profile_by_linked_account(&self, subject: &str) -> Result<Option<Profile>> {

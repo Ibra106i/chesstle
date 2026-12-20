@@ -4,71 +4,130 @@ Status: draft for owner and legal review.
 
 ## Summary
 
-Chesstle is a local desktop application. It has no user accounts with the
-developer, no telemetry, no analytics, no advertising and no crash reporting.
-Nothing is uploaded to the developer or to a third party.
+Chesstle is a local-first desktop application. You can play, review and train
+without an account. There is no telemetry, no analytics, no advertising and no
+crash reporting. Account sign-in with Clerk and Lichess login are optional and
+only run when you start them.
 
-## What is stored on your machine
+## Profiles and what is stored on your machine
 
 Chesstle keeps its data in a single SQLite database named
 `chess-trainer.sqlite` in the operating system's per-user application data
-directory (the exact path is shown in Settings > Account > Storage). That
-database holds:
+directory (shown in Settings > Data, with an Open folder action). Nothing is
+stored in the install directory. The database holds:
 
-- profile names, avatars and per-profile settings;
-- linked Chess.com and Lichess usernames and the imported game archives;
-- games, reviews, move classifications, bots, bot games, puzzles, courses,
-  repertoires and calibration results you create;
-- themes, keyboard preferences, board and piece choices, and the optional
-  Lichess token described below.
+- one or more local profiles, each with a stable id, display name, creation
+  time and an optional linked account id; the active profile is remembered in
+  an `active-profile` marker file beside the database;
+- per-profile games, reviews, move classifications, ratings, bots, bot games,
+  puzzles, courses, repertoires, calibration results and settings;
+- linked Chess.com and Lichess usernames and imported game archives;
+- non-secret account metadata (Clerk email, display name, subject id, token
+  expiry, Lichess username). Tokens are never stored in the database.
 
 Temporary WAV files for move and alert sounds are written to the operating
 system temporary directory and are regenerated from code when needed. The app
-also writes files only when you explicitly export a PGN, JSON or course file,
-choose a folder for a custom piece set, or save a theme or bot file; those
-files stay wherever you save them.
+also writes files only when you explicitly export a profile, PGN, JSON or
+course file, save a theme or bot file, or restore a backup; those files stay
+where you save them.
 
-## Network access
+## First run and profiles
 
-The only network code in Chesstle is the importer transport in
-`src/import/http.rs`. Requests are made only after you link an account and start
-a sync, and they go only to:
+On first launch the welcome screen offers **Continue as guest** (a local
+profile with a display name you choose, no account) or **Sign in or create
+account** (optional Clerk sign-in). Existing profiles can be continued or
+removed from the welcome screen. Each profile's data is isolated; deleting the
+active profile removes only that profile's rows and tokens.
 
-- `https://api.chess.com/pub` for Chess.com public archives;
-- `https://lichess.org` for Lichess exports and account information.
+## Backups and exports
+
+Before every schema migration, and once per day while the app is used,
+Chesstle writes a copy of the database to the `backups` folder inside the app
+data directory. The newest seven automatic backups are kept. Startup runs an
+integrity check; if the database is damaged or cannot be opened, the recovery
+overlay offers to restore the newest backup or to continue without restoring
+where possible.
+
+**Export profile** in Settings > Data writes one JSON file containing the
+profile's games as PGN and its settings. Account tokens and `account.*`
+metadata are excluded from exports. **Import profile** creates a new local
+profile from such a file without touching existing profiles.
+
+## Network access and outbound calls
+
+Games and training work offline. Chesstle does not fetch updates, load remote
+fonts, call home or send usage data at launch. There are no third-party
+analytics or advertising SDKs. Network requests happen only when you take an
+explicit action, and they are:
+
+- `https://api.chess.com/pub` — public Chess.com archives when you start a
+  Chess.com sync.
+- `https://lichess.org` — Lichess game exports and account lookup when you
+  start a Lichess sync, and the Lichess OAuth endpoints below when you connect.
+- Lichess OAuth: `https://lichess.org/oauth` (authorize in your system
+  browser), `https://lichess.org/api/token` (code exchange, POST, and token
+  revocation, DELETE) and `https://lichess.org/api/account` (username lookup).
+- Clerk OAuth (only when built with `CLERK_FRONTEND_API` and
+  `CLERK_OAUTH_CLIENT_ID` and you choose sign-in): discovery at
+  `https://<frontend>/.well-known/openid-configuration`, authorize at
+  `/oauth/authorize`, token at `/oauth/token`, revoke at `/oauth/token/revoke`,
+  userinfo at `/oauth/userinfo` and JWKS at `/.well-known/jwks.json` under the
+  Clerk frontend API host.
+- `https://api.github.com/repos/official-stockfish/Stockfish/releases/latest`
+  and the official release asset URL — only when you press Check for updates.
+- `https://tablebase.lichess.ovh` — only when you ask for Syzygy tablebase
+  lookups.
 
 Each request carries a descriptive `User-Agent` header identifying Chesstle and
-its version. Chesstle does not fetch updates, load remote fonts, call home or
-send usage data. There are no third-party analytics or advertising SDKs.
+its version, and HTTPS certificate validation is enabled. No email address,
+token or authorization code is written to logs.
 
-## Lichess API token
+## Clerk account (optional)
 
-A Lichess personal API token is optional and raises import rate limits. When
-you save one, it is stored in the local profile settings table of the same
-SQLite database, in plain text, and is not encrypted by Chesstle. It is never
-written to logs or sync records. The only place it is sent is the
-`Authorization: Bearer ...` header on requests to `https://lichess.org`. You can
-clear it with the **Clear** action on the Accounts screen or by deleting the
-profile; deleting the database file removes it too.
+Clerk sign-in uses OpenID Connect with authorization code flow and PKCE (S256),
+a random state and nonce, and the system browser. The callback is a local
+loopback listener on `127.0.0.1` ports 47821 to 47823, one request accepted,
+state validated, then the listener closes. The ID token is verified against
+the provider's JWKS (issuer, audience, expiry, nonce). Signing in links the
+local profile to the account subject id or offers to create a new profile; it
+does not upload games or other local data, and there is no developer server.
+
+## Lichess login (optional)
+
+Lichess login uses OAuth with PKCE (S256) and the same loopback listener. The
+minimal scope is requested; the access token (about one year, no refresh) is
+used only for the existing Lichess import and account lookup. **Disconnect**
+deletes the token locally and asks Lichess to revoke it.
+
+## Credential storage
+
+Clerk and Lichess tokens are kept in the operating system credential store
+(Keyring on Windows, Secret Service on Linux). If no credential store is
+available, Chesstle falls back to JSON files under `credentials/` in the app
+data directory with owner-only permissions and shows a one-time notice. Tokens
+are never stored in SQLite, never logged, and sent only to the service that
+issued them. Signing out removes Clerk tokens (and revokes them when the
+provider exposes a revocation endpoint); Disconnect removes Lichess tokens.
+When an online token expires, Chesstle keeps working with the local profile
+and asks you to sign in again.
 
 ## Diagnostics
 
 Diagnostic tracing output goes to the process console (standard output) at the
 log level selected by `RUST_LOG`. The app does not create a log file, attach
-the output to a review or import, or send it anywhere. If you launch the app
-from a terminal or your shell redirects output, your own environment controls
-where that text goes.
+the output to a review or import, or send it anywhere.
 
 ## Deleting your data
 
-- Deleting a profile in the profile switcher removes that profile and, through
-  database cascades, its games, reviews, settings, themes, puzzles, courses and
-  linked accounts. The last remaining profile cannot be deleted.
+- On the welcome screen, **Remove profile** deletes a local profile (with a
+  confirmation) and its games, reviews, settings and tokens.
+- In Settings > Data, **Delete all local data** requires typing `DELETE` and
+  deletes the active profile and its local data, including its stored tokens.
+  Other local profiles are not touched. Deleting your online Clerk account is
+  a separate action in Settings > Account, which opens Clerk's hosted page;
+  it does not delete local data.
 - To remove everything, close Chesstle and delete its application data
-  directory, including `chess-trainer.sqlite`. Exported files you saved
-  elsewhere are not touched.
-- Clearing a Lichess token in Accounts removes it from the profile settings
-  immediately.
+  directory, including `chess-trainer.sqlite` and the `backups` folder.
 
 ## Screenshot and performance harness
 

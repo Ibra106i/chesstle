@@ -21,6 +21,7 @@ use crate::ui::screens::catalog::CatalogUi;
 use crate::ui::screens::live_game::{GameMode, LiveGameState, LiveStart};
 
 pub mod auth;
+pub mod data;
 pub mod events;
 pub mod shell;
 pub mod shot;
@@ -438,6 +439,10 @@ pub struct App {
     pub welcome: crate::ui::screens::welcome::WelcomeUi,
     /// Optional account sign-in state.
     pub auth: crate::auth::AuthState,
+    /// Startup database recovery overlay.
+    pub recovery: crate::ui::screens::recovery::RecoveryUi,
+    /// Settings > Data state (export, import, delete confirmation).
+    pub data: crate::app::data::DataUi,
 
     pub route: Route,
     /// Interface locale: British or American English spelling.
@@ -610,8 +615,9 @@ impl App {
         crate::assets::icons::prewarm(egui_ctx);
         let db_path = data_dir().join("chess-trainer.sqlite");
         info!("database at {}", db_path.display());
-        let mut db = Db::open(&db_path)?;
-        if std::env::var_os("CT_SHOT_DIR").is_some()
+        let (mut db, recovery) = crate::app::data::open_startup_db(&db_path)?;
+        if recovery.issue.is_none()
+            && std::env::var_os("CT_SHOT_DIR").is_some()
             && let Err(e) = crate::data::prepare_harness(&mut db)
         {
             warn!("could not prepare screenshot profile: {e}");
@@ -658,6 +664,8 @@ impl App {
             delete_confirm: None,
             welcome: crate::ui::screens::welcome::WelcomeUi::default(),
             auth: crate::auth::AuthState::default(),
+            recovery,
+            data: crate::app::data::DataUi::default(),
             route,
             locale,
             theme,
@@ -2034,6 +2042,8 @@ impl App {
         self.pump_queue();
         crate::ui::screens::queue::pump(self);
         self.pump_settings_job();
+        self.pump_recovery(&ctx);
+        self.pump_data_jobs(&ctx);
         self.pump_setup_job();
         self.pump_profile_job(&ctx);
         self.pump_auth(&ctx);
@@ -2456,6 +2466,8 @@ pub(crate) mod test_support {
             delete_confirm: None,
             welcome: crate::ui::screens::welcome::WelcomeUi::default(),
             auth: crate::auth::AuthState::default(),
+            recovery: crate::ui::screens::recovery::RecoveryUi::default(),
+            data: crate::app::data::DataUi::default(),
             route: Route::Home,
             locale: crate::locale::Locale::default(),
             theme: Theme::mono(),
