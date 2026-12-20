@@ -443,6 +443,8 @@ pub struct App {
     pub recovery: crate::ui::screens::recovery::RecoveryUi,
     /// Settings > Data state (export, import, delete confirmation).
     pub data: crate::app::data::DataUi,
+    /// Install-level release state: privacy choices, crash report, update check.
+    pub release: crate::legal::ReleaseState,
 
     pub route: Route,
     /// Interface locale: British or American English spelling.
@@ -594,7 +596,7 @@ pub struct App {
     pub key_repeat: crate::shortcuts::RepeatState,
     /// Wheel delta accumulated while the pointer is over the active board.
     pub wheel_accum: f32,
-    shot: Option<shot::Shotter>,
+    pub(crate) shot: Option<shot::Shotter>,
 }
 
 #[derive(Clone, Debug)]
@@ -613,6 +615,7 @@ impl App {
     /// eframe boot and the scripted performance harness.
     pub fn build(egui_ctx: &egui::Context) -> Result<Self> {
         crate::assets::icons::prewarm(egui_ctx);
+        crate::legal::credits::prewarm();
         let db_path = data_dir().join("chess-trainer.sqlite");
         info!("database at {}", db_path.display());
         let (mut db, recovery) = crate::app::data::open_startup_db(&db_path)?;
@@ -653,6 +656,24 @@ impl App {
         let (engine, engine_status) = start_engine(&perf, egui_ctx);
         let queue = crate::review::queue::QueueRunner::new(perf.low_end_mode, perf.depth_cap);
 
+        // Install-level release preferences and any crash report from the
+        // previous run live beside the database. Screenshot runs ignore both
+        // so captures stay deterministic.
+        let release_prefs_path = crate::legal::prefs::InstallPrefs::path_for(&db_path);
+        let release_prefs = release_prefs_path
+            .as_deref()
+            .map(crate::legal::prefs::InstallPrefs::load)
+            .unwrap_or_default();
+        let pending_crash = if std::env::var_os("CT_SHOT_DIR").is_some() {
+            None
+        } else {
+            crate::legal::crash::load_pending_crash(
+                &data_dir().join(crate::legal::crash::CRASH_FILE_NAME),
+            )
+        };
+        let release =
+            crate::legal::ReleaseState::new(release_prefs, release_prefs_path, pending_crash);
+
         let app = Self {
             db,
             profiles,
@@ -666,6 +687,7 @@ impl App {
             auth: crate::auth::AuthState::default(),
             recovery,
             data: crate::app::data::DataUi::default(),
+            release,
             route,
             locale,
             theme,
@@ -2052,6 +2074,7 @@ impl App {
         self.maybe_refresh_clerk(&ctx);
         self.poll_profile_recompute();
         self.poll_puzzle_import();
+        self.pump_release();
 
         // Developer screenshot pass: renders each route, saves it, then quits.
         if let Some(mut shotter) = self.shot.take() {
@@ -2452,6 +2475,7 @@ pub(crate) mod test_support {
 
     /// A headless app backed by an in-memory database and no engine threads.
     pub fn test_app() -> App {
+        crate::legal::credits::prewarm();
         let db = Db::open_in_memory().expect("in-memory db");
         let profile = db.create_profile("Tester", "Knight").unwrap_or(1);
         let profiles = db.profiles().unwrap_or_default();
@@ -2468,6 +2492,7 @@ pub(crate) mod test_support {
             auth: crate::auth::AuthState::default(),
             recovery: crate::ui::screens::recovery::RecoveryUi::default(),
             data: crate::app::data::DataUi::default(),
+            release: crate::legal::ReleaseState::for_tests(),
             route: Route::Home,
             locale: crate::locale::Locale::default(),
             theme: Theme::mono(),

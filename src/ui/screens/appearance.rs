@@ -385,6 +385,14 @@ fn credits(ui: &mut egui::Ui, theme: &Theme) {
                 .font(egui::FontId::proportional(11.5))
                 .color(theme.text_dim.c()),
             );
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(
+                    "Every bundled component, dependency licence and full GPLv3 text is listed in Settings > Credits.",
+                )
+                .font(egui::FontId::proportional(11.0))
+                .color(theme.text_dim.c()),
+            );
             ui.add_space(10.0);
             widgets::section_label(ui, theme, "Piece sets");
             for set in lichess::PIECES {

@@ -38,25 +38,55 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         .ok()
         .flatten()
         .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(0);
-    let labels = [
-        "General",
-        "Engine",
-        "Performance",
-        "Appearance",
-        "Account",
+        .unwrap_or(0)
+        .min(10);
+    if let Some(jump) = ui
+        .ctx()
+        .data_mut(|d| d.remove_temp::<usize>(egui::Id::unique("settings-tab-jump")))
+    {
+        tab = jump.min(10);
+        app.persist_setting(app.active_profile, "ui.settings_tab", tab.to_string());
+    }
+    // Two segmented rows keep every section readable at the minimum window
+    // width: row one holds indices 0-4, row two holds 5-10.
+    let row_one = ["General", "Engine", "Performance", "Appearance", "Account"];
+    let row_two = [
         "Keyboard",
         "About & legal",
         "Endgames",
         "Data",
+        "Privacy",
+        "Credits",
     ];
+    let mut changed = false;
+    let mut first = if tab < row_one.len() { tab } else { usize::MAX };
     if widgets::segmented(
         ui,
         &theme,
         egui::Id::unique("settings-tabs"),
-        &labels,
-        &mut tab,
+        &row_one,
+        &mut first,
     ) {
+        tab = first;
+        changed = true;
+    }
+    ui.add_space(6.0);
+    let mut second = if tab >= row_one.len() {
+        tab - row_one.len()
+    } else {
+        usize::MAX
+    };
+    if widgets::segmented(
+        ui,
+        &theme,
+        egui::Id::unique("settings-tabs-secondary"),
+        &row_two,
+        &mut second,
+    ) {
+        tab = second + row_one.len();
+        changed = true;
+    }
+    if changed {
         app.persist_setting(app.active_profile, "ui.settings_tab", tab.to_string());
     }
     ui.add_space(16.0);
@@ -68,10 +98,12 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         3 => appearance(app, ui),
         4 => account(app, ui),
         5 => keyboard(ui, &theme, app.locale),
-        6 => about(app, ui),
+        6 => crate::legal::ui::about_tab(app, ui),
         7 => endgames(app, ui),
         8 => data_tab(app, ui),
-        _ => about(app, ui),
+        9 => crate::legal::ui::privacy_tab(app, ui),
+        10 => crate::legal::ui::credits_tab(app, ui),
+        _ => crate::legal::ui::about_tab(app, ui),
     }
 }
 
@@ -552,84 +584,6 @@ fn data_tab(app: &mut App, ui: &mut egui::Ui) {
                     app.data.delete_text.clear();
                 }
             });
-        }
-    });
-}
-
-/// About tab: app identity, Terms of Use and Privacy summaries. The full
-/// drafts live in `docs/TERMS.md` and `docs/PRIVACY.md`.
-fn about(app: &mut App, ui: &mut egui::Ui) {
-    let theme = app.theme().clone();
-
-    widgets::card(ui, &theme, 20.0, |ui| {
-        widgets::section_label(ui, &theme, "About Chesstle");
-        ui.add_space(8.0);
-        ui.label(
-            RichText::new(crate::version::display())
-                .font(fonts::heading(16.0))
-                .color(theme.text.c()),
-        );
-        ui.add_space(4.0);
-        ui.label(
-            RichText::new(
-                "Local desktop chess trainer. Games, reviews and settings stay on this machine.",
-            )
-            .font(FontId::proportional(11.5))
-            .color(theme.text_dim.c()),
-        );
-        ui.add_space(6.0);
-        widgets::chip(ui, &theme, "GNU GPL v3.0", theme.text_dim.c());
-    });
-
-    ui.add_space(widgets::GAP);
-
-    let section_id = egui::Id::unique("about-section");
-    let mut section = ui
-        .ctx()
-        .data_mut(|d| *d.get_temp_mut_or_default::<usize>(section_id));
-    widgets::segmented(
-        ui,
-        &theme,
-        egui::Id::unique("about-tabs"),
-        &["Terms of Use", "Privacy"],
-        &mut section,
-    );
-    ui.ctx().data_mut(|d| d.insert_temp(section_id, section));
-    ui.add_space(widgets::GAP);
-
-    let (title, lines) = if section == 0 {
-        (
-            "Terms of Use",
-            &[
-                "Chesstle is free software under the GNU GPL v3.0. You may use, study, share and modify it under that licence.",
-                "Provided as is, without warranty. The authors are not liable for data loss or other damages to the extent the licence allows.",
-                "Stockfish, the bundled fonts and the chess pieces keep their own licences, listed in THIRD-PARTY.md.",
-                "Chess.com and Lichess are independent services. Chesstle is not affiliated with or endorsed by either. You are responsible for using their interfaces within their terms.",
-                "This summary is a draft for legal review. The full text lives in docs/TERMS.md and the controlling licence is LICENSE.",
-            ][..],
-        )
-    } else {
-        (
-            "Privacy",
-            &[
-                "Chesstle stores your profiles, games, reviews, themes and settings in a local SQLite database on this machine. There is no telemetry, analytics, advertising or crash reporting.",
-                "Games work offline. Optional account sign-in with Clerk, optional Lichess login and the Chess.com/Lichess imports are the only network features, and nothing is fetched at launch.",
-                "Account tokens are kept in the system credential store (with an owner-only file fallback), never in the database, never logged, and sent only to the service that issued them. Signing out or disconnecting removes them.",
-                "Automatic backups are written to the backups folder in the app data directory and the last seven are kept. Export or import a profile from Settings > Data, or delete the active profile's local data there.",
-                "This summary is a draft for legal review. The full text lives in docs/PRIVACY.md.",
-            ][..],
-        )
-    };
-    widgets::card(ui, &theme, 20.0, |ui| {
-        widgets::section_label(ui, &theme, title);
-        ui.add_space(8.0);
-        for line in lines {
-            ui.label(
-                RichText::new(*line)
-                    .font(FontId::proportional(11.5))
-                    .color(theme.text_dim.c()),
-            );
-            ui.add_space(4.0);
         }
     });
 }

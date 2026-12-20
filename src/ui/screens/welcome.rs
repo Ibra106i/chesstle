@@ -73,6 +73,7 @@ pub fn read_doc(name: &str) -> Option<String> {
     candidates
         .into_iter()
         .find_map(|path| std::fs::read_to_string(path).ok())
+        .or_else(|| crate::legal::doc_for_file(name).map(|doc| doc.text()))
 }
 
 pub fn draw(app: &mut App, ui: &mut egui::Ui) {
@@ -105,35 +106,37 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
 
 fn shell_overlays(app: &mut App, ctx: &egui::Context) {
     // Toasts remain visible for profile-removal failures.
-    if app.toasts.is_empty() {
-        return;
+    if !app.toasts.is_empty() {
+        let theme = app.theme().clone();
+        let toasts = app.toasts.clone();
+        egui::Area::new(egui::Id::unique("welcome-toasts"))
+            .anchor(Align2::RIGHT_TOP, vec2(-20.0, 20.0))
+            .order(egui::Order::Tooltip)
+            .show(ctx, |ui| {
+                for (msg, _, error) in toasts.iter().rev().take(4) {
+                    let colour = if *error {
+                        theme.bad.c()
+                    } else {
+                        theme.text.c()
+                    };
+                    egui::Frame::NONE
+                        .fill(theme.surface.c())
+                        .stroke(Stroke::new(1.0, colour.gamma_multiply(0.6)))
+                        .corner_radius(CornerRadius::same(8))
+                        .inner_margin(egui::Margin::symmetric(14, 9))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new(msg)
+                                    .font(FontId::proportional(12.5))
+                                    .color(colour),
+                            );
+                        });
+                }
+            });
     }
-    let theme = app.theme().clone();
-    let toasts = app.toasts.clone();
-    egui::Area::new(egui::Id::unique("welcome-toasts"))
-        .anchor(Align2::RIGHT_TOP, vec2(-20.0, 20.0))
-        .order(egui::Order::Tooltip)
-        .show(ctx, |ui| {
-            for (msg, _, error) in toasts.iter().rev().take(4) {
-                let colour = if *error {
-                    theme.bad.c()
-                } else {
-                    theme.text.c()
-                };
-                egui::Frame::NONE
-                    .fill(theme.surface.c())
-                    .stroke(Stroke::new(1.0, colour.gamma_multiply(0.6)))
-                    .corner_radius(CornerRadius::same(8))
-                    .inner_margin(egui::Margin::symmetric(14, 9))
-                    .show(ui, |ui| {
-                        ui.label(
-                            RichText::new(msg)
-                                .font(FontId::proportional(12.5))
-                                .color(colour),
-                        );
-                    });
-            }
-        });
+    // Crash reports from a previous run can be offered before any profile
+    // exists. The consent dialog stays hidden until a profile is active.
+    crate::legal::ui::draw_overlays(app, ctx);
 }
 
 fn error_box(ui: &mut egui::Ui, theme: &crate::theme::Theme, message: &str) {

@@ -76,6 +76,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         draw_game_setup(app, ui.ctx());
         draw_busy(app, ui.ctx());
         draw_toasts(app, ui.ctx());
+        crate::legal::ui::draw_overlays(app, ui.ctx());
         return;
     }
     let scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
@@ -103,6 +104,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     draw_game_setup(app, ui.ctx());
     draw_busy(app, ui.ctx());
     draw_toasts(app, ui.ctx());
+    crate::legal::ui::draw_overlays(app, ui.ctx());
 }
 
 fn draw_busy(app: &mut App, ctx: &egui::Context) {
@@ -734,7 +736,8 @@ fn draw_sidebar(app: &mut App, ui: &mut egui::Ui) {
         return;
     }
 
-    let total = total_more_entries();
+    let feedback_index = total_more_entries();
+    let total = feedback_index + 1;
     if more_open {
         if state.focus.is_none_or(|f| f >= total) {
             state.focus = if total > 0 { Some(0) } else { None };
@@ -756,12 +759,15 @@ fn draw_sidebar(app: &mut App, ui: &mut egui::Ui) {
     }
     let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
     let mut chosen: Option<Route> = None;
+    let mut feedback_requested = false;
     if more_open {
         let enter = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
-        if enter
-            && let Some(route) = state.focus.and_then(route_at)
-        {
-            chosen = Some(route);
+        if enter {
+            if state.focus == Some(feedback_index) {
+                feedback_requested = true;
+            } else if let Some(route) = state.focus.and_then(route_at) {
+                chosen = Some(route);
+            }
         }
     }
 
@@ -883,6 +889,32 @@ fn draw_sidebar(app: &mut App, ui: &mut egui::Ui) {
                                 ui.add_space((DRAWER_SECTION_GAP - DRAWER_ROW_GAP).max(0.0));
                             }
                         }
+                        ui.add_space((DRAWER_SECTION_GAP - DRAWER_ROW_GAP).max(0.0));
+                        let (header_rect, _) = ui.allocate_exact_size(
+                            vec2(ui.available_width(), DRAWER_HEADER_H),
+                            egui::Sense::hover(),
+                        );
+                        ui.painter().text(
+                            egui::pos2(
+                                header_rect.left() + DRAWER_ROW_PAD_X,
+                                header_rect.center().y,
+                            ),
+                            Align2::LEFT_CENTER,
+                            "SUPPORT",
+                            fonts::heading(10.0),
+                            theme.text_dim.c(),
+                        );
+                        let focused = focused_index == Some(feedback_index);
+                        if more_row(
+                            ui,
+                            &theme,
+                            "Send feedback",
+                            false,
+                            focused,
+                            scroll_focus && focused,
+                        ) {
+                            feedback_requested = true;
+                        }
                         ui.add_space(DRAWER_SCROLL_BOTTOM);
                     });
             });
@@ -903,6 +935,10 @@ fn draw_sidebar(app: &mut App, ui: &mut egui::Ui) {
         crate::perf::latency::reflect(crate::perf::latency::Kind::SidebarClick);
         close = true;
     }
+    if feedback_requested {
+        app.open_feedback_dialog();
+        close = true;
+    }
     if close {
         more_open = false;
         ctx.request_repaint();
@@ -918,6 +954,24 @@ fn more_item(
     ui: &mut egui::Ui,
     theme: &crate::theme::Theme,
     route: Route,
+    selected: bool,
+    focused: bool,
+    scroll_into_view: bool,
+) -> bool {
+    more_row(
+        ui,
+        theme,
+        route.title(),
+        selected,
+        focused,
+        scroll_into_view,
+    )
+}
+
+fn more_row(
+    ui: &mut egui::Ui,
+    theme: &crate::theme::Theme,
+    label: &str,
     selected: bool,
     focused: bool,
     scroll_into_view: bool,
@@ -951,7 +1005,7 @@ fn more_item(
     ui.painter().text(
         egui::pos2(rect.left() + DRAWER_ROW_PAD_X, rect.center().y),
         Align2::LEFT_CENTER,
-        route.title(),
+        label,
         FontId::proportional(12.0),
         if selected {
             theme.accent.c()

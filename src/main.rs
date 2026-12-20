@@ -9,6 +9,7 @@ mod engine;
 mod import;
 mod jobs;
 mod learn;
+mod legal;
 mod locale;
 mod perf;
 mod review;
@@ -51,6 +52,10 @@ fn main() -> eframe::Result<()> {
     if perf::harness::maybe_run() {
         return Ok(());
     }
+
+    // Record panics locally so the next launch can offer to send the report.
+    // Nothing is uploaded from the hook itself.
+    legal::crash::install_panic_hook();
 
     // The screenshot harness captures one viewport, so a taller window is how a
     // long column gets checked in one image. Ignored unless a shot run is on.
