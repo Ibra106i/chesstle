@@ -217,6 +217,44 @@ pub const APPEARANCE_DEFAULT_BOARD: &str = "mono";
 /// Piece set id that uses the bundled/imported artwork.
 pub const APPEARANCE_DEFAULT_PIECE: &str = "cburnett";
 
+/// Home dashboard layout metrics on the 8 px grid.
+pub const HOME_MAX_W: f32 = 1200.0;
+/// Play column and side column widths (percent of the content width).
+pub const HOME_PLAY_PCT: f32 = 28.0;
+pub const HOME_SIDE_PCT: f32 = 24.0;
+/// Gap between columns and between stacked cards.
+pub const HOME_CARD_GAP: f32 = 16.0;
+/// Square shared-board thumbnail on the Puzzles, Learn and Review cards.
+pub const HOME_THUMB: f32 = 112.0;
+pub const HOME_THUMB_GAP: f32 = 16.0;
+/// Rating sparkline height.
+pub const HOME_SPARK_H: f32 = 56.0;
+/// Recent games shown in the Game History table.
+pub const HOME_HISTORY_LIMIT: u32 = 10;
+/// Game History column widths (the Players column takes the remaining room).
+pub const HOME_HISTORY_RESULT_W: f32 = 88.0;
+pub const HOME_HISTORY_ACC_W: f32 = 128.0;
+pub const HOME_HISTORY_MOVES_W: f32 = 88.0;
+pub const HOME_HISTORY_DATE_W: f32 = 104.0;
+pub const HOME_HISTORY_COL_GAP: f32 = 16.0;
+pub const HOME_HISTORY_MIN_PLAYERS_W: f32 = 160.0;
+/// Weekday mark diameter and spacing in the Streak card.
+pub const HOME_STREAK_MARK: f32 = 24.0;
+pub const HOME_STREAK_MARK_GAP: f32 = 8.0;
+/// Header flame glyph size.
+pub const HOME_FLAME: f32 = 20.0;
+/// Full-width secondary row height in the Play card.
+pub const HOME_ROW_BUTTON_H: f32 = 40.0;
+/// Play card minute presets.
+pub const HOME_PLAY_MINUTES: [u32; 3] = [10, 20, 40];
+/// Home typography sizes.
+pub const HOME_NAME_SIZE: f32 = 24.0;
+pub const HOME_STREAK_SIZE: f32 = 16.0;
+pub const HOME_CARD_TITLE_SIZE: f32 = 16.0;
+pub const HOME_BODY_SIZE: f32 = 13.0;
+pub const HOME_SMALL_SIZE: f32 = 11.0;
+pub const HOME_TINY_SIZE: f32 = 10.0;
+
 /// Side panel width: 28% of the window clamped to 320–460 px.
 pub fn live_panel_width(window_w: f32) -> f32 {
     (window_w * LIVE_PANEL_PCT / 100.0).clamp(LIVE_PANEL_MIN, LIVE_PANEL_MAX)

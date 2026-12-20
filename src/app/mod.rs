@@ -298,6 +298,10 @@ pub struct GameSetup {
     pub bot: Option<crate::data::ladder::Bot>,
     pub colour: ColourChoice,
     pub control: usize,
+    /// A non-preset control loaded from settings (for example the Home
+    /// minute chips), used instead of the selected preset until the player
+    /// picks a preset.
+    pub custom_control: Option<TimeControl>,
     pub handicap_enabled: bool,
     pub handicap_side: shakmaty::Color,
     pub queen: bool,
@@ -325,10 +329,17 @@ impl GameSetup {
         let colour = get("game.colour")
             .and_then(|v| ColourChoice::from_key(&v))
             .unwrap_or(ColourChoice::White);
-        let control = get("game.control")
-            .and_then(|v| TimeControl::from_key(&v))
-            .map(|c| c.preset_index())
-            .unwrap_or(0);
+        let loaded_control = get("game.control").and_then(|v| TimeControl::from_key(&v));
+        let (control, custom_control) = match loaded_control {
+            Some(c) => match TimeControl::PRESETS
+                .iter()
+                .position(|(_, preset)| *preset == c)
+            {
+                Some(index) => (index, None),
+                None => (0, Some(c)),
+            },
+            None => (0, None),
+        };
         let handicap: Handicap = get("game.handicap")
             .and_then(|v| serde_json::from_str(&v).ok())
             .unwrap_or_default();
@@ -338,6 +349,7 @@ impl GameSetup {
             bot,
             colour,
             control,
+            custom_control,
             handicap_enabled: !handicap.is_none(),
             handicap_side: handicap.side.unwrap_or(shakmaty::Color::White),
             queen: handicap.queen,
@@ -353,9 +365,15 @@ impl GameSetup {
         if let Ok(json) = serde_json::to_string(&self.handicap()) {
             let _ = db.set_setting(profile, "game.handicap", &json);
         }
+        if let Some(bot) = &self.bot {
+            let _ = db.set_setting(profile, "game.last_bot", &bot.id.to_string());
+        }
     }
 
     pub fn control(&self) -> TimeControl {
+        if let Some(custom) = self.custom_control {
+            return custom;
+        }
         TimeControl::PRESETS
             .get(self.control)
             .map(|(_, c)| *c)

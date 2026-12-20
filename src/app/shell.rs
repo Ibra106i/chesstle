@@ -245,6 +245,7 @@ fn draw_game_setup(app: &mut App, ctx: &egui::Context) {
                     };
                     if widgets::button(ui, &theme, label, kind).clicked() {
                         setup.control = i;
+                        setup.custom_control = None;
                     }
                 }
             });

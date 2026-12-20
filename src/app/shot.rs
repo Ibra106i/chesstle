@@ -328,6 +328,7 @@ impl Shotter {
                 bot,
                 colour,
                 control: 2,
+                custom_control: None,
                 handicap_enabled: false,
                 handicap_side: shakmaty::Color::White,
                 queen: true,

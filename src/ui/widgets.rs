@@ -309,6 +309,58 @@ pub fn button_with_icon(
     response
 }
 
+/// Full-width button with an optional leading icon, used for dashboard action
+/// rows and primary calls to action. Content stays centred in the given width.
+#[allow(clippy::too_many_arguments)]
+pub fn wide_button(
+    ui: &mut Ui,
+    theme: &Theme,
+    icon: Option<&str>,
+    label: &str,
+    kind: ButtonKind,
+    width: f32,
+    height: f32,
+) -> Response {
+    let _span = tracing::trace_span!("button_frame").entered();
+    let font = fonts::heading(13.0);
+    let text_colour = button_text_colour(theme, kind);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font, text_colour);
+    let content_w = match icon {
+        Some(_) => BUTTON_ICON + BUTTON_ICON_GAP + galley.size().x,
+        None => galley.size().x,
+    };
+    let size = vec2(
+        width.max(content_w + BUTTON_PAD_X * 2.0),
+        height.max(galley.size().y + BUTTON_PAD_Y * 2.0),
+    );
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let cr = button_frame(ui, theme, rect, &response, kind);
+    let left = rect.center().x - content_w / 2.0;
+    if let Some(icon) = icon {
+        let icon_rect = egui::Rect::from_center_size(
+            egui::pos2(left + BUTTON_ICON / 2.0, rect.center().y),
+            vec2(BUTTON_ICON, BUTTON_ICON),
+        );
+        crate::assets::icons::paint(ui, icon, icon_rect, text_colour);
+    }
+    let text_left = if icon.is_some() {
+        left + BUTTON_ICON + BUTTON_ICON_GAP
+    } else {
+        left
+    };
+    ui.painter().galley(
+        egui::pos2(text_left, rect.center().y - galley.size().y / 2.0),
+        galley,
+        text_colour,
+    );
+    if response.has_focus() {
+        focus_outline(ui, theme, rect, cr.nw);
+    }
+    response
+}
+
 /// Square icon-only button. The accessible label is its hover tooltip.
 pub fn icon_button(
     ui: &mut Ui,

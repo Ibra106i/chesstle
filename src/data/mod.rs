@@ -18,6 +18,7 @@ pub mod calibration;
 pub mod catalog;
 pub mod courses;
 pub(crate) mod demo;
+pub mod home;
 pub mod openings;
 pub mod pathway;
 pub mod puzzles;
