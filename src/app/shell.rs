@@ -26,6 +26,11 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     app.theme()
         .paint_background(ui.ctx(), ui.painter(), ui.max_rect());
 
+    if app.active_profile().is_none() {
+        crate::ui::screens::welcome::draw(app, ui);
+        return;
+    }
+
     crate::shortcuts::handle(app, ui.ctx());
     draw_sidebar(app, ui);
     let drawer_progress = ui

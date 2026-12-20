@@ -619,6 +619,14 @@ impl Db {
         Ok(())
     }
 
+    /// Removes a profile and everything scoped to it, even when it is the last
+    /// local profile. Used by the first-run welcome screen's confirmed removal.
+    pub fn remove_profile(&self, id: i64) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM profiles WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
     /// Removes a profile and everything scoped to it. Callers must confirm with
     /// the user first; this is destructive.
     pub fn delete_profile(&self, id: i64) -> Result<()> {

@@ -2,6 +2,7 @@
 
 mod app;
 mod assets;
+mod auth;
 mod chess_core;
 mod data;
 mod engine;

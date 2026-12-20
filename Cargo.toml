@@ -43,6 +43,10 @@ zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 sha2 = "0.11.3"
 flate2 = "1.1"
 uuid = { version = "1.29", features = ["v4"] }
+base64 = "0.23"
+ring = "0.17"
+getrandom = "0.2"
+keyring = "4.2"
 
 [lints.cargo]
 # shakmaty-syzygy is part of the specified stack and is wired in with the

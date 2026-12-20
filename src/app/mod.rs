@@ -20,6 +20,7 @@ use crate::ui::screens::accounts::AccountsUi;
 use crate::ui::screens::catalog::CatalogUi;
 use crate::ui::screens::live_game::{GameMode, LiveGameState, LiveStart};
 
+pub mod auth;
 pub mod events;
 pub mod shell;
 pub mod shot;
@@ -259,6 +260,30 @@ pub fn data_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("data"))
 }
 
+/// File recording the selected profile UUID so the welcome screen is shown
+/// whenever no profile has been chosen yet.
+fn active_profile_path() -> PathBuf {
+    data_dir().join("active-profile")
+}
+
+fn read_active_profile(profiles: &[Profile]) -> i64 {
+    if profiles.is_empty() {
+        return 0;
+    }
+    if let Ok(uuid) = std::fs::read_to_string(active_profile_path()) {
+        let uuid = uuid.trim();
+        if let Some(p) = profiles.iter().find(|p| p.uuid == uuid) {
+            return p.id;
+        }
+    }
+    // Screenshot/capture harnesses drive existing screens; they still need a
+    // selected profile rather than the first-run welcome.
+    if std::env::var_os("CT_SHOT_DIR").is_some() || std::env::var_os("CT_CAPTURE").is_some() {
+        return profiles.first().map(|p| p.id).unwrap_or(0);
+    }
+    0
+}
+
 /// Everything the setup sheet needs to start a game, and the last choices
 /// made. Kept on the app so the sheet survives a route change and the same
 /// preferences are offered next time.
@@ -409,6 +434,10 @@ pub struct App {
     pub rename_buffer: String,
     pub rename_seeded: bool,
     pub delete_confirm: Option<i64>,
+    /// First-run welcome state.
+    pub welcome: crate::ui::screens::welcome::WelcomeUi,
+    /// Optional account sign-in state.
+    pub auth: crate::auth::AuthState,
 
     pub route: Route,
     /// Interface locale: British or American English spelling.
@@ -546,6 +575,8 @@ pub struct App {
     /// Pending profile switch/create/rename/delete work.
     pub profile_job: Option<crate::jobs::Job<Result<ProfileEvent, String>>>,
     pub profile_busy: bool,
+    /// Pending account link work (DB writes + credential store).
+    pub auth_link_job: Option<crate::jobs::Job<Result<crate::app::auth::LinkDone, String>>>,
 
     pub toasts: Vec<(String, std::time::Instant, bool)>,
     pub show_shortcuts: bool,
@@ -587,10 +618,7 @@ impl App {
         }
 
         let profiles = db.profiles()?;
-        let active_profile = profiles
-            .first()
-            .map(|p| p.id)
-            .unwrap_or_else(|| db.create_profile("Player", "Knight").unwrap_or(1));
+        let active_profile = read_active_profile(&profiles);
 
         let saved = db.get_setting(active_profile, "ui.route").ok().flatten();
         let route = saved
@@ -628,6 +656,8 @@ impl App {
             rename_buffer: String::new(),
             rename_seeded: false,
             delete_confirm: None,
+            welcome: crate::ui::screens::welcome::WelcomeUi::default(),
+            auth: crate::auth::AuthState::default(),
             route,
             locale,
             theme,
@@ -691,6 +721,7 @@ impl App {
             setup_loading: false,
             profile_job: None,
             profile_busy: false,
+            auth_link_job: None,
             toasts: Vec::new(),
             show_shortcuts: false,
             show_route_index: false,
@@ -704,11 +735,13 @@ impl App {
         // a row behind. Neither represents work still running: the sync is
         // closed as interrupted and the review row returns to pending, so the
         // queue offers the same game again rather than stranding it.
-        if let Err(e) = app.db.close_stale_sync_runs(active_profile) {
-            warn!("could not close interrupted sync runs: {e}");
-        }
-        if let Err(e) = app.db.reset_running_queue(active_profile) {
-            warn!("could not reset an interrupted review queue: {e}");
+        if active_profile != 0 {
+            if let Err(e) = app.db.close_stale_sync_runs(active_profile) {
+                warn!("could not close interrupted sync runs: {e}");
+            }
+            if let Err(e) = app.db.reset_running_queue(active_profile) {
+                warn!("could not reset an interrupted review queue: {e}");
+            }
         }
         app.theme.apply(egui_ctx);
         Ok(app)
@@ -778,6 +811,21 @@ impl App {
 
     pub fn active_profile(&self) -> Option<&Profile> {
         self.profiles.iter().find(|p| p.id == self.active_profile)
+    }
+
+    fn persist_active_profile(&self, id: i64) {
+        if self.db_path == std::path::Path::new(":memory:") {
+            return;
+        }
+        if let Some(profile) = self.profiles.iter().find(|p| p.id == id) {
+            let path = active_profile_path();
+            if let Some(dir) = path.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            if let Err(e) = std::fs::write(&path, &profile.uuid) {
+                warn!("could not persist active profile: {e}");
+            }
+        }
     }
 
     /// Stop the engine before a background install or rollback replaces the
@@ -1131,7 +1179,6 @@ impl App {
         use crate::review::pipeline::RunState;
         use crate::review::queue::{NextRequest, Phase, QueueAction};
         let _span = tracing::trace_span!("queue_pump").entered();
-
         // Apply a finished worker step first, even if the batch was paused
         // while the worker was busy. A stopped batch or old profile discards
         // the result via the epoch.
@@ -1562,6 +1609,9 @@ impl App {
         self.profile_menu_open = false;
         self.rename_seeded = false;
         self.delete_confirm = None;
+        self.persist_active_profile(id);
+        self.auth.expired_prompt = false;
+        self.auth.last_refresh_check = None;
         ctx.request_repaint();
     }
 
@@ -1614,12 +1664,20 @@ impl App {
     }
 
     pub fn create_profile(&mut self, ctx: &egui::Context) -> Result<()> {
-        if self.profile_busy {
-            return Ok(());
-        }
         let name = self.new_profile_name.trim().to_string();
         let fallback = format!("Player {}", self.profiles.len() + 1);
         let name = if name.is_empty() { fallback } else { name };
+        self.create_named_profile(&name, ctx)
+    }
+
+    /// Create and switch to a new local profile with an explicit name.
+    pub fn create_named_profile(&mut self, name: &str, ctx: &egui::Context) -> Result<()> {
+        if self.profile_busy {
+            return Ok(());
+        }
+        let name = name.trim().to_string();
+        anyhow::ensure!(!name.is_empty(), "Display name cannot be empty");
+        anyhow::ensure!(name.chars().count() <= 24, "Display name is too long");
         let mut job = self.db_job(move |db| {
             let id = db
                 .create_profile(&name, "Knight")
@@ -1978,6 +2036,10 @@ impl App {
         self.pump_settings_job();
         self.pump_setup_job();
         self.pump_profile_job(&ctx);
+        self.pump_auth(&ctx);
+        self.pump_auth_link(&ctx);
+        self.pump_clerk_refresh();
+        self.maybe_refresh_clerk(&ctx);
         self.poll_profile_recompute();
         self.poll_puzzle_import();
 
@@ -2043,11 +2105,13 @@ impl eframe::App for App {
                 warn!("could not write latency dump: {e}");
             }
         }
-        if let Err(e) = self.db.set_setting(
-            self.active_profile,
-            "profile.active",
-            &self.active_profile.to_string(),
-        ) {
+        if self.active_profile != 0
+            && let Err(e) = self.db.set_setting(
+                self.active_profile,
+                "profile.active",
+                &self.active_profile.to_string(),
+            )
+        {
             warn!("persist active profile on exit: {e}");
         }
         info!("shutting down");
@@ -2390,6 +2454,8 @@ pub(crate) mod test_support {
             rename_buffer: String::new(),
             rename_seeded: false,
             delete_confirm: None,
+            welcome: crate::ui::screens::welcome::WelcomeUi::default(),
+            auth: crate::auth::AuthState::default(),
             route: Route::Home,
             locale: crate::locale::Locale::default(),
             theme: Theme::mono(),
@@ -2453,6 +2519,7 @@ pub(crate) mod test_support {
             setup_loading: false,
             profile_job: None,
             profile_busy: false,
+            auth_link_job: None,
             toasts: Vec::new(),
             show_shortcuts: false,
             show_route_index: false,
