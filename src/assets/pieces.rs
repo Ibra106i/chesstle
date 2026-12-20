@@ -101,10 +101,6 @@ const FILES: [(Color, Role, &str, &str); 12] = [
 /// Rendered textures, keyed by piece and the pixel size they were rendered at.
 pub struct PieceArt {
     textures: HashMap<(u8, u8, u32), TextureHandle>,
-    /// Faint contrast halo rendered from each piece's alpha mask: dark for
-    /// white pieces, light for black pieces. Drawn behind a piece when it sits
-    /// on a similarly-toned square.
-    halos: HashMap<(u8, u8, u32), TextureHandle>,
     /// Sizes are rounded up to this grid so resizing the window does not
     /// rasterise a new texture for every intermediate pixel width.
     step: u32,
@@ -129,14 +125,9 @@ pub struct PieceArt {
     render_requested: Option<u32>,
 }
 
-/// One batch of rasterised piece bitmaps from the worker: generation, size,
-/// one image per (colour, role) slot, and the matching contrast halos.
-type RenderRx = Receiver<(
-    u64,
-    u32,
-    Vec<(u8, u8, ColorImage)>,
-    Vec<(u8, u8, ColorImage)>,
-)>;
+/// One batch of rasterised piece bitmaps from the worker: generation, size
+/// and one image per (colour, role) slot.
+type RenderRx = Receiver<(u64, u32, Vec<(u8, u8, ColorImage)>)>;
 
 /// How long the board size must stay unchanged before the next bucket is
 /// rasterised.
@@ -152,7 +143,6 @@ impl PieceArt {
     pub fn new() -> Self {
         Self {
             textures: HashMap::new(),
-            halos: HashMap::new(),
             step: 8,
             active_bucket: None,
             pending_bucket: None,
@@ -172,7 +162,6 @@ impl PieceArt {
         }
         self.sources = sources;
         self.textures.clear();
-        self.halos.clear();
         self.active_bucket = None;
         self.pending_bucket = None;
         self.render_rx = None;
@@ -192,7 +181,7 @@ impl PieceArt {
         let Some(rx) = self.render_rx.as_ref() else {
             return;
         };
-        let Ok((generation, bucket, images, halos)) = rx.try_recv() else {
+        let Ok((generation, bucket, images)) = rx.try_recv() else {
             return;
         };
         self.render_rx = None;
@@ -213,19 +202,6 @@ impl PieceArt {
                 TextureOptions::LINEAR,
             );
             self.textures.insert(key, handle);
-            uploaded = true;
-        }
-        for (colour, role, image) in halos {
-            let key = (colour, role, bucket);
-            if self.halos.contains_key(&key) {
-                continue;
-            }
-            let handle = ctx.load_texture(
-                format!("piece-halo-{colour}-{role}-{bucket}"),
-                image,
-                TextureOptions::LINEAR,
-            );
-            self.halos.insert(key, handle);
             uploaded = true;
         }
         if uploaded {
@@ -294,15 +270,12 @@ impl PieceArt {
             .name("ct-pieces".into())
             .spawn(move || {
                 let mut images = Vec::with_capacity(FILES.len());
-                let mut halos = Vec::with_capacity(FILES.len());
                 for (colour, role, _name, _svg) in FILES {
                     if let Some(image) = render(sources.as_ref(), colour, role, size) {
-                        let halo = halo_image(&image, colour == Color::White);
                         images.push((colour_index(colour), role_index(role), image));
-                        halos.push((colour_index(colour), role_index(role), halo));
                     }
                 }
-                let _ = tx.send((generation, size, images, halos));
+                let _ = tx.send((generation, size, images));
                 ctx.request_repaint();
             });
         if spawned.is_ok() {
@@ -336,31 +309,6 @@ impl PieceArt {
         let colour_i = colour_index(colour);
         let role_i = role_index(role);
         self.textures
-            .iter()
-            .find(|(k, _)| k.0 == colour_i && k.1 == role_i)
-            .map(|(_, handle)| handle)
-    }
-
-    /// The contrast halo matching [`texture`](Self::texture) for this piece.
-    pub fn halo(
-        &mut self,
-        ctx: &Context,
-        colour: Color,
-        role: Role,
-        px: f32,
-    ) -> Option<&TextureHandle> {
-        self.poll_render(ctx);
-        let size = self
-            .active_bucket
-            .or_else(|| self.halos.keys().next().map(|k| k.2))
-            .unwrap_or_else(|| self.bucket(px));
-        let key = (colour_index(colour), role_index(role), size);
-        if let Some(handle) = self.halos.get(&key) {
-            return Some(handle);
-        }
-        let colour_i = colour_index(colour);
-        let role_i = role_index(role);
-        self.halos
             .iter()
             .find(|(k, _)| k.0 == colour_i && k.1 == role_i)
             .map(|(_, handle)| handle)
@@ -458,63 +406,9 @@ pub(crate) fn render_piece(svg: &str, size: u32) -> Option<ColorImage> {
     ))
 }
 
-/// Build a faint silhouette halo from a piece bitmap's alpha channel.
-///
-/// The alpha mask is dilated by a small radius and tinted dark for white
-/// pieces (to separate them from light squares) or light for black pieces (to
-/// separate them from dark squares). It is drawn behind the piece itself, so
-/// only the rim beyond the artwork is visible.
-fn halo_image(image: &ColorImage, light_halo: bool) -> ColorImage {
-    let [w, h] = image.resolution();
-    let alpha: Vec<u8> = image.pixels().iter().map(|p| p.a()).collect();
-    let radius = ((w.max(h) as f32) * 0.022).round().clamp(1.0, 4.0) as usize;
-    let dilate = |src: &[u8], horizontal: bool| -> Vec<u8> {
-        let mut out = vec![0u8; src.len()];
-        for y in 0..h {
-            for x in 0..w {
-                let mut best = 0u8;
-                for d in 0..=radius * 2 {
-                    let offset = d as isize - radius as isize;
-                    let (sx, sy) = if horizontal {
-                        (x as isize + offset, y as isize)
-                    } else {
-                        (x as isize, y as isize + offset)
-                    };
-                    if sx >= 0 && sy >= 0 && (sx as usize) < w && (sy as usize) < h {
-                        best = best.max(src[sy as usize * w + sx as usize]);
-                    }
-                }
-                out[y * w + x] = best;
-            }
-        }
-        out
-    };
-    let horizontal = dilate(&alpha, true);
-    let dilated = dilate(&horizontal, false);
-    let (r, g, b) = if light_halo {
-        (238u8, 238u8, 238u8)
-    } else {
-        (16u8, 16u8, 16u8)
-    };
-    let mut pixels = Vec::with_capacity(w * h);
-    for a in dilated {
-        // Faint rim: 55% opacity at the dilated edge.
-        let out_a = (a as u16 * 140 / 255) as u8;
-        let scale = |c: u8| ((c as u16 * out_a as u16) / 255) as u8;
-        pixels.push(egui::Color32::from_rgba_premultiplied(
-            scale(r),
-            scale(g),
-            scale(b),
-            out_a,
-        ));
-    }
-    ColorImage::new([w, h], pixels)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui::Color32;
 
     #[test]
     fn startup_prewarms_every_piece_and_resize_is_debounced() {
@@ -578,26 +472,6 @@ mod tests {
                 opaque > 8,
                 "knight rendered nearly empty at {size} ({opaque} px)"
             );
-        }
-    }
-
-    #[test]
-    fn halo_dilates_the_piece_mask_and_tints_by_piece_colour() {
-        let mut pixels = vec![Color32::TRANSPARENT; 16 * 16];
-        pixels[8 * 16 + 8] = Color32::WHITE;
-        let image = ColorImage::new([16, 16], pixels);
-
-        let dark = halo_image(&image, false);
-        let lit = dark.pixels().iter().filter(|p| p.a() > 0).count();
-        assert!(lit > 1, "halo should dilate the mask, got {lit}");
-        for p in dark.pixels().iter().filter(|p| p.a() > 0) {
-            assert!(p.a() <= 140, "halo stays faint");
-            assert!(p.r() < 30 && p.g() < 30 && p.b() < 30, "dark halo tint");
-        }
-
-        let light = halo_image(&image, true);
-        for p in light.pixels().iter().filter(|p| p.a() > 0) {
-            assert!(p.r() > 100 && p.g() > 100 && p.b() > 100, "light halo tint");
         }
     }
 

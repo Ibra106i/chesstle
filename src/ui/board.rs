@@ -396,7 +396,7 @@ pub fn show(
             });
         }
     }
-    let mut slide_draw: Option<(Color, Role, Pos2, bool)> = None;
+    let mut slide_draw: Option<(Color, Role, Pos2)> = None;
     let mut sliding_from_to: Option<Square> = None;
     if let Some(slide) = state.slide {
         if slide.progress(now) >= 1.0 {
@@ -410,7 +410,6 @@ pub fn show(
                 slide.colour,
                 slide.role,
                 slide.centre(a.center(), b.center(), now),
-                is_light_square(slide.to),
             ));
             ui.ctx().request_repaint();
         } else {
@@ -419,7 +418,7 @@ pub fn show(
     }
 
     // An illegal drop eases the piece back to its home square over 100 ms.
-    let mut snap_draw: Option<(Color, Role, Pos2, bool)> = None;
+    let mut snap_draw: Option<(Color, Role, Pos2)> = None;
     let mut snapping_from: Option<Square> = None;
     if let Some(snap) = state.snap_back {
         let t = (((now - snap.started).max(0.0)) / SNAP_SECONDS).clamp(0.0, 1.0) as f32;
@@ -428,12 +427,7 @@ pub fn show(
         } else if let Some(home) = cell_of(rect, square, grid, snap.from) {
             snapping_from = Some(snap.from);
             let centre = snap.start + (home.center() - snap.start) * slide_ease(t);
-            snap_draw = Some((
-                snap.piece.0,
-                snap.piece.1,
-                centre,
-                is_light_square(snap.from),
-            ));
+            snap_draw = Some((snap.piece.0, snap.piece.1, centre));
             ui.ctx().request_repaint();
         } else {
             state.snap_back = None;
@@ -580,7 +574,7 @@ pub fn show(
     }
 
     if !overlay.blindfold
-        && let Some((colour, role, centre, light)) = slide_draw
+        && let Some((colour, role, centre)) = slide_draw
     {
         let cell = Rect::from_center_size(centre, vec2(square, square));
         draw_piece(
@@ -591,12 +585,11 @@ pub fn show(
             cell,
             square,
             ppp,
-            Some(light),
         );
     }
 
     if !overlay.blindfold
-        && let Some((colour, role, centre, light)) = snap_draw
+        && let Some((colour, role, centre)) = snap_draw
     {
         let cell = Rect::from_center_size(centre, vec2(square, square));
         draw_piece(
@@ -607,7 +600,6 @@ pub fn show(
             cell,
             square * 1.04,
             ppp,
-            Some(light),
         );
     }
 
@@ -708,7 +700,6 @@ pub fn show(
                     cell,
                     square * 1.06,
                     ppp,
-                    None,
                 );
             }
 
@@ -778,7 +769,6 @@ pub fn show(
                     cell,
                     square * 1.06,
                     ppp,
-                    None,
                 );
             }
             if response.clicked()
@@ -897,7 +887,6 @@ pub fn piece_preview(
             cell_rect,
             cell,
             ppp,
-            None,
         );
     }
 }
@@ -952,7 +941,6 @@ pub fn thumbnail(
                     cell,
                     square,
                     ppp,
-                    Some(light),
                 );
             }
         }
@@ -1135,34 +1123,13 @@ fn build_square_shapes(
         && !key.hidden
         && !key.blindfold
     {
-        shapes.extend(piece_shapes(
-            pieces,
-            ctx,
-            piece,
-            cell,
-            square,
-            ppp,
-            Some(key.light),
-        ));
+        shapes.extend(piece_shapes(pieces, ctx, piece, cell, square, ppp));
     }
     shapes
 }
 
-/// Whether a piece needs the outlined texture variant on a square of this
-/// tone: white pieces on light squares, black pieces on dark squares.
-fn needs_outline(colour: Color, light_square: bool) -> bool {
-    (colour == Color::White) == light_square
-}
-
-/// Light squares are those whose file and rank sum to an odd number (h1 is
-/// light, a1 is dark).
-fn is_light_square(sq: Square) -> bool {
-    (sq.file() as usize + sq.rank() as usize) % 2 == 1
-}
-
-/// Painted layer for one piece: the outlined texture variant on similarly
-/// toned squares (outline baked in, no separate halo layer), otherwise the
-/// plain artwork texture.
+/// Painted layer for one piece: the chosen set's artwork exactly as
+/// rasterised, with no extra contrast layer.
 fn piece_shapes(
     pieces: &mut PieceArt,
     ctx: &egui::Context,
@@ -1170,18 +1137,10 @@ fn piece_shapes(
     cell: Rect,
     square: f32,
     ppp: f32,
-    square_light: Option<bool>,
 ) -> Vec<Shape> {
     let target = square * 0.94;
     let px = target * ppp;
-    let outlined = square_light.is_some_and(|light| needs_outline(colour, light));
-    let texture_id = if outlined {
-        pieces.outlined(ctx, colour, role, px)
-    } else {
-        pieces.texture(ctx, colour, role, px)
-    }
-    .map(|t| t.id());
-    let Some(texture_id) = texture_id else {
+    let Some(texture_id) = pieces.texture(ctx, colour, role, px).map(|t| t.id()) else {
         return Vec::new();
     };
     let image = Rect::from_center_size(cell.center(), vec2(target, target));
@@ -1189,7 +1148,6 @@ fn piece_shapes(
     vec![Shape::image(texture_id, image, uv, Color32::WHITE)]
 }
 
-#[allow(clippy::too_many_arguments)]
 fn draw_piece(
     painter: &egui::Painter,
     pieces: &mut PieceArt,
@@ -1198,9 +1156,8 @@ fn draw_piece(
     cell: Rect,
     square: f32,
     ppp: f32,
-    square_light: Option<bool>,
 ) {
-    for shape in piece_shapes(pieces, ctx, piece, cell, square, ppp, square_light) {
+    for shape in piece_shapes(pieces, ctx, piece, cell, square, ppp) {
         painter.add(shape);
     }
 }
@@ -1276,7 +1233,6 @@ pub fn promotion_picker(
                 rect,
                 square * 0.92,
                 ui.ctx().pixels_per_point(),
-                None,
             );
             if response.clicked() {
                 chosen = Some(role);
@@ -1444,17 +1400,6 @@ mod tests {
         });
         state.cancel_interaction();
         assert!(state.snap_back.is_none());
-    }
-
-    #[test]
-    fn piece_outlines_follow_square_tone() {
-        assert!(needs_outline(Color::White, true));
-        assert!(!needs_outline(Color::White, false));
-        assert!(needs_outline(Color::Black, false));
-        assert!(!needs_outline(Color::Black, true));
-        assert!(!is_light_square(Square::A1));
-        assert!(is_light_square(Square::H1));
-        assert!(is_light_square(Square::A8));
     }
 
     #[test]
