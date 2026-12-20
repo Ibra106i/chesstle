@@ -21,6 +21,7 @@ pub(crate) mod demo;
 pub mod home;
 pub mod openings;
 pub mod pathway;
+pub mod pgn_import;
 pub mod puzzles;
 pub(crate) use demo::prepare_harness;
 pub mod ladder;

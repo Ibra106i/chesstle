@@ -1,31 +1,52 @@
-//! Screen 5: Accounts & Import.
+//! Screen 5: Accounts & Import, with the game archive.
 //!
-//! Four sections, in the reference's order: linked accounts, the importer's
-//! filters, the sync history, and the Lichess token. Everything on the screen
-//! is real state: an account row exists because a row exists in
-//! `linked_accounts`, a history row because a sync actually ran, and a count
-//! because games were actually stored.
+//! Three pieces, in order: the linked-account card (Chess.com and Lichess,
+//! each with its status, last sync and secondary Sync/Import controls), one
+//! filter row, and the game archive as fixed-height virtualized rows with a
+//! final-position thumbnail, both players, result, accuracy/Review and date.
+//! Selecting rows reveals a compact action bar whose only primary button
+//! queues the selection (or opens Review when a row is clicked).
 //!
-//! The import itself runs on a worker thread (see [`crate::import::worker`]),
-//! so this screen never blocks: it shows what the importer is doing and offers
-//! Cancel while it does. Games already stored are kept if it is cancelled.
-//!
-//! The filters are the same [`ImportFilters`] the review queue is built from,
-//! and they persist per profile, so the answer to "which games do I want to
-//! study" is asked once.
+//! Sync, link validation, filter persistence and the queue are the same
+//! worker jobs as before; the import itself still runs off the interface
+//! thread in [`crate::import::worker`], and PGN files go through the same
+//! `db_job` path. Only rows intersected by the scroll viewport (plus a small
+//! buffer) are painted, and replays for thumbnails are parsed lazily in
+//! batches, so a large archive scrolls smoothly.
 
-use egui::{FontId, RichText, vec2};
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+
+use egui::{
+    Align2, Color32, CornerRadius, CursorIcon, FontId, Rect, RichText, Sense,
+    Stroke, Ui, pos2, vec2,
+};
+use shakmaty::Color as PieceColour;
 
 use crate::app::shell::page_header;
 use crate::app::{App, Route};
-use crate::assets::fonts;
+use crate::assets::{fonts, icons};
+use crate::data::catalog::{
+    CatalogRow, Replay, move_count_label, replay_final, termination_label,
+};
 use crate::data::library::LinkedAccount;
+use crate::data::pgn_import::{PgnImportReport, import_pgn_file};
 use crate::data::{format_date, parse_date};
 use crate::import::lichess::StreamFormat;
 use crate::import::sync::AccountTarget;
 use crate::import::worker::{SyncJob, SyncRequest};
 use crate::import::{ImportFilters, Platform, PlayerResult, TimeClass, validate_username};
 use crate::jobs::Job;
+use crate::theme::{
+    ARCHIVE_ACTION_BAR_H, ARCHIVE_BUFFER_ROWS, ARCHIVE_CARD_GAP, ARCHIVE_CHECK_W,
+    ARCHIVE_DATE_W, ARCHIVE_FILTER_GAP, ARCHIVE_FILTER_H, ARCHIVE_LINE_GAP, ARCHIVE_LINE_H,
+    ARCHIVE_META_SIZE, ARCHIVE_PLAYER_SIZE, ARCHIVE_PROGRESS_H, ARCHIVE_REPLAY_BATCH,
+    ARCHIVE_RESULT_ICON, ARCHIVE_RESULT_W, ARCHIVE_ROW_GAP, ARCHIVE_ROW_H, ARCHIVE_ROW_PAD_X,
+    ARCHIVE_SEARCH_W, ARCHIVE_SMALL_SIZE, ARCHIVE_SORT_W, ARCHIVE_SOURCE_W, ARCHIVE_SQ,
+    ARCHIVE_SQ_GAP, ARCHIVE_THUMB, ARCHIVE_THUMB_GAP, ARCHIVE_TIME_W, ARCHIVE_TOP_ROW_H, Theme,
+};
+use crate::ui::board;
+use crate::ui::screens::game_review::ReviewScreen;
 use crate::ui::widgets::{self, ButtonKind};
 
 /// The Lichess token, stored per profile and never written to a log or a run.
@@ -36,43 +57,283 @@ pub const FILTERS_KEY: &str = "import.filters";
 /// fallback the same endpoint offers.
 pub const FORMAT_KEY: &str = "lichess.format";
 
+const RESULT_FILTER_W: f32 = 112.0;
+const PLATFORM_LABEL_W: f32 = 84.0;
+const SYNC_BUTTON_W: f32 = 118.0;
+const TOGGLE_TRACK_W: f32 = 32.0;
+const TOGGLE_TRACK_H: f32 = 18.0;
+const TOGGLE_KNOB: f32 = 12.0;
+const TOGGLE_GAP: f32 = 6.0;
+const TOGGLE_LABEL_W: f32 = 96.0;
+const SEARCH_MIN_W: f32 = 132.0;
+const ELO_W: f32 = 48.0;
+const DIFF_W: f32 = 42.0;
+const MOVE_W: f32 = 64.0;
+const TERM_W: f32 = 104.0;
+const THUMB_HOVER_RADIUS: f32 = 4.0;
+const ROW_INNER_PAD_Y: f32 = 4.0;
+const CELL_GAP: f32 = 5.0;
+const CHECKBOX_SIZE: f32 = 18.0;
+const CHECKBOX_RADIUS: f32 = 4.0;
+const CHECKBOX_STROKE: f32 = 2.0;
+const CHECKBOX_INSET: f32 = 3.2;
+const CHECKBOX_CENTER_OFFSET: f32 = 1.8;
+const PROGRESS_SEGMENT: f32 = 0.32;
+const PROGRESS_SPEED: f32 = 0.42;
+const PROGRESS_RADIUS: u8 = 2;
+const ROW_RADIUS: u8 = 8;
+const CLOCK_ICON: f32 = 12.0;
+const CLOCK_LABEL_H: f32 = 13.0;
+const ICON_TOP_GAP: f32 = 8.0;
+const META_TOP_GAP: f32 = 6.0;
+const EMPTY_ROW_H: f32 = 64.0;
+
+type ReplayBatch = (Vec<i64>, Job<Result<Vec<(i64, Option<Replay>)>, String>>);
+
 /// Screen-local state, kept on the app so a route change does not lose typing.
-#[derive(Default)]
 pub struct AccountsUi {
-    /// 0 = Chess.com, 1 = Lichess.
-    pub platform: usize,
     pub username: String,
+    pub lichess_username: String,
     pub error: Option<String>,
-    /// Account id awaiting a second click before it is removed.
-    pub confirm_unlink: Option<i64>,
     pub token: String,
     pub token_seeded: bool,
     pub filters: ImportFilters,
     /// Which Lichess export the importer should read.
     pub format: StreamFormat,
     pub seeded: bool,
+    #[allow(dead_code)]
     pub since_text: String,
+    #[allow(dead_code)]
     pub until_text: String,
+    #[allow(dead_code)]
     pub min_elo_text: String,
+    #[allow(dead_code)]
     pub max_elo_text: String,
+    #[allow(dead_code)]
     pub max_games_text: String,
+    #[allow(dead_code)]
     pub opening_text: String,
     pub notice: Option<String>,
+    /// Imported games for the archive, read off the interface thread.
+    rows: Vec<CatalogRow>,
+    rows_loaded: bool,
+    rows_profile: i64,
+    rows_dirty: bool,
+    rows_job: Option<Job<Result<Vec<CatalogRow>, String>>>,
+    rows_rev: u64,
+    was_syncing: bool,
     /// Saved filters/format/token loaded on a worker (DB + JSON parse).
     seed_job: Option<Job<Result<SeedData, String>>>,
-    /// The one blocking action in flight (link, unlink, token, filters, queue).
+    /// The one blocking action in flight (link or queue).
     action_job: Option<Job<Result<AccountsDone, String>>>,
     action_kind: Option<ActionKind>,
-    busy: Option<String>,
+    /// Archive filters, search and sort. Applied in [`AccountsUi::refresh_view`].
+    filter: ArchiveFilter,
+    selected: HashSet<i64>,
+    visible: Vec<usize>,
+    view_key: Option<ViewKey>,
+    replays: HashMap<i64, Option<Replay>>,
+    replay_jobs: Vec<ReplayBatch>,
+    replay_pending: HashSet<i64>,
+    replay_requests: Vec<i64>,
+    pieces: crate::assets::pieces::PieceArt,
+    pieces_rev: Option<u64>,
+    /// A PGN file import running on a worker, with the file name for the
+    /// progress line.
+    pgn_job: Option<Job<Result<PgnImportReport, String>>>,
+    pgn_name: Option<String>,
+    last_profile: i64,
+}
+
+impl Default for AccountsUi {
+    fn default() -> Self {
+        Self {
+            username: String::new(),
+            lichess_username: String::new(),
+            error: None,
+            token: String::new(),
+            token_seeded: false,
+            filters: ImportFilters::default(),
+            format: StreamFormat::NdJson,
+            seeded: false,
+            since_text: String::new(),
+            until_text: String::new(),
+            min_elo_text: String::new(),
+            max_elo_text: String::new(),
+            max_games_text: String::new(),
+            opening_text: String::new(),
+            notice: None,
+            rows: Vec::new(),
+            rows_loaded: false,
+            rows_profile: 0,
+            rows_dirty: false,
+            rows_job: None,
+            rows_rev: 0,
+            was_syncing: false,
+            seed_job: None,
+            action_job: None,
+            action_kind: None,
+            filter: ArchiveFilter::default(),
+            selected: HashSet::new(),
+            visible: Vec::new(),
+            view_key: None,
+            replays: HashMap::new(),
+            replay_jobs: Vec::new(),
+            replay_pending: HashSet::new(),
+            replay_requests: Vec::new(),
+            pieces: crate::assets::pieces::PieceArt::new(),
+            pieces_rev: None,
+            pgn_job: None,
+            pgn_name: None,
+            last_profile: 0,
+        }
+    }
+}
+
+/// Which results the archive shows, from the active profile's point of view.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ArchiveResult {
+    #[default]
+    All,
+    Wins,
+    Losses,
+    Draws,
+}
+
+impl ArchiveResult {
+    pub const ALL: [ArchiveResult; 4] = [
+        ArchiveResult::All,
+        ArchiveResult::Wins,
+        ArchiveResult::Losses,
+        ArchiveResult::Draws,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ArchiveResult::All => "All results",
+            ArchiveResult::Wins => "Wins",
+            ArchiveResult::Losses => "Losses",
+            ArchiveResult::Draws => "Draws",
+        }
+    }
+
+    fn matches(self, result: PlayerResult) -> bool {
+        match self {
+            ArchiveResult::All => true,
+            ArchiveResult::Wins => result == PlayerResult::Win,
+            ArchiveResult::Losses => result == PlayerResult::Loss,
+            ArchiveResult::Draws => result == PlayerResult::Draw,
+        }
+    }
+}
+
+/// Where an archived game came from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ArchiveSource {
+    #[default]
+    All,
+    ChessCom,
+    Lichess,
+    Pgn,
+}
+
+impl ArchiveSource {
+    pub const ALL: [ArchiveSource; 4] = [
+        ArchiveSource::All,
+        ArchiveSource::ChessCom,
+        ArchiveSource::Lichess,
+        ArchiveSource::Pgn,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ArchiveSource::All => "All sources",
+            ArchiveSource::ChessCom => "Chess.com",
+            ArchiveSource::Lichess => "Lichess",
+            ArchiveSource::Pgn => "PGN",
+        }
+    }
+
+    fn matches(self, row: &CatalogRow) -> bool {
+        match self {
+            ArchiveSource::All => true,
+            ArchiveSource::ChessCom => row_source(row) == ArchiveSource::ChessCom,
+            ArchiveSource::Lichess => row_source(row) == ArchiveSource::Lichess,
+            ArchiveSource::Pgn => row_source(row) == ArchiveSource::Pgn,
+        }
+    }
+}
+
+/// Date order for the archive.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ArchiveSort {
+    #[default]
+    Newest,
+    Oldest,
+}
+
+impl ArchiveSort {
+    pub const ALL: [ArchiveSort; 2] = [ArchiveSort::Newest, ArchiveSort::Oldest];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ArchiveSort::Newest => "Newest first",
+            ArchiveSort::Oldest => "Oldest first",
+        }
+    }
+}
+
+/// The archive's filter row as one comparable value.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ArchiveFilter {
+    pub result: ArchiveResult,
+    pub source: ArchiveSource,
+    pub time_class: Option<TimeClass>,
+    pub reviewed_only: bool,
+    pub sort: ArchiveSort,
+    pub search: String,
+}
+
+impl ArchiveFilter {
+    fn matches(&self, row: &CatalogRow, accounts: &[LinkedAccount]) -> bool {
+        if !self.result.matches(row_result(row, accounts)) {
+            return false;
+        }
+        if !self.source.matches(row) {
+            return false;
+        }
+        if let Some(class) = self.time_class
+            && row.time_class != Some(class)
+        {
+            return false;
+        }
+        if self.reviewed_only && !row_is_reviewed(row) {
+            return false;
+        }
+        let query = self.search.trim().to_lowercase();
+        if !query.is_empty() {
+            let haystack = [
+                row.white.to_lowercase(),
+                row.black.to_lowercase(),
+                row.opening.to_lowercase(),
+            ];
+            if !haystack.iter().any(|field| field.contains(&query)) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct ViewKey {
+    filter: ArchiveFilter,
+    rows_rev: u64,
 }
 
 #[derive(Clone, Copy)]
 enum ActionKind {
     Link,
-    Unlink,
-    Token,
-    Format,
-    Filters,
     Queue,
 }
 
@@ -91,24 +352,29 @@ enum AccountsDone {
         /// fresh link has no cursor and reads the whole archive.
         since: Option<i64>,
     },
-    Unlinked {
-        label: String,
-    },
-    TokenSaved {
-        cleared: bool,
-    },
-    FormatSaved,
-    FiltersSaved,
     Queued(usize),
 }
 
+/// What the archive rows asked for this frame. Applied after drawing so the
+/// rows and replay cache can be borrowed together.
+#[derive(Default)]
+struct RowActions {
+    review: Option<i64>,
+    toggle_select: Option<i64>,
+}
+
 impl AccountsUi {
-    fn platform(&self) -> Platform {
-        if self.platform == 1 {
-            Platform::Lichess
-        } else {
-            Platform::ChessCom
-        }
+    /// Capture-only readiness probe: the saved state, the games table read and
+    /// any PGN import have both landed.
+    #[cfg(feature = "capture-tool")]
+    pub(crate) fn capture_loaded(&self) -> bool {
+        self.seeded
+            && self.seed_job.is_none()
+            && self.token_seeded
+            && self.rows_loaded
+            && self.rows_job.is_none()
+            && self.action_job.is_none()
+            && self.pgn_job.is_none()
     }
 
     /// Read the stored filters and token once, off the interface thread: the
@@ -143,8 +409,85 @@ impl AccountsUi {
         }));
     }
 
+    /// Start reading the imported games table when it is missing or stale.
+    fn refresh_rows(&mut self, app: &mut App) {
+        let profile = app.active_profile;
+        if self.last_profile != profile {
+            // A different profile sees a different archive: drop selection,
+            // cached positions and any row-specific work from the old one.
+            self.last_profile = profile;
+            self.selected.clear();
+            self.replays.clear();
+            self.replay_pending.clear();
+            self.replay_requests.clear();
+            self.replay_jobs.clear();
+            self.rows_dirty = true;
+            self.rows_loaded = false;
+            self.view_key = None;
+        }
+        if self.rows_job.is_some() {
+            return;
+        }
+        if self.rows_loaded && !self.rows_dirty && self.rows_profile == profile {
+            return;
+        }
+        self.rows_profile = profile;
+        self.rows_dirty = false;
+        self.rows_job = Some(app.db_job(move |db| {
+            db.catalog_rows(profile)
+                .map_err(|e| format!("Could not read the imported games: {e}"))
+        }));
+    }
+
+    /// Rebuild the filtered, sorted row index when the filter or rows change.
+    fn refresh_view(&mut self, accounts: &[LinkedAccount]) {
+        let key = ViewKey {
+            filter: self.filter.clone(),
+            rows_rev: self.rows_rev,
+        };
+        if self.view_key.as_ref() == Some(&key) {
+            return;
+        }
+        let mut visible: Vec<usize> = self
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| self.filter.matches(row, accounts))
+            .map(|(idx, _)| idx)
+            .collect();
+        let newest = self.filter.sort == ArchiveSort::Newest;
+        visible.sort_by(|&a, &b| {
+            let ra = &self.rows[a];
+            let rb = &self.rows[b];
+            let ta = ra.played_at.unwrap_or(ra.imported_at);
+            let tb = rb.played_at.unwrap_or(rb.imported_at);
+            let ord = ta.cmp(&tb).then_with(|| ra.id.cmp(&rb.id));
+            if newest { ord.reverse() } else { ord }
+        });
+        self.visible = visible;
+        self.view_key = Some(key);
+    }
+
     /// Apply finished worker results once per frame.
     fn pump(&mut self, app: &mut App) {
+        if let Some(job) = self.rows_job.as_mut()
+            && let Some(result) = job.poll()
+        {
+            self.rows_job = None;
+            self.rows_loaded = true;
+            match result {
+                Ok(rows) => {
+                    self.rows = rows;
+                    self.rows_rev = self.rows_rev.wrapping_add(1);
+                    self.view_key = None;
+                    let ids: HashSet<i64> = self.rows.iter().map(|r| r.id).collect();
+                    self.selected.retain(|id| ids.contains(id));
+                    self.replays.retain(|id, _| ids.contains(id));
+                    self.rows_dirty = false;
+                }
+                Err(message) => self.error = Some(message),
+            }
+        }
         if let Some(job) = self.seed_job.as_mut()
             && let Some(result) = job.poll()
         {
@@ -159,78 +502,106 @@ impl AccountsUi {
                 self.sync_text_from_filters();
             }
         }
-        let Some(job) = self.action_job.as_mut() else {
-            return;
-        };
-        let Some(result) = job.poll() else {
-            return;
-        };
-        self.action_job = None;
-        self.busy = None;
-        let kind = self.action_kind.take();
-        match result {
-            Ok(AccountsDone::Linked {
-                name,
-                platform,
-                account_id,
-                since,
-            }) => {
-                if self.username.trim() == name {
-                    self.username.clear();
+        if let Some(job) = self.pgn_job.as_mut()
+            && let Some(result) = job.poll()
+        {
+            self.pgn_job = None;
+            self.pgn_name = None;
+            match result {
+                Ok(report) => {
+                    let msg = format!("PGN import finished: {}.", report.summary());
+                    app.toast(msg.clone(), false);
+                    self.notice = Some(msg);
+                    self.error = None;
+                    self.rows_dirty = true;
                 }
-                self.error = None;
-                // Linking is asking to import: do not leave the player looking
-                // at "never synced" and waiting for a second, easy-to-miss
-                // click on the row's Sync button.
-                let already_running = app.sync_job.is_some();
-                let target = AccountTarget {
-                    account_id,
+                Err(message) => {
+                    self.notice = None;
+                    self.error = Some(message.clone());
+                    app.toast(message, true);
+                }
+            }
+        }
+        if let Some(job) = self.action_job.as_mut()
+            && let Some(result) = job.poll()
+        {
+            self.action_job = None;
+            let kind = self.action_kind.take();
+            match result {
+                Ok(AccountsDone::Linked {
+                    name,
                     platform,
-                    username: name.clone(),
+                    account_id,
                     since,
-                };
-                start_sync(app, self, target);
-                self.notice = Some(if already_running {
-                    format!(
-                        "{name} linked, but another import is already running. Select Sync on the row once it finishes."
-                    )
-                } else {
-                    format!("{name} linked. Importing its games now.")
-                });
-            }
-            Ok(AccountsDone::Unlinked { label }) => {
-                app.toast(
-                    format!("{label} unlinked. Its imported games are kept."),
-                    false,
-                );
-                self.notice = Some(format!(
-                    "{label} was removed. Games already imported stay in your library."
-                ));
-            }
-            Ok(AccountsDone::TokenSaved { cleared }) => app.toast(
-                if cleared {
-                    "Lichess token cleared."
-                } else {
-                    "Lichess token saved for this profile."
+                }) => {
+                    if self.username.trim() == name {
+                        self.username.clear();
+                    }
+                    if self.lichess_username.trim() == name {
+                        self.lichess_username.clear();
+                    }
+                    self.error = None;
+                    // Linking is asking to import: do not leave the player
+                    // looking at "never synced" and waiting for a second,
+                    // easy-to-miss click on the row's Sync button.
+                    let already_running = app.sync_job.is_some();
+                    let target = AccountTarget {
+                        account_id,
+                        platform,
+                        username: name.clone(),
+                        since,
+                    };
+                    start_sync(app, self, target);
+                    self.notice = Some(if already_running {
+                        format!(
+                            "{name} linked, but another import is already running. Select Sync games on the row once it finishes."
+                        )
+                    } else {
+                        format!("{name} linked. Importing its games now.")
+                    });
+                }
+                Ok(AccountsDone::Queued(0)) => {
+                    let msg = "Those games are already in the review queue.".to_string();
+                    app.toast(msg.clone(), false);
+                    self.notice = Some(msg);
+                }
+                Ok(AccountsDone::Queued(n)) => {
+                    self.rows_dirty = true;
+                    self.selected.clear();
+                    app.toast(format!("{n} games queued for review."), false);
+                }
+                Err(message) => match kind {
+                    Some(ActionKind::Link) => self.error = Some(message),
+                    _ => app.toast(message, true),
                 },
-                false,
-            ),
-            Ok(AccountsDone::FormatSaved) | Ok(AccountsDone::FiltersSaved) => {}
-            Ok(AccountsDone::Queued(0)) => app.toast(
-                "No unreviewed game matches those filters. Import first, or relax them.",
-                true,
-            ),
-            Ok(AccountsDone::Queued(n)) => {
-                app.toast(format!("{n} games queued for review."), false)
             }
-            Err(message) => match kind {
-                Some(ActionKind::Link) => self.error = Some(message),
-                _ => app.toast(message, true),
-            },
+        }
+        let mut i = 0;
+        while i < self.replay_jobs.len() {
+            if let Some(result) = self.replay_jobs[i].1.poll() {
+                let (ids, _) = self.replay_jobs.remove(i);
+                for id in &ids {
+                    self.replay_pending.remove(id);
+                }
+                match result {
+                    Ok(done) => {
+                        for (id, replay) in done {
+                            self.replays.insert(id, replay);
+                        }
+                    }
+                    Err(_) => {
+                        for id in ids {
+                            self.replays.insert(id, None);
+                        }
+                    }
+                }
+            } else {
+                i += 1;
+            }
         }
     }
 
-    fn start_action<F>(&mut self, app: &mut App, kind: ActionKind, label: &str, work: F)
+    fn start_action<F>(&mut self, app: &mut App, kind: ActionKind, work: F)
     where
         F: FnOnce(&mut crate::data::Db) -> Result<AccountsDone, String> + Send + 'static,
     {
@@ -238,7 +609,6 @@ impl AccountsUi {
             return;
         }
         self.action_kind = Some(kind);
-        self.busy = Some(label.to_string());
         self.action_job = Some(app.db_job(work));
     }
 
@@ -268,6 +638,7 @@ impl AccountsUi {
     /// A date that cannot be parsed is not silently dropped: the field is
     /// marked and the previous value stays, so a typo cannot quietly widen an
     /// import to every game.
+    #[cfg_attr(not(test), allow(dead_code))]
     fn commit_text(&mut self) -> Result<(), String> {
         let mut next = self.filters.clone();
         next.since = self.optional_date(&self.since_text, "Since")?;
@@ -293,6 +664,7 @@ impl AccountsUi {
         Ok(())
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     fn optional_date(&self, text: &str, name: &str) -> Result<Option<i64>, String> {
         let text = text.trim();
         if text.is_empty() {
@@ -303,6 +675,7 @@ impl AccountsUi {
             .ok_or_else(|| format!("{name} must be a date like 2024-03-02."))
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     fn optional_number<T: std::str::FromStr>(
         &self,
         text: &str,
@@ -352,953 +725,1347 @@ pub fn handle_shortcut(app: &mut App, key: AccountsKey) {
 
 pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     let theme = app.theme().clone();
+    let board_theme = app.board_theme();
     let mut state = std::mem::take(&mut app.accounts_ui);
     state.seed(app);
     state.pump(app);
+
+    let syncing = app.sync_job.is_some();
+    if state.was_syncing && !syncing {
+        state.rows_dirty = true;
+    }
+    state.was_syncing = syncing;
+    state.refresh_rows(app);
+    board::sync_pieces(&mut state.pieces, &mut state.pieces_rev, app);
 
     let accounts = app
         .db
         .linked_accounts(app.active_profile)
         .unwrap_or_default();
-    let running = app.sync_job.as_ref().map(|job| job.username.clone());
+    state.refresh_view(&accounts);
 
     page_header(
         ui,
         &theme,
         "Accounts & Import",
-        "Link Chess.com and Lichess usernames, import your games and keep them in sync.",
-        |ui| {
-            let (label, colour) = match (&running, accounts.len()) {
-                (Some(name), _) => (format!("importing {name}"), theme.text_dim.c()),
-                (None, 0) => ("nothing linked".to_string(), theme.text_dim.c()),
-                (None, n) => (format!("{n} linked"), theme.text_dim.c()),
-            };
-            widgets::chip(ui, &theme, &label, colour);
-            if let Some(busy) = state.busy.clone() {
-                ui.add_space(6.0);
-                widgets::chip(ui, &theme, &busy, theme.text_dim.c());
-            }
-        },
+        "Link Chess.com and Lichess usernames, import PGN files and keep your games in sync.",
+        |_ui| {},
     );
 
-    // The live import sits above the panels: it is the one thing that is
-    // changing while the player looks at the screen.
-    if app.sync_job.is_some() {
-        import_banner(app, ui, &theme);
-        ui.add_space(widgets::GAP);
+    let mut link: Option<(Platform, String)> = None;
+    let mut sync: Option<AccountTarget> = None;
+    let mut import_pgn = false;
+    let mut cancel_sync = false;
+
+    accounts_card(
+        app,
+        ui,
+        &theme,
+        &mut state,
+        &accounts,
+        &mut link,
+        &mut sync,
+        &mut import_pgn,
+        &mut cancel_sync,
+    );
+
+    if let Some(error) = state.error.clone() {
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.add_space(2.0);
+            trunc_label(ui, &error, fonts::prose(12.0), theme.bad.c());
+        });
+    }
+    if let Some(notice) = state.notice.clone() {
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.add_space(2.0);
+            trunc_label(ui, &notice, fonts::prose(12.0), theme.text_dim.c());
+        });
     }
 
-    ui.columns(2, |cols| {
-        accounts_column(app, &mut cols[0], &theme, &mut state);
-        import_column(app, &mut cols[1], &theme, &mut state, &accounts);
-    });
+    ui.add_space(ARCHIVE_CARD_GAP);
+
+    let mut clear_selection = false;
+    let mut queue_selected = false;
+    filter_row(
+        ui,
+        &theme,
+        &mut state.filter,
+        &mut clear_selection,
+        &mut queue_selected,
+        state.selected.len(),
+    );
+    state.view_key = None;
+    state.refresh_view(&accounts);
+    ui.add_space(ARCHIVE_CARD_GAP);
+
+    let actions = archive_list(ui, &theme, &board_theme, &mut state, &accounts);
+
+    // Parse final positions for newly visible rows in one worker job per batch.
+    let profile = app.active_profile;
+    let requests = std::mem::take(&mut state.replay_requests);
+    if !requests.is_empty() {
+        let mut batch = Vec::new();
+        for id in requests {
+            if state.replay_pending.contains(&id) || state.replays.contains_key(&id) {
+                continue;
+            }
+            if !state.rows.iter().any(|r| r.id == id) {
+                continue;
+            }
+            if !batch.contains(&id) && batch.len() < ARCHIVE_REPLAY_BATCH {
+                batch.push(id);
+            }
+        }
+        if !batch.is_empty() {
+            for id in &batch {
+                state.replay_pending.insert(*id);
+            }
+            let work_ids = batch.clone();
+            let job = app.db_job(move |db| {
+                Ok(work_ids
+                    .into_iter()
+                    .map(|id| {
+                        let replay = db
+                            .game_pgn(profile, id)
+                            .ok()
+                            .flatten()
+                            .and_then(|pgn| replay_final(&pgn));
+                        (id, replay)
+                    })
+                    .collect())
+            });
+            state.replay_jobs.push((batch, job));
+        }
+    }
+
+    if let Some(id) = actions.toggle_select {
+        if !state.selected.remove(&id) {
+            state.selected.insert(id);
+        }
+    }
+    if let Some(id) = actions.review {
+        open_review(app, id);
+        app.navigate(Route::GameReview, ui.ctx());
+    }
+    if clear_selection {
+        state.selected.clear();
+    }
+    if queue_selected && !state.selected.is_empty() && state.action_job.is_none() {
+        let profile = app.active_profile;
+        let mut ids: Vec<i64> = state.selected.iter().copied().collect();
+        ids.sort_unstable();
+        state.start_action(app, ActionKind::Queue, move |db| {
+            let n = db
+                .enqueue_games(profile, &ids)
+                .map_err(|e| format!("Could not add games to the queue: {e}"))?;
+            Ok(AccountsDone::Queued(n))
+        });
+    }
+    if let Some((platform, name)) = link {
+        match validate_username(platform, &name) {
+            Ok(clean) => {
+                let profile = app.active_profile;
+                let to_store = clean.clone();
+                state.start_action(app, ActionKind::Link, move |db| {
+                    let account_id = db
+                        .link_account(profile, platform, &to_store)
+                        .map_err(|e| e.to_string())?;
+                    let accounts = db.linked_accounts(profile).map_err(|e| e.to_string())?;
+                    let since = resume_since(&accounts, account_id);
+                    Ok(AccountsDone::Linked {
+                        name: clean,
+                        platform,
+                        account_id,
+                        since,
+                    })
+                });
+                if platform == Platform::ChessCom {
+                    state.username.clear();
+                } else {
+                    state.lichess_username.clear();
+                }
+                state.error = None;
+            }
+            Err(message) => state.error = Some(message),
+        }
+    }
+    if let Some(target) = sync {
+        start_sync(app, &mut state, target);
+    }
+    if import_pgn {
+        if state.pgn_job.is_none()
+            && let Some(path) = rfd::FileDialog::new()
+                .add_filter("PGN", &["pgn"])
+                .pick_file()
+        {
+            let profile = app.active_profile;
+            state.pgn_name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned());
+            state.error = None;
+            state.pgn_job = Some(app.db_job(move |db| import_pgn_file(db, profile, &path)));
+        }
+    }
+    if cancel_sync && let Some(job) = app.sync_job.as_mut() {
+        job.cancel();
+    }
 
     app.accounts_ui = state;
 }
 
-fn import_banner(app: &mut App, ui: &mut egui::Ui, theme: &crate::theme::Theme) {
-    let Some(job) = app.sync_job.as_mut() else {
-        return;
-    };
-    let progress = job.progress.clone();
-    let elapsed = job.elapsed().as_secs();
-    let cancelled = job.is_cancelled();
-    let mut cancel = false;
-
-    widgets::card(ui, theme, 16.0, |ui| {
-        ui.horizontal(|ui| {
-            widgets::section_label(ui, theme, "Importing");
-            ui.label(
-                RichText::new(&job.username)
-                    .font(fonts::heading(13.0))
-                    .color(theme.text.c()),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let label = if cancelled { "Stopping…" } else { "Cancel" };
-                if widgets::button(ui, theme, label, ButtonKind::Ghost).clicked() && !cancelled {
-                    cancel = true;
-                }
-                ui.add_space(6.0);
-                widgets::mono(
-                    ui,
-                    theme,
-                    &format!("{elapsed}s"),
-                    11.0,
-                    Some(theme.text_dim.c()),
-                );
-            });
-        });
-        ui.add_space(6.0);
-        let stage = if progress.stage.is_empty() {
-            "starting".to_string()
-        } else {
-            progress.stage.clone()
-        };
-        ui.label(
-            RichText::new(format!(
-                "{} · {} games read · {} stored · {} skipped",
-                stage, progress.seen, progress.added, progress.skipped
-            ))
-            .font(FontId::proportional(11.5))
-            .color(theme.text_dim.c()),
-        );
-    });
-
-    if cancel && let Some(job) = app.sync_job.as_mut() {
-        job.cancel();
+fn open_review(app: &mut App, id: i64) {
+    if app.review.is_none() {
+        app.review = Some(ReviewScreen::default());
+    }
+    if let Some(mut screen) = app.review.take() {
+        screen.auto_selected = true;
+        screen.open_game(app, id);
+        app.review = Some(screen);
     }
 }
 
-fn accounts_column(
+/// The two linked-account rows, Import PGN and the slim sync progress strip.
+#[allow(clippy::too_many_arguments)]
+fn accounts_card(
     app: &mut App,
-    ui: &mut egui::Ui,
-    theme: &crate::theme::Theme,
-    state: &mut AccountsUi,
-) {
-    let accounts = app
-        .db
-        .linked_accounts(app.active_profile)
-        .unwrap_or_default();
-    let profile = app.active_profile;
-
-    widgets::card(ui, theme, 18.0, |ui| {
-        ui.horizontal(|ui| {
-            widgets::section_label(ui, theme, "Linked accounts");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                widgets::mono(
-                    ui,
-                    theme,
-                    &format!("{}", accounts.len()),
-                    12.0,
-                    Some(theme.accent.c()),
-                );
-            });
-        });
-        ui.add_space(10.0);
-
-        if accounts.is_empty() {
-            ui.label(
-                RichText::new(
-                    "No username is linked yet. Add one below and its games will \
-                     start importing straight away.",
-                )
-                .font(FontId::proportional(12.0))
-                .color(theme.text_dim.c()),
-            );
-        }
-
-        let mut unlink: Option<i64> = None;
-        let mut sync: Option<AccountTarget> = None;
-        for account in &accounts {
-            account_row(app, ui, theme, account, &mut unlink, &mut sync, state);
-        }
-
-        if let Some(id) = unlink {
-            let label = accounts
-                .iter()
-                .find(|a| a.id == id)
-                .map(|a| a.label())
-                .unwrap_or_else(|| "Account".into());
-            if state.confirm_unlink == Some(id) {
-                start_action(app, state, ActionKind::Unlink, "Unlinking…", move |db| {
-                    db.unlink_account(profile, id)
-                        .map_err(|e| format!("Could not unlink the account: {e}"))?;
-                    Ok(AccountsDone::Unlinked { label })
-                });
-                state.confirm_unlink = None;
-            } else {
-                state.confirm_unlink = Some(id);
-                state.notice = Some(
-                    "Click Remove again to unlink. Imported games are kept either way.".into(),
-                );
-            }
-        }
-
-        if let Some(target) = sync {
-            start_sync(app, state, target);
-        }
-
-        ui.add_space(12.0);
-        widgets::divider(ui, theme);
-        ui.add_space(12.0);
-
-        // The add form. Each platform holds one account, so a platform that
-        // is already linked shows who holds it instead of accepting a second
-        // username; removing the account above frees the slot.
-        widgets::section_label(ui, theme, "Link a username");
-        ui.add_space(6.0);
-        let mut platform = state.platform;
-        let platform_labels = Platform::ALL.map(|p| p.label());
-        if widgets::segmented(
-            ui,
-            theme,
-            egui::Id::unique("account-platform"),
-            &platform_labels,
-            &mut platform,
-        ) {
-            state.platform = platform;
-            state.error = None;
-        }
-        ui.add_space(6.0);
-        let linked_here = accounts
-            .iter()
-            .find(|a| a.platform == state.platform())
-            .cloned();
-        if let Some(existing) = linked_here {
-            ui.label(
-                RichText::new(format!(
-                    "{} is linked as {}. One account per platform is allowed. Remove it above to switch usernames. Your imported games are kept if you do.",
-                    existing.platform.label(),
-                    existing.username
-                ))
-                .font(FontId::proportional(12.0))
-                .color(theme.text_dim.c()),
-            );
-        } else {
-            let hint = match state.platform() {
-                Platform::ChessCom => "Chess.com username",
-                Platform::Lichess => "Lichess username",
-            };
-            let entry = widgets::text_field(ui, theme, &mut state.username, hint, false);
-            let submitted = entry.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                let link =
-                    widgets::button(ui, theme, "Link account", ButtonKind::Secondary).clicked();
-                if link || submitted {
-                    match validate_username(state.platform(), &state.username) {
-                        Ok(name) => {
-                            let platform = state.platform();
-                            let to_store = name.clone();
-                            start_action(app, state, ActionKind::Link, "Linking…", move |db| {
-                                let account_id = db
-                                    .link_account(profile, platform, &to_store)
-                                    .map_err(|e| e.to_string())?;
-                                // A repeated link of the same username
-                                // returns its existing row; resume from its
-                                // last successful sync instead of rereading
-                                // every archive.
-                                let accounts =
-                                    db.linked_accounts(profile).map_err(|e| e.to_string())?;
-                                let since = resume_since(&accounts, account_id);
-                                Ok(AccountsDone::Linked {
-                                    name,
-                                    platform,
-                                    account_id,
-                                    since,
-                                })
-                            });
-                        }
-                        Err(message) => state.error = Some(message),
-                    }
-                }
-                if !state.username.is_empty()
-                    && widgets::button(ui, theme, "Clear", ButtonKind::Ghost).clicked()
-                {
-                    state.username.clear();
-                    state.error = None;
-                }
-            });
-        }
-        if let Some(error) = &state.error {
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new(error)
-                    .font(FontId::proportional(11.5))
-                    .color(theme.bad.c()),
-            );
-        }
-        if let Some(note) = &state.notice {
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new(note)
-                    .font(FontId::proportional(11.0))
-                    .color(theme.text_dim.c()),
-            );
-        }
-    });
-
-    ui.add_space(widgets::GAP);
-    sync_history(app, ui, theme);
-}
-
-fn account_row(
-    app: &App,
-    ui: &mut egui::Ui,
-    theme: &crate::theme::Theme,
-    account: &LinkedAccount,
-    unlink: &mut Option<i64>,
-    sync: &mut Option<AccountTarget>,
-    state: &AccountsUi,
-) {
-    ui.add_space(8.0);
-    ui.horizontal(|ui| {
-        widgets::chip(ui, theme, account.platform.label(), theme.text_dim.c());
-        ui.label(
-            RichText::new(&account.username)
-                .font(fonts::heading(13.0))
-                .color(theme.text.c()),
-        );
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let busy = state
-                .confirm_unlink
-                .filter(|id| *id == account.id)
-                .is_some();
-            if widgets::button(
-                ui,
-                theme,
-                if busy { "Remove?" } else { "Remove" },
-                ButtonKind::Danger,
-            )
-            .clicked()
-            {
-                *unlink = Some(account.id);
-            }
-            if widgets::button(ui, theme, "Sync", ButtonKind::Secondary).clicked() {
-                *sync = Some(AccountTarget {
-                    account_id: account.id,
-                    platform: account.platform,
-                    username: account.username.clone(),
-                    since: account.last_sync_at,
-                });
-            }
-        });
-    });
-
-    // The second line: how much is stored and when it last synced.
-    let ratings = app
-        .db
-        .latest_ratings(app.active_profile, account.id)
-        .unwrap_or_default();
-    let mut detail = format!("{} games", account.games);
-    if account.has_synced() {
-        if let Some(at) = account.last_sync_at {
-            detail.push_str(&format!(" · last sync {}", relative(at)));
-        }
-    } else {
-        detail.push_str(" · never synced");
-    }
-    if !ratings.is_empty() {
-        let text: Vec<String> = ratings
-            .iter()
-            .map(|(category, value)| format!("{category} {value}"))
-            .collect();
-        detail.push_str(&format!(" · {}", text.join(", ")));
-    }
-    if let Some(status) = &account.last_status
-        && status == "failed"
-    {
-        detail.push_str(" · last attempt failed");
-    }
-    ui.label(
-        RichText::new(detail)
-            .font(FontId::proportional(11.0))
-            .color(theme.text_dim.c()),
-    );
-}
-
-fn sync_history(app: &App, ui: &mut egui::Ui, theme: &crate::theme::Theme) {
-    let runs = app.db.sync_runs(app.active_profile, 8).unwrap_or_default();
-    widgets::card(ui, theme, 18.0, |ui| {
-        ui.horizontal(|ui| {
-            widgets::section_label(ui, theme, "Sync history");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                widgets::mono(
-                    ui,
-                    theme,
-                    &format!("{}", runs.len()),
-                    11.0,
-                    Some(theme.text_dim.c()),
-                );
-            });
-        });
-        ui.add_space(8.0);
-
-        if runs.is_empty() {
-            ui.label(
-                RichText::new("No sync has run for this profile yet.")
-                    .font(FontId::proportional(11.5))
-                    .color(theme.text_dim.c()),
-            );
-            return;
-        }
-
-        egui::Grid::new("sync-history-grid")
-            .num_columns(4)
-            .spacing(vec2(14.0, 6.0))
-            .show(ui, |ui| {
-                for header in ["When", "Platform", "Added / read", "Result"] {
-                    ui.label(
-                        RichText::new(header)
-                            .font(fonts::mono(10.0))
-                            .color(theme.text_dim.c()),
-                    );
-                }
-                ui.end_row();
-
-                for run in &runs {
-                    ui.label(
-                        RichText::new(format_date(run.started_at))
-                            .font(fonts::mono(11.0))
-                            .color(theme.text_dim.c()),
-                    );
-                    ui.label(
-                        RichText::new(
-                            Platform::parse(&run.platform)
-                                .map(|p| p.label())
-                                .unwrap_or(run.platform.as_str()),
-                        )
-                        .font(FontId::proportional(11.5))
-                        .color(theme.text.c()),
-                    );
-                    ui.label(
-                        RichText::new(format!("{} / {}", run.games_added, run.games_seen))
-                            .font(fonts::mono(11.0))
-                            .color(theme.text.c()),
-                    );
-                    let colour = if run.is_running() || run.status == "done" {
-                        theme.text_dim.c()
-                    } else {
-                        theme.bad.c()
-                    };
-                    let label = run
-                        .error
-                        .as_deref()
-                        .filter(|e| !e.is_empty())
-                        .map(|e| format!("{} · {e}", run.status))
-                        .unwrap_or_else(|| run.status.clone());
-                    ui.label(
-                        RichText::new(label)
-                            .font(FontId::proportional(11.0))
-                            .color(colour),
-                    );
-                    ui.end_row();
-                }
-            });
-    });
-}
-
-fn import_column(
-    app: &mut App,
-    ui: &mut egui::Ui,
-    theme: &crate::theme::Theme,
+    ui: &mut Ui,
+    theme: &Theme,
     state: &mut AccountsUi,
     accounts: &[LinkedAccount],
+    link: &mut Option<(Platform, String)>,
+    sync: &mut Option<AccountTarget>,
+    import_pgn: &mut bool,
+    cancel_sync: &mut bool,
 ) {
-    filters_card(app, ui, theme, state);
-    ui.add_space(widgets::GAP);
-    token_card(app, ui, theme, state);
-    ui.add_space(widgets::GAP);
-    queue_card(app, ui, theme, state, accounts);
-}
+    let syncing_any = app.sync_job.is_some();
+    let pgn_running = state.pgn_job.is_some();
 
-fn filters_card(
-    app: &mut App,
-    ui: &mut egui::Ui,
-    theme: &crate::theme::Theme,
-    state: &mut AccountsUi,
-) {
-    let mut changed = false;
-    let locale = app.locale;
-    widgets::card(ui, theme, 18.0, |ui| {
+    widgets::card_sized(ui, theme, crate::theme::CARD_PAD, None, |ui| {
         ui.horizontal(|ui| {
-            widgets::section_label(ui, theme, "Importers");
+            widgets::section_label(ui, theme, "LINKED ACCOUNTS");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let active = state.filters.active_count();
-                let label = match active {
-                    0 => "no filters".to_string(),
-                    1 => "1 filter".to_string(),
-                    n => format!("{n} filters"),
+                let resp = if pgn_running {
+                    widgets::disabled_button(ui, theme, "Importing PGN…")
+                } else {
+                    widgets::button_with_icon(
+                        ui,
+                        theme,
+                        "download",
+                        "Import PGN",
+                        ButtonKind::Secondary,
+                    )
                 };
-                widgets::mono(
-                    ui,
-                    theme,
-                    &label,
-                    11.0,
-                    Some(if active == 0 {
-                        theme.text_dim.c()
-                    } else {
-                        theme.accent.c()
-                    }),
+                if resp.clicked() {
+                    *import_pgn = true;
+                }
+            });
+        });
+        ui.add_space(4.0);
+
+        for platform in [Platform::ChessCom, Platform::Lichess] {
+            let account = accounts.iter().find(|a| a.platform == platform);
+            ui.push_id(("account-row", platform.label()), |ui| {
+                ui.allocate_ui_with_layout(
+                    vec2(ui.available_width(), ARCHIVE_TOP_ROW_H),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.set_width(ui.available_width());
+                        match account {
+                            Some(account) => {
+                                let avail = ui.available_width();
+                                let sync_w = SYNC_BUTTON_W;
+                                let left_w = (avail - sync_w - 8.0).max(220.0);
+                                ui.allocate_ui_with_layout(
+                                    vec2(left_w, ARCHIVE_TOP_ROW_H),
+                                    egui::Layout::left_to_right(egui::Align::Center),
+                                    |ui| {
+                                        ui.set_width(left_w);
+                                        ui.spacing_mut().item_spacing.x = 6.0;
+                                        ui.allocate_ui_with_layout(
+                                            vec2(PLATFORM_LABEL_W, ARCHIVE_TOP_ROW_H),
+                                            egui::Layout::left_to_right(egui::Align::Center),
+                                            |ui| {
+                                                ui.set_width(PLATFORM_LABEL_W);
+                                                trunc_label(
+                                                    ui,
+                                                    platform.label(),
+                                                    fonts::heading(ARCHIVE_PLAYER_SIZE),
+                                                    theme.text_dim.c(),
+                                                );
+                                            },
+                                        );
+                                        let name_w = 180.0;
+                                        ui.allocate_ui_with_layout(
+                                            vec2(name_w, ARCHIVE_TOP_ROW_H),
+                                            egui::Layout::left_to_right(egui::Align::Center),
+                                            |ui| {
+                                                ui.set_width(name_w);
+                                                trunc_label(
+                                                    ui,
+                                                    &account.username,
+                                                    fonts::heading(ARCHIVE_PLAYER_SIZE),
+                                                    theme.text.c(),
+                                                );
+                                            },
+                                        );
+                                        let (status, colour) = account_status(account, theme);
+                                        widgets::chip(ui, theme, &status, colour);
+                                        let last_sync = match account.last_sync_at {
+                                            Some(at) => format!("Last sync {}", relative(at)),
+                                            None => "Never synced".to_string(),
+                                        };
+                                        ui.label(
+                                            RichText::new(last_sync)
+                                                .font(fonts::prose(ARCHIVE_SMALL_SIZE))
+                                                .color(theme.text_dim.c()),
+                                        );
+                                    },
+                                );
+                                ui.allocate_ui_with_layout(
+                                    vec2(sync_w, ARCHIVE_TOP_ROW_H),
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.set_width(sync_w);
+                                        if syncing_any {
+                                            widgets::disabled_button(ui, theme, "Sync games");
+                                        } else if widgets::button(
+                                            ui,
+                                            theme,
+                                            "Sync games",
+                                            ButtonKind::Secondary,
+                                        )
+                                        .clicked()
+                                        {
+                                            *sync = Some(AccountTarget {
+                                                account_id: account.id,
+                                                platform: account.platform,
+                                                username: account.username.clone(),
+                                                since: account.last_sync_at,
+                                            });
+                                        }
+                                    },
+                                );
+                            }
+                            None => {
+                                ui.allocate_ui_with_layout(
+                                    vec2(PLATFORM_LABEL_W, ARCHIVE_TOP_ROW_H),
+                                    egui::Layout::left_to_right(egui::Align::Center),
+                                    |ui| {
+                                        ui.set_width(PLATFORM_LABEL_W);
+                                        trunc_label(
+                                            ui,
+                                            platform.label(),
+                                            fonts::heading(ARCHIVE_PLAYER_SIZE),
+                                            theme.text_dim.c(),
+                                        );
+                                    },
+                                );
+                                ui.add_space(2.0);
+                                let (field, hint) = match platform {
+                                    Platform::ChessCom => {
+                                        (&mut state.username, "Chess.com username")
+                                    }
+                                    Platform::Lichess => {
+                                        (&mut state.lichess_username, "Lichess username")
+                                    }
+                                };
+                                let entry = widgets::text_field_sized(
+                                    ui,
+                                    theme,
+                                    field,
+                                    hint,
+                                    false,
+                                    220.0,
+                                );
+                                let submitted = entry.lost_focus()
+                                    && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                                ui.add_space(6.0);
+                                if widgets::button(
+                                    ui,
+                                    theme,
+                                    "Connect",
+                                    ButtonKind::Secondary,
+                                )
+                                .clicked()
+                                    || submitted
+                                {
+                                    *link = Some((platform, field.trim().to_string()));
+                                }
+                            }
+                        }
+                    },
                 );
             });
-        });
-        if state.seed_job.is_some() {
-            ui.add_space(4.0);
-            widgets::mono(
-                ui,
-                theme,
-                "loading saved filters…",
-                10.5,
-                Some(theme.accent.c()),
-            );
+            if platform == Platform::ChessCom {
+                ui.add_space(2.0);
+            }
         }
-        ui.add_space(4.0);
-        ui.label(
-            RichText::new(
-                "The same filters decide what an import stores and which games the review \
-                 queue is built from.",
+
+        let job_line = app.sync_job.as_ref().map(|job| {
+            (
+                job.username.clone(),
+                job.progress.stage.clone(),
+                job.progress.seen,
+                job.progress.added,
+                job.progress.skipped,
+                job.elapsed().as_secs(),
+                job.is_cancelled(),
             )
-            .font(FontId::proportional(11.0))
-            .color(theme.text_dim.c()),
-        );
-        ui.add_space(10.0);
-
-        let half = pair_width(ui);
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                field_label(ui, theme, "Since");
-                if widgets::text_field_sized(
-                    ui,
-                    theme,
-                    &mut state.since_text,
-                    "2024-01-01",
-                    false,
-                    half,
-                )
-                .changed()
-                {
-                    changed = true;
-                }
-            });
-            ui.vertical(|ui| {
-                field_label(ui, theme, "Until");
-                if widgets::text_field_sized(
-                    ui,
-                    theme,
-                    &mut state.until_text,
-                    "2024-12-31",
-                    false,
-                    half,
-                )
-                .changed()
-                {
-                    changed = true;
-                }
-            });
         });
-        ui.add_space(8.0);
-
-        let mut rated = state.filters.rated_only;
-        if widgets::toggle(ui, theme, &mut rated, "Rated games only").changed() {
-            state.filters.rated_only = rated;
-            changed = true;
-        }
-
-        ui.add_space(8.0);
-        field_label(ui, theme, "Time control");
-        let mut class = state
-            .filters
-            .time_class
-            .and_then(|wanted| TimeClass::ALL.iter().position(|c| *c == wanted))
-            .map(|i| i + 1)
-            .unwrap_or(0);
-        let mut class_labels = vec!["Any"];
-        class_labels.extend(TimeClass::ALL.iter().map(|c| c.label()));
-        if widgets::segmented(
-            ui,
-            theme,
-            egui::Id::unique("filter-class"),
-            &class_labels,
-            &mut class,
-        ) {
-            state.filters.time_class = class
-                .checked_sub(1)
-                .and_then(|i| TimeClass::ALL.get(i).copied());
-            changed = true;
-        }
-
-        ui.add_space(8.0);
-        // Stacked rather than side by side: two segmented controls in one row
-        // want the full column width each, and together they overflow it.
-        field_label(ui, theme, locale.pick("Colour", "Color"));
-        let mut colour = match state.filters.colour {
-            Some(shakmaty::Color::White) => 1,
-            Some(shakmaty::Color::Black) => 2,
-            None => 0,
-        };
-        if widgets::segmented(
-            ui,
-            theme,
-            egui::Id::unique("filter-colour"),
-            &["Any", "White", "Black"],
-            &mut colour,
-        ) {
-            state.filters.colour = match colour {
-                1 => Some(shakmaty::Color::White),
-                2 => Some(shakmaty::Color::Black),
-                _ => None,
-            };
-            changed = true;
-        }
-
-        ui.add_space(8.0);
-        field_label(ui, theme, "Result");
-        let mut result = match state.filters.result {
-            Some(PlayerResult::Win) => 1,
-            Some(PlayerResult::Draw) => 2,
-            Some(PlayerResult::Loss) => 3,
-            _ => 0,
-        };
-        let result_labels = [
-            "Any",
-            PlayerResult::Win.label(),
-            PlayerResult::Draw.label(),
-            PlayerResult::Loss.label(),
-        ];
-        if widgets::segmented(
-            ui,
-            theme,
-            egui::Id::unique("filter-result"),
-            &result_labels,
-            &mut result,
-        ) {
-            state.filters.result = match result {
-                1 => Some(PlayerResult::Win),
-                2 => Some(PlayerResult::Draw),
-                3 => Some(PlayerResult::Loss),
-                _ => None,
-            };
-            changed = true;
-        }
-
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                field_label(ui, theme, "Opponent Elo from");
-                if widgets::text_field_sized(ui, theme, &mut state.min_elo_text, "any", false, half)
-                    .changed()
-                {
-                    changed = true;
-                }
-            });
-            ui.vertical(|ui| {
-                field_label(ui, theme, "to");
-                if widgets::text_field_sized(ui, theme, &mut state.max_elo_text, "any", false, half)
-                    .changed()
-                {
-                    changed = true;
-                }
-            });
-        });
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                field_label(ui, theme, "Opening");
-                if widgets::text_field_sized(
-                    ui,
-                    theme,
-                    &mut state.opening_text,
-                    "Sicilian",
-                    false,
-                    half,
-                )
-                .changed()
-                {
-                    changed = true;
-                }
-            });
-            ui.vertical(|ui| {
-                field_label(ui, theme, "Maximum games");
-                if widgets::text_field_sized(
-                    ui,
-                    theme,
-                    &mut state.max_games_text,
-                    "all",
-                    false,
-                    half,
-                )
-                .changed()
-                {
-                    changed = true;
-                }
-            });
-        });
-
-        if changed {
-            match state.commit_text() {
-                Ok(()) => {
-                    state.error = None;
-                    save_filters(app, state);
-                }
-                Err(message) => state.error = Some(message),
-            }
-        }
-
-        if let Some(error) = &state.error {
+        if let Some((username, stage, seen, added, skipped, elapsed, cancelled)) = job_line {
             ui.add_space(6.0);
-            ui.label(
-                RichText::new(error)
-                    .font(FontId::proportional(11.5))
-                    .color(theme.bad.c()),
+            indeterminate_progress(ui, theme, ui.available_width(), ARCHIVE_PROGRESS_H);
+            ui.add_space(4.0);
+            let stage = if stage.is_empty() {
+                "starting".to_string()
+            } else {
+                stage
+            };
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let label = if cancelled { "Stopping…" } else { "Cancel" };
+                    if widgets::button(ui, theme, label, ButtonKind::Ghost).clicked() && !cancelled
+                    {
+                        *cancel_sync = true;
+                    }
+                    ui.add_space(4.0);
+                    trunc_label(
+                        ui,
+                        &format!(
+                            "Importing {username} · {stage} · {seen} read · {added} stored · {skipped} skipped · {elapsed}s"
+                        ),
+                        fonts::prose(ARCHIVE_SMALL_SIZE),
+                        theme.text_dim.c(),
+                    );
+                });
+            });
+        }
+        if let Some(name) = state.pgn_name.clone() {
+            ui.add_space(6.0);
+            indeterminate_progress(ui, theme, ui.available_width(), ARCHIVE_PROGRESS_H);
+            ui.add_space(4.0);
+            trunc_label(
+                ui,
+                &format!("Importing PGN file {name}…"),
+                fonts::prose(ARCHIVE_SMALL_SIZE),
+                theme.text_dim.c(),
             );
         }
-
-        ui.add_space(10.0);
-        ui.horizontal(|ui| {
-            if widgets::button(ui, theme, "Reset filters", ButtonKind::Ghost).clicked() {
-                state.filters = ImportFilters::default();
-                state.sync_text_from_filters();
-                state.error = None;
-                save_filters(app, state);
-            }
-        });
     });
 }
 
-fn token_card(
-    app: &mut App,
-    ui: &mut egui::Ui,
-    theme: &crate::theme::Theme,
-    state: &mut AccountsUi,
+fn account_status(account: &LinkedAccount, theme: &Theme) -> (String, Color32) {
+    match account.last_status.as_deref() {
+        Some("failed") => ("Failed".into(), theme.bad.c()),
+        Some("running") | Some("started") => ("Syncing".into(), theme.accent.c()),
+        _ if account.has_synced() => ("Synced".into(), theme.good.c()),
+        _ => ("Not synced".into(), theme.text_dim.c()),
+    }
+}
+
+/// Slim non-blocking progress bar: one accent segment sliding across the rail.
+fn indeterminate_progress(ui: &mut Ui, theme: &Theme, width: f32, height: f32) {
+    ui.ctx().request_repaint();
+    let (rect, _) = ui.allocate_exact_size(vec2(width.max(1.0), height), Sense::hover());
+    let cr = CornerRadius::same(PROGRESS_RADIUS);
+    ui.painter()
+        .rect_filled(rect, cr, theme.text.with_alpha(18));
+    let seg_w = (rect.width() * PROGRESS_SEGMENT).min(rect.width());
+    let t = (ui.input(|i| i.time) * PROGRESS_SPEED as f64).fract() as f32;
+    let x = rect.left() + (rect.width() - seg_w) * t;
+    let seg = Rect::from_min_size(pos2(x, rect.top()), vec2(seg_w, rect.height()));
+    ui.painter().rect_filled(seg, cr, theme.accent.c());
+}
+
+/// The single filter row: search, result, source, time class, Reviewed only,
+/// sort. When rows are selected a compact action bar sits right below it.
+fn filter_row(
+    ui: &mut Ui,
+    theme: &Theme,
+    filter: &mut ArchiveFilter,
+    clear_selection: &mut bool,
+    queue_selected: &mut bool,
+    selected_count: usize,
 ) {
-    let stored = !state.token.trim().is_empty();
+    let fixed = RESULT_FILTER_W
+        + ARCHIVE_SOURCE_W
+        + ARCHIVE_TIME_W
+        + TOGGLE_TRACK_W
+        + TOGGLE_GAP
+        + TOGGLE_LABEL_W
+        + ARCHIVE_SORT_W
+        + ARCHIVE_FILTER_GAP * 5.0;
+    let search_w = ARCHIVE_SEARCH_W
+        .min((ui.available_width() - fixed).max(SEARCH_MIN_W));
 
-    widgets::card(ui, theme, 18.0, |ui| {
-        ui.horizontal(|ui| {
-            widgets::section_label(ui, theme, "Tokens");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (label, colour) = if stored {
-                    ("Lichess token saved", theme.text_dim.c())
-                } else {
-                    ("no token", theme.text_dim.c())
-                };
-                widgets::chip(ui, theme, label, colour);
-            });
-        });
-        ui.add_space(6.0);
-        ui.label(
-            RichText::new(
-                "An optional Lichess personal API token raises your rate limit and reaches your \
-                 private games. It is stored in this profile's settings on this machine and is \
-                 never written to a log or a sync record.",
-            )
-            .font(FontId::proportional(11.0))
-            .color(theme.text_dim.c()),
-        );
-        ui.add_space(8.0);
-        let response = widgets::text_field(ui, theme, &mut state.token, "lip_…", true);
-        let submitted = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            if widgets::button(ui, theme, "Save token", ButtonKind::Secondary).clicked()
-                || submitted
-            {
-                let value = state.token.trim().to_string();
-                let profile = app.active_profile;
-                let store = value.clone();
-                start_action(app, state, ActionKind::Token, "Saving token…", move |db| {
-                    db.set_setting(profile, TOKEN_KEY, &store)
-                        .map_err(|e| format!("Could not save the token: {e}"))?;
-                    Ok(AccountsDone::TokenSaved {
-                        cleared: value.is_empty(),
-                    })
-                });
-            }
-            if stored && widgets::button(ui, theme, "Clear", ButtonKind::Ghost).clicked() {
-                state.token.clear();
-                let profile = app.active_profile;
-                start_action(
-                    app,
-                    state,
-                    ActionKind::Token,
-                    "Clearing token…",
-                    move |db| {
-                        db.set_setting(profile, TOKEN_KEY, "")
-                            .map_err(|e| format!("Could not clear the token: {e}"))?;
-                        Ok(AccountsDone::TokenSaved { cleared: true })
-                    },
-                );
-            }
-        });
-
-        // Which export to read. NDJSON is the default because it keeps the
-        // platform's opening and speed; PGN is the plain alternative.
-        ui.add_space(12.0);
-        widgets::divider(ui, theme);
-        ui.add_space(10.0);
-        ui.horizontal(|ui| {
-            field_label(ui, theme, "Lichess export format");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                widgets::mono(
-                    ui,
-                    theme,
-                    if state.format == StreamFormat::Pgn {
-                        "one PGN after another"
-                    } else {
-                        "one JSON object per line"
-                    },
-                    10.5,
-                    Some(theme.text_dim.c()),
-                );
-            });
-        });
-        ui.add_space(4.0);
-        let mut choice = if state.format == StreamFormat::Pgn {
-            1
-        } else {
-            0
-        };
-        let format_labels = [StreamFormat::NdJson.label(), StreamFormat::Pgn.label()];
-        if widgets::segmented(
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = ARCHIVE_FILTER_GAP;
+        widgets::text_field_sized(
             ui,
             theme,
-            egui::Id::unique("lichess-format"),
-            &format_labels,
-            &mut choice,
-        ) {
-            state.format = if choice == 1 {
-                StreamFormat::Pgn
-            } else {
-                StreamFormat::NdJson
+            &mut filter.search,
+            "Search player or opening",
+            false,
+            search_w,
+        );
+
+        let mut result = filter.result;
+        egui::ComboBox::from_id_salt("archive-result")
+            .width(RESULT_FILTER_W)
+            .selected_text(result.label())
+            .show_ui(ui, |ui| {
+                for option in ArchiveResult::ALL {
+                    if widgets::selectable_row(ui, theme, option == result, option.label())
+                        .clicked()
+                    {
+                        result = option;
+                    }
+                }
+            });
+        filter.result = result;
+
+        let mut source = filter.source;
+        egui::ComboBox::from_id_salt("archive-source")
+            .width(ARCHIVE_SOURCE_W)
+            .selected_text(source.label())
+            .show_ui(ui, |ui| {
+                for option in ArchiveSource::ALL {
+                    if widgets::selectable_row(ui, theme, option == source, option.label())
+                        .clicked()
+                    {
+                        source = option;
+                    }
+                }
+            });
+        filter.source = source;
+
+        let time_label = filter.time_class.map(TimeClass::label).unwrap_or("All time");
+        egui::ComboBox::from_id_salt("archive-time")
+            .width(ARCHIVE_TIME_W)
+            .selected_text(time_label)
+            .show_ui(ui, |ui| {
+                if widgets::selectable_row(ui, theme, filter.time_class.is_none(), "All time")
+                    .clicked()
+                {
+                    filter.time_class = None;
+                }
+                for class in TimeClass::ALL {
+                    if widgets::selectable_row(
+                        ui,
+                        theme,
+                        filter.time_class == Some(class),
+                        class.label(),
+                    )
+                    .clicked()
+                    {
+                        filter.time_class = Some(class);
+                    }
+                }
+            });
+
+        archive_toggle(ui, theme, &mut filter.reviewed_only, "Reviewed only");
+
+        let mut sort = filter.sort;
+        egui::ComboBox::from_id_salt("archive-sort")
+            .width(ARCHIVE_SORT_W)
+            .selected_text(sort.label())
+            .show_ui(ui, |ui| {
+                for option in ArchiveSort::ALL {
+                    if widgets::selectable_row(ui, theme, option == sort, option.label())
+                        .clicked()
+                    {
+                        sort = option;
+                    }
+                }
+            });
+        filter.sort = sort;
+    });
+
+    if selected_count > 0 {
+        ui.add_space(ARCHIVE_FILTER_GAP);
+        widgets::card_sized(
+            ui,
+            theme,
+            8.0,
+            Some(ARCHIVE_ACTION_BAR_H),
+            |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!("{selected_count} selected"))
+                            .font(fonts::heading(ARCHIVE_PLAYER_SIZE))
+                            .color(theme.text.c()),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if widgets::button(
+                            ui,
+                            theme,
+                            "Review selected",
+                            ButtonKind::Primary,
+                        )
+                        .clicked()
+                        {
+                            *queue_selected = true;
+                        }
+                        ui.add_space(6.0);
+                        if widgets::button(ui, theme, "Clear", ButtonKind::Ghost).clicked() {
+                            *clear_selection = true;
+                        }
+                    });
+                });
+            },
+        );
+    }
+}
+
+/// Compact labeled switch sized for the filter row (the shared toggle is
+/// full-width and would break the single line).
+fn archive_toggle(ui: &mut Ui, theme: &Theme, on: &mut bool, label: &str) -> bool {
+    let font = fonts::heading(11.5);
+    let text_w = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), theme.text_dim.c())
+        .size()
+        .x;
+    let w = TOGGLE_TRACK_W + TOGGLE_GAP + text_w;
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, ARCHIVE_FILTER_H), Sense::click());
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    let track = Rect::from_center_size(
+        pos2(rect.left() + TOGGLE_TRACK_W / 2.0, rect.center().y),
+        vec2(TOGGLE_TRACK_W, TOGGLE_TRACK_H),
+    );
+    let cr = CornerRadius::same((TOGGLE_TRACK_H / 2.0) as u8);
+    if *on {
+        ui.painter().rect_filled(track, cr, theme.accent.c());
+    } else {
+        ui.painter().rect_filled(track, cr, theme.surface_3.c());
+        ui.painter().rect_stroke(
+            track,
+            cr,
+            Stroke::new(1.0, theme.border.c()),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let knob_x = if *on {
+        track.right() - TOGGLE_KNOB / 2.0 - 2.0
+    } else {
+        track.left() + TOGGLE_KNOB / 2.0 + 2.0
+    };
+    let knob_colour = if *on {
+        theme.on_accent()
+    } else {
+        theme.text_dim.c()
+    };
+    ui.painter()
+        .circle_filled(pos2(knob_x, track.center().y), TOGGLE_KNOB / 2.0, knob_colour);
+    ui.painter().text(
+        pos2(track.right() + TOGGLE_GAP, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        font,
+        theme.text_dim.c(),
+    );
+    if resp.has_focus() {
+        ui.painter().rect_stroke(
+            track.expand(2.0),
+            cr,
+            Stroke::new(1.5, theme.accent_highlight.c()),
+            egui::StrokeKind::Outside,
+        );
+    }
+    if resp.clicked() {
+        *on = !*on;
+        true
+    } else {
+        false
+    }
+}
+
+/// The virtualized archive list. Only rows intersecting the viewport plus a
+/// small buffer are painted; the block itself reserves the full height so the
+/// shell's scroll bar is accurate.
+fn archive_list(
+    ui: &mut Ui,
+    theme: &Theme,
+    board_theme: &Theme,
+    state: &mut AccountsUi,
+    accounts: &[LinkedAccount],
+) -> RowActions {
+    let mut actions = RowActions::default();
+    let width = ui.available_width();
+    let pitch = ARCHIVE_ROW_H + ARCHIVE_ROW_GAP;
+    let count = state.visible.len();
+
+    if count == 0 {
+        let (rect, _) = ui.allocate_exact_size(vec2(width, EMPTY_ROW_H), Sense::hover());
+        ui.painter().text(
+            pos2(rect.left() + 4.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            "No games match these filters.",
+            fonts::prose(ARCHIVE_META_SIZE),
+            theme.text_dim.c(),
+        );
+        return actions;
+    }
+
+    let total_h = count as f32 * pitch;
+    let (_, block) = ui.allocate_space(vec2(width, total_h));
+    let raw = visible_row_range(ui.clip_rect(), block.top(), pitch, count);
+    let range = buffered_range(raw, count, ARCHIVE_BUFFER_ROWS);
+
+    for pos in range {
+        let Some(&idx) = state.visible.get(pos) else {
+            continue;
+        };
+        let Some(row) = state.rows.get(idx) else {
+            continue;
+        };
+        let rect = Rect::from_min_size(
+            pos2(block.left(), block.top() + pos as f32 * pitch),
+            vec2(width, ARCHIVE_ROW_H),
+        );
+        draw_archive_row(
+            ui,
+            theme,
+            board_theme,
+            rect,
+            row,
+            accounts,
+            state.selected.contains(&row.id),
+            &state.replays,
+            &mut state.replay_pending,
+            &mut state.replay_requests,
+            &mut state.pieces,
+            &mut actions,
+        );
+    }
+    actions
+}
+
+/// Expand a visible row range by `buffer` rows on each side.
+fn buffered_range(visible: Range<usize>, count: usize, buffer: usize) -> Range<usize> {
+    if visible.is_empty() || count == 0 {
+        return 0..0;
+    }
+    let start = visible.start.saturating_sub(buffer);
+    let end = (visible.end + buffer).min(count);
+    start..end
+}
+
+/// Row indices whose fixed-pitch rects intersect `clip`, given the block's
+/// top edge. Used to skip off-screen rows without laying out or painting them.
+fn visible_row_range(clip: Rect, top: f32, pitch: f32, count: usize) -> Range<usize> {
+    if count == 0 || pitch <= 0.0 {
+        return 0..0;
+    }
+    let first = ((clip.top() - top) / pitch).floor().max(0.0) as usize;
+    if first >= count {
+        return 0..0;
+    }
+    let last = (((clip.bottom() - top) / pitch).ceil().max(0.0) as usize).min(count);
+    if last <= first { 0..0 } else { first..last }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_archive_row(
+    ui: &mut Ui,
+    theme: &Theme,
+    board_theme: &Theme,
+    rect: Rect,
+    row: &CatalogRow,
+    accounts: &[LinkedAccount],
+    is_selected: bool,
+    replays: &HashMap<i64, Option<Replay>>,
+    replay_pending: &mut HashSet<i64>,
+    replay_requests: &mut Vec<i64>,
+    pieces: &mut crate::assets::pieces::PieceArt,
+    actions: &mut RowActions,
+) {
+    let hover_resp = ui.interact(
+        rect,
+        ui.scope_id().with(("archive-row-bg", row.id)),
+        Sense::hover(),
+    );
+    paint_row_card(ui.painter(), theme, rect, hover_resp.hovered(), is_selected);
+
+    let inner = rect.shrink2(vec2(ARCHIVE_ROW_PAD_X, ROW_INNER_PAD_Y));
+    let inner_w = inner.width();
+    let inner_h = inner.height();
+    let player_colour = resolved_colour(row, accounts);
+    let flip = player_colour == Some(PieceColour::Black);
+
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt(("archive-row", row.id))
+            .max_rect(inner)
+            .layout(egui::Layout::left_to_right(egui::Align::Min)),
+    );
+    child.spacing_mut().item_spacing.x = ARCHIVE_THUMB_GAP;
+
+    // Left: final-position thumbnail, then a small clock line underneath.
+    let mut thumb_clicked = false;
+    let mut meta = (None, false, false);
+    child.allocate_ui_with_layout(
+        vec2(ARCHIVE_THUMB, inner_h),
+        egui::Layout::top_down(egui::Align::Min),
+        |ui| {
+            ui.set_width(ARCHIVE_THUMB);
+            ui.spacing_mut().item_spacing.y = ARCHIVE_LINE_GAP;
+            let (thumb_rect, thumb_resp) =
+                ui.allocate_exact_size(vec2(ARCHIVE_THUMB, ARCHIVE_THUMB), Sense::click());
+            let (plies, checkmate, stalemate) = {
+                if !replays.contains_key(&row.id) {
+                    if !replay_pending.contains(&row.id) {
+                        replay_requests.push(row.id);
+                    }
+                    let start = shakmaty::Board::new();
+                    board::thumbnail(
+                        ui.painter(),
+                        board_theme,
+                        pieces,
+                        ui.ctx(),
+                        &start,
+                        thumb_rect,
+                        flip,
+                    );
+                    (None, false, false)
+                } else {
+                    let replay = replays.get(&row.id).and_then(|r| r.as_ref());
+                    let start = shakmaty::Board::new();
+                    let board = replay.map(|r| &r.board).unwrap_or(&start);
+                    board::thumbnail(
+                        ui.painter(),
+                        board_theme,
+                        pieces,
+                        ui.ctx(),
+                        board,
+                        thumb_rect,
+                        flip,
+                    );
+                    match replay {
+                        Some(r) => (Some(r.plies), r.checkmate, r.stalemate),
+                        None => (None, false, false),
+                    }
+                }
             };
-            let profile = app.active_profile;
-            let accept = state.format.accept();
-            start_action(
-                app,
-                state,
-                ActionKind::Format,
-                "Saving format…",
-                move |db| {
-                    db.set_setting(profile, FORMAT_KEY, accept)
-                        .map_err(|e| format!("Could not save the export format: {e}"))?;
-                    Ok(AccountsDone::FormatSaved)
+            meta = (plies, checkmate, stalemate);
+            if thumb_resp.hovered() {
+                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                ui.painter().rect_filled(
+                    thumb_rect,
+                    CornerRadius::same(THUMB_HOVER_RADIUS as u8),
+                    theme.bg.with_alpha(110),
+                );
+                ui.painter().text(
+                    thumb_rect.center(),
+                    Align2::CENTER_CENTER,
+                    "Review",
+                    fonts::heading(12.5),
+                    theme.accent_highlight.c(),
+                );
+            }
+            if thumb_resp.clicked() {
+                thumb_clicked = true;
+            }
+            ui.allocate_ui_with_layout(
+                vec2(ARCHIVE_THUMB, CLOCK_LABEL_H),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.set_width(ARCHIVE_THUMB);
+                    ui.spacing_mut().item_spacing.x = 3.0;
+                    clock_icon(ui, theme.text_dim.c(), CLOCK_ICON);
+                    trunc_label(
+                        ui,
+                        &row.clock_label(),
+                        fonts::mono(ARCHIVE_SMALL_SIZE),
+                        theme.text_dim.c(),
+                    );
                 },
             );
-        }
-    });
-}
+        },
+    );
 
-fn queue_card(
-    app: &mut App,
-    ui: &mut egui::Ui,
-    theme: &crate::theme::Theme,
-    state: &mut AccountsUi,
-    accounts: &[LinkedAccount],
-) {
-    let profile = app.active_profile;
-    let imported: i64 = accounts.iter().map(|a| a.games).sum();
-    let queued = app.db.queue_counts(profile).unwrap_or_default();
+    let (plies, checkmate, stalemate) = meta;
 
-    widgets::card(ui, theme, 18.0, |ui| {
-        ui.horizontal(|ui| {
-            widgets::section_label(ui, theme, "Library");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                widgets::mono(
-                    ui,
-                    theme,
-                    &format!("{imported} imported"),
-                    11.0,
-                    Some(theme.text_dim.c()),
+    // Center: both players, rating changes, opening, move count, termination.
+    let center_w = (inner_w
+        - ARCHIVE_THUMB
+        - ARCHIVE_RESULT_W
+        - ARCHIVE_DATE_W
+        - ARCHIVE_CHECK_W
+        - ARCHIVE_THUMB_GAP * 4.0)
+        .max(120.0);
+    child.allocate_ui_with_layout(
+        vec2(center_w, inner_h),
+        egui::Layout::top_down(egui::Align::Min),
+        |ui| {
+            ui.set_width(center_w);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.add_space(ICON_TOP_GAP);
+            player_line(
+                ui,
+                theme,
+                theme_row_player(row, PieceColour::White),
+                PieceColour::White,
+                center_w,
+            );
+            ui.add_space(ARCHIVE_LINE_GAP);
+            player_line(
+                ui,
+                theme,
+                theme_row_player(row, PieceColour::Black),
+                PieceColour::Black,
+                center_w,
+            );
+            ui.add_space(META_TOP_GAP);
+            ui.allocate_ui_with_layout(
+                vec2(center_w, ARCHIVE_LINE_H),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.set_width(center_w);
+                    ui.spacing_mut().item_spacing.x = CELL_GAP;
+                    let moves = match plies {
+                        Some(p) => move_count_label(p),
+                        None => "…".to_string(),
+                    };
+                    let term = termination_text(row, checkmate, stalemate);
+                    let term_w = if term.is_some() { TERM_W } else { 0.0 };
+                    let opening_w = (center_w - MOVE_W - term_w - 18.0).max(60.0);
+                    ui.allocate_ui_with_layout(
+                        vec2(opening_w, ARCHIVE_LINE_H),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.set_width(opening_w);
+                            trunc_label(
+                                ui,
+                                &row.opening,
+                                fonts::heading(ARCHIVE_META_SIZE),
+                                theme.text.c(),
+                            );
+                        },
+                    );
+                    ui.label(
+                        RichText::new("·")
+                            .font(fonts::heading(ARCHIVE_META_SIZE))
+                            .color(theme.text_dim.c()),
+                    );
+                    ui.allocate_ui_with_layout(
+                        vec2(MOVE_W, ARCHIVE_LINE_H),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.set_width(MOVE_W);
+                            trunc_label(
+                                ui,
+                                &moves,
+                                fonts::mono(11.0),
+                                theme.text_dim.c(),
+                            );
+                        },
+                    );
+                    if let Some(term) = term {
+                        ui.label(
+                            RichText::new("·")
+                                .font(fonts::heading(ARCHIVE_META_SIZE))
+                                .color(theme.text_dim.c()),
+                        );
+                        ui.allocate_ui_with_layout(
+                            vec2(term_w, ARCHIVE_LINE_H),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.set_width(term_w);
+                                trunc_label(
+                                    ui,
+                                    &term,
+                                    fonts::heading(ARCHIVE_META_SIZE),
+                                    theme.text_dim.c(),
+                                );
+                            },
+                        );
+                    }
+                },
+            );
+        },
+    );
+
+    // Result column: POV icon + score, then accuracy or a secondary Review
+    // button (never a primary button: only the action bar uses that green).
+    let mut review_clicked = false;
+    child.allocate_ui_with_layout(
+        vec2(ARCHIVE_RESULT_W, inner_h),
+        egui::Layout::top_down(egui::Align::Center),
+        |ui| {
+            ui.set_width(ARCHIVE_RESULT_W);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.add_space(12.0);
+            let result = row_result(row, accounts);
+            let (icon_name, colour) = match result {
+                PlayerResult::Win => ("result-win", theme.good.c()),
+                PlayerResult::Loss => ("result-loss", theme.bad.c()),
+                PlayerResult::Draw => ("result-draw", theme.text_dim.c()),
+                PlayerResult::Unknown => ("result-draw", theme.text_dim.c()),
+            };
+            ui.horizontal(|ui| {
+                ui.add_space(4.0);
+                let (icon_rect, _) = ui.allocate_exact_size(
+                    vec2(ARCHIVE_RESULT_ICON, ARCHIVE_RESULT_ICON),
+                    Sense::hover(),
+                );
+                icons::paint(ui, icon_name, icon_rect, colour);
+                ui.label(
+                    RichText::new(score_text(&row.result))
+                        .font(fonts::mono(13.0))
+                        .color(theme.text.c()),
                 );
             });
-        });
-        ui.add_space(6.0);
-        ui.label(
-            RichText::new(format!(
-                "{} queued · {} pending",
-                queued.total(),
-                queued.pending + queued.running
-            ))
-            .font(FontId::proportional(11.5))
-            .color(theme.text_dim.c()),
-        );
+            ui.add_space(6.0);
+            if let Some(acc) = archive_accuracy_text(row) {
+                trunc_label(ui, &acc, fonts::mono(ARCHIVE_SMALL_SIZE), theme.text_dim.c());
+            } else if review_button(ui, theme) {
+                review_clicked = true;
+            }
+        },
+    );
 
-        // A short preview of what the filters currently match, read from the
-        // stored library with the same filter the queue and the importer use.
-        // It is the honest answer to "what will this queue?".
-        let preview: Vec<_> = app
-            .db
-            .library(profile, 400)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|row| state.filters.matches(row))
-            .take(4)
-            .collect();
-        ui.add_space(8.0);
-        if preview.is_empty() {
+    // Date column.
+    child.allocate_ui_with_layout(
+        vec2(ARCHIVE_DATE_W, inner_h),
+        egui::Layout::right_to_left(egui::Align::Center),
+        |ui| {
+            ui.set_width(ARCHIVE_DATE_W);
             ui.label(
-                RichText::new("No imported game matches the current filters.")
-                    .font(FontId::proportional(11.0))
+                RichText::new(format_date(row.played_at.unwrap_or(row.imported_at)))
+                    .font(fonts::mono(10.5))
                     .color(theme.text_dim.c()),
             );
-        } else {
-            for row in &preview {
-                ui.horizontal(|ui| {
-                    widgets::chip(ui, theme, row.player_result().label(), theme.text_dim.c());
-                    ui.label(
-                        RichText::new(row.title())
-                            .font(FontId::proportional(11.5))
-                            .color(theme.text.c()),
-                    );
-                    if let Some(at) = row.played_at {
-                        widgets::mono(ui, theme, &format_date(at), 10.5, Some(theme.text_dim.c()));
-                    }
-                });
+        },
+    );
+
+    // Selection checkbox.
+    let mut toggled = false;
+    child.allocate_ui_with_layout(
+        vec2(ARCHIVE_CHECK_W, inner_h),
+        egui::Layout::right_to_left(egui::Align::Center),
+        |ui| {
+            ui.set_width(ARCHIVE_CHECK_W);
+            if archive_checkbox(ui, theme, is_selected) {
+                toggled = true;
             }
-        }
-        ui.add_space(10.0);
-        ui.horizontal(|ui| {
-            let label = match state.filters.active_count() {
-                0 => "Queue matching games".to_string(),
-                n => format!("Queue matching games ({n} filters)"),
+        },
+    );
+
+    let row_resp = ui.interact(
+        rect,
+        ui.scope_id().with(("archive-row-click", row.id)),
+        Sense::click(),
+    );
+    if hover_resp.hovered() || row_resp.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    if toggled {
+        actions.toggle_select = Some(row.id);
+    } else if thumb_clicked || review_clicked || row_resp.clicked() {
+        actions.review = Some(row.id);
+    }
+}
+
+/// The row reference passed to the player line helper.
+fn theme_row_player(row: &CatalogRow, colour: PieceColour) -> PlayerSide<'_> {
+    let (name, elo, diff) = match colour {
+        PieceColour::White => (&row.white, row.white_elo, row.white_rating_diff),
+        PieceColour::Black => (&row.black, row.black_elo, row.black_rating_diff),
+    };
+    PlayerSide { name, elo, diff }
+}
+
+struct PlayerSide<'a> {
+    name: &'a str,
+    elo: Option<i64>,
+    diff: Option<i32>,
+}
+
+fn player_line(ui: &mut Ui, theme: &Theme, side: PlayerSide<'_>, colour: PieceColour, width: f32) {
+    let PlayerSide { name, elo, diff } = side;
+    ui.allocate_ui_with_layout(
+        vec2(width, ARCHIVE_LINE_H),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.set_width(width);
+            ui.spacing_mut().item_spacing.x = ARCHIVE_SQ_GAP;
+            let (sq, _) =
+                ui.allocate_exact_size(vec2(ARCHIVE_SQ, ARCHIVE_SQ), Sense::hover());
+            let fill = match colour {
+                PieceColour::White => theme.board_light.c(),
+                PieceColour::Black => theme.surface.c(),
             };
-            if widgets::button(ui, theme, &label, ButtonKind::Secondary).clicked() {
-                let filters = state.filters.clone();
-                start_action(
-                    app,
-                    state,
-                    ActionKind::Queue,
-                    "Building queue…",
-                    move |db| {
-                        db.enqueue_matching(profile, &filters, true)
-                            .map(AccountsDone::Queued)
-                            .map_err(|e| format!("Could not build the queue: {e}"))
+            ui.painter().rect_filled(
+                sq,
+                CornerRadius::same(2),
+                fill,
+            );
+            ui.painter().rect_stroke(
+                sq,
+                CornerRadius::same(2),
+                Stroke::new(1.0, theme.border.c()),
+                egui::StrokeKind::Inside,
+            );
+            let reserved = ELO_W + DIFF_W + CELL_GAP * 2.0;
+            let name_w = (width - ARCHIVE_SQ - reserved - ARCHIVE_SQ_GAP * 3.0).max(40.0);
+            ui.allocate_ui_with_layout(
+                vec2(name_w, ARCHIVE_LINE_H),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.set_width(name_w);
+                    trunc_label(
+                        ui,
+                        name,
+                        fonts::heading(ARCHIVE_PLAYER_SIZE),
+                        theme.text.c(),
+                    );
+                },
+            );
+            ui.allocate_ui_with_layout(
+                vec2(ELO_W, ARCHIVE_LINE_H),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.set_width(ELO_W);
+                    if let Some(elo) = elo {
+                        ui.label(
+                            RichText::new(format!("({elo})"))
+                                .font(fonts::mono(11.0))
+                                .color(theme.text_dim.c()),
+                        );
+                    }
+                },
+            );
+            if let Some(d) = diff {
+                let (text, colour) = if d > 0 {
+                    (format!("+{d}"), theme.good.c())
+                } else if d < 0 {
+                    (format!("{d}"), theme.bad.c())
+                } else {
+                    ("0".to_string(), theme.text_dim.c())
+                };
+                ui.allocate_ui_with_layout(
+                    vec2(DIFF_W, ARCHIVE_LINE_H),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.set_width(DIFF_W);
+                        trunc_label(ui, &text, fonts::mono(11.0), colour);
                     },
                 );
             }
-            if widgets::button(ui, theme, "Open review queue", ButtonKind::Ghost).clicked() {
-                app.navigate(Route::ReviewQueue, ui.ctx());
-            }
-        });
-    });
-}
-
-fn field_label(ui: &mut egui::Ui, theme: &crate::theme::Theme, text: &str) {
-    ui.label(
-        RichText::new(text)
-            .font(fonts::mono(10.0))
-            .color(theme.text_dim.c()),
-    );
-}
-
-/// Persist the filters off the interface thread (JSON encode + write).
-fn start_action<F>(app: &mut App, state: &mut AccountsUi, kind: ActionKind, label: &str, work: F)
-where
-    F: FnOnce(&mut crate::data::Db) -> Result<AccountsDone, String> + Send + 'static,
-{
-    state.start_action(app, kind, label, work);
-}
-
-fn save_filters(app: &mut App, state: &mut AccountsUi) {
-    let profile = app.active_profile;
-    let filters = state.filters.clone();
-    start_action(
-        app,
-        state,
-        ActionKind::Filters,
-        "Saving filters…",
-        move |db| {
-            db.set_setting(profile, FILTERS_KEY, &filters.to_json())
-                .map_err(|e| format!("Could not save the filters: {e}"))?;
-            Ok(AccountsDone::FiltersSaved)
         },
     );
 }
 
-/// Width of one field in a two-field row, leaving a gap between them.
-fn pair_width(ui: &egui::Ui) -> f32 {
-    ((ui.available_width() - 10.0) / 2.0).max(60.0)
+/// A compact 18 px checkbox; checked uses the accent fill and the on-accent
+/// check icon.
+fn archive_checkbox(ui: &mut Ui, theme: &Theme, checked: bool) -> bool {
+    let (rect, resp) =
+        ui.allocate_exact_size(vec2(ARCHIVE_CHECK_W, CHECKBOX_SIZE), Sense::click());
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    let box_rect = Rect::from_center_size(rect.center(), vec2(CHECKBOX_SIZE, CHECKBOX_SIZE));
+    let cr = CornerRadius::same(CHECKBOX_RADIUS as u8);
+    if checked {
+        ui.painter().rect_filled(box_rect, cr, theme.accent.c());
+        let c = box_rect.center();
+        let ink = theme.on_accent();
+        let p = ui.painter();
+        p.line_segment(
+            [
+                pos2(c.x - CHECKBOX_INSET * 1.4, c.y + 0.2),
+                pos2(c.x - CHECKBOX_INSET * 0.3, c.y + CHECKBOX_INSET),
+            ],
+            Stroke::new(CHECKBOX_STROKE, ink),
+        );
+        p.line_segment(
+            [
+                pos2(c.x - CHECKBOX_INSET * 0.3, c.y + CHECKBOX_INSET),
+                pos2(c.x + CHECKBOX_INSET * 1.5, c.y - CHECKBOX_CENTER_OFFSET),
+            ],
+            Stroke::new(CHECKBOX_STROKE, ink),
+        );
+    } else {
+        ui.painter().rect_filled(box_rect, cr, theme.surface.c());
+        ui.painter().rect_stroke(
+            box_rect,
+            cr,
+            Stroke::new(
+                1.0,
+                if resp.hovered() {
+                    theme.accent_highlight.c()
+                } else {
+                    theme.border.c()
+                },
+            ),
+            egui::StrokeKind::Inside,
+        );
+    }
+    if resp.has_focus() {
+        ui.painter().rect_stroke(
+            box_rect.expand(1.5),
+            cr,
+            Stroke::new(1.5, theme.accent_highlight.c()),
+            egui::StrokeKind::Outside,
+        );
+    }
+    resp.clicked()
+}
+
+/// Secondary "Review" button in a row. Deliberately neutral (secondary
+/// surface), so the only green button on the screen is "Review selected".
+fn review_button(ui: &mut Ui, theme: &Theme) -> bool {
+    widgets::button(ui, theme, "Review", ButtonKind::Secondary).clicked()
+}
+
+fn paint_row_card(
+    painter: &egui::Painter,
+    theme: &Theme,
+    rect: Rect,
+    hovered: bool,
+    selected: bool,
+) {
+    let cr = CornerRadius::same(ROW_RADIUS);
+    painter.rect_filled(rect, cr, widgets::panel_fill(theme));
+    if selected {
+        painter.rect_filled(rect, cr, theme.accent.with_alpha(22));
+    } else if hovered {
+        painter.rect_filled(rect, cr, theme.accent.with_alpha(10));
+    }
+    let stroke = if selected {
+        theme.accent.with_alpha(160)
+    } else if hovered {
+        theme.accent.with_alpha(110)
+    } else {
+        theme.border.c()
+    };
+    painter.rect_stroke(
+        rect,
+        cr,
+        Stroke::new(if selected { 1.5 } else { 1.0 }, stroke),
+        egui::StrokeKind::Inside,
+    );
+    let y = rect.top() + 0.5;
+    painter.line_segment(
+        [pos2(rect.left() + ROW_RADIUS as f32, y), rect.center_top()],
+        Stroke::new(1.0, theme.text.with_alpha(30)),
+    );
+    painter.line_segment(
+        [rect.center_top(), pos2(rect.right() - ROW_RADIUS as f32, y)],
+        Stroke::new(1.0, theme.text.with_alpha(8)),
+    );
+}
+
+fn clock_icon(ui: &mut Ui, colour: Color32, size: f32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
+    let c = rect.center();
+    let r = size * 0.3;
+    let p = ui.painter();
+    p.circle_stroke(c, r, Stroke::new(1.1, colour));
+    p.line_segment([c, pos2(c.x, c.y - r * 0.55)], Stroke::new(1.1, colour));
+    p.line_segment(
+        [c, pos2(c.x + r * 0.4, c.y + r * 0.2)],
+        Stroke::new(1.1, colour),
+    );
+}
+
+fn trunc_label(ui: &mut Ui, text: &str, font: FontId, colour: Color32) {
+    ui.add(egui::Label::new(RichText::new(text).font(font).color(colour)).truncate());
+}
+
+/// Where a row's game came from: PGN rows are identified by their stable
+/// `pgn://` URL before falling back to the platform column.
+fn row_source(row: &CatalogRow) -> ArchiveSource {
+    if row.url.starts_with("pgn://") {
+        return ArchiveSource::Pgn;
+    }
+    match row.platform {
+        Platform::ChessCom => ArchiveSource::ChessCom,
+        Platform::Lichess => ArchiveSource::Lichess,
+    }
+}
+
+/// The active profile's side in a row. Synced rows already store it; imported
+/// PGN rows have no account colour, so a linked username matching White or
+/// Black resolves the point of view for them too.
+fn resolved_colour(row: &CatalogRow, accounts: &[LinkedAccount]) -> Option<PieceColour> {
+    if let Some(colour) = row.player_colour {
+        return Some(colour);
+    }
+    if !row.url.starts_with("pgn://") {
+        return None;
+    }
+    let white = row.white.trim();
+    let black = row.black.trim();
+    for account in accounts {
+        let name = account.username.trim();
+        if name.is_empty() {
+            continue;
+        }
+        if name.eq_ignore_ascii_case(white) && !name.eq_ignore_ascii_case(black) {
+            return Some(PieceColour::White);
+        }
+        if name.eq_ignore_ascii_case(black) && !name.eq_ignore_ascii_case(white) {
+            return Some(PieceColour::Black);
+        }
+    }
+    None
+}
+
+/// Result from the active profile's point of view. Falls back to a neutral
+/// draw for `1/2-1/2` and unknown otherwise, never inventing a side.
+fn row_result(row: &CatalogRow, accounts: &[LinkedAccount]) -> PlayerResult {
+    if row.player_colour.is_some() {
+        return row.player_result();
+    }
+    match resolved_colour(row, accounts) {
+        Some(colour) => row.result_for(colour),
+        None => row.player_result(),
+    }
+}
+
+/// A game is reviewed when a review stored an accuracy for either side.
+fn row_is_reviewed(row: &CatalogRow) -> bool {
+    row.accuracy_white.is_some() || row.accuracy_black.is_some()
+}
+
+/// Both stored accuracies when both exist, otherwise the one that does.
+fn archive_accuracy_text(row: &CatalogRow) -> Option<String> {
+    match (row.accuracy_white, row.accuracy_black) {
+        (Some(w), Some(b)) => Some(format!("{w:.1}% · {b:.1}%")),
+        (Some(v), None) | (None, Some(v)) => Some(format!("{v:.1}%")),
+        (None, None) => None,
+    }
+}
+
+fn score_text(result: &str) -> &str {
+    match result {
+        "1-0" | "0-1" | "1/2-1/2" => result,
+        _ => "-",
+    }
+}
+
+fn termination_text(row: &CatalogRow, checkmate: bool, stalemate: bool) -> Option<String> {
+    if let Some(t) = row.termination.as_deref() {
+        if let Some(label) = termination_label(t) {
+            return Some(label.to_string());
+        }
+    }
+    if checkmate {
+        return Some("Checkmate".into());
+    }
+    if stalemate {
+        return Some("Stalemate".into());
+    }
+    match row.result.as_str() {
+        "1/2-1/2" => Some("Draw".into()),
+        _ => None,
+    }
 }
 
 /// The sync cursor to resume from after linking `account_id`.
@@ -1363,6 +2130,15 @@ fn relative(secs: i64) -> String {
 
 fn plural(n: i64) -> &'static str {
     if n == 1 { "" } else { "s" }
+}
+
+fn truncate(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let mut out: String = text.chars().take(max.saturating_sub(1)).collect();
+    out.push('…');
+    out
 }
 
 #[cfg(test)]
@@ -1496,5 +2272,210 @@ mod tests {
         assert_eq!(relative(now - 3_600), "1 hour ago");
         assert_eq!(relative(now - 90_000), "1 day ago");
         assert_eq!(relative(now - 200_000), "2 days ago");
+    }
+
+    fn catalog_row(
+        queue_state: Option<&str>,
+        player_colour: Option<PieceColour>,
+        accuracy_white: Option<f64>,
+        accuracy_black: Option<f64>,
+    ) -> CatalogRow {
+        CatalogRow {
+            id: 1,
+            platform: Platform::ChessCom,
+            url: "https://example.test/g/1".into(),
+            white: "Me".into(),
+            black: "Them".into(),
+            white_elo: Some(1500),
+            black_elo: Some(1510),
+            result: "1-0".into(),
+            time_control: Some("600".into()),
+            time_class: Some(TimeClass::Rapid),
+            player_colour,
+            rated: true,
+            eco: Some("C50".into()),
+            opening: "Italian Game".into(),
+            played_at: Some(1_700_000_000),
+            imported_at: 1_700_000_100,
+            account_username: Some("me".into()),
+            accuracy_white,
+            accuracy_black,
+            queue_state: queue_state.map(str::to_string),
+            termination: Some("Normal".into()),
+            white_rating_diff: Some(0),
+            black_rating_diff: Some(0),
+        }
+    }
+
+    #[test]
+    fn reviewed_and_accuracy_follow_stored_accuracies() {
+        let white = Some(PieceColour::White);
+        let reviewed = catalog_row(Some("done"), white, Some(80.0), Some(70.0));
+        assert!(row_is_reviewed(&reviewed));
+        assert_eq!(archive_accuracy_text(&reviewed).as_deref(), Some("80.0% · 70.0%"));
+
+        let black_only = catalog_row(None, Some(PieceColour::Black), None, Some(61.5));
+        assert!(row_is_reviewed(&black_only));
+        assert_eq!(archive_accuracy_text(&black_only).as_deref(), Some("61.5%"));
+
+        let unreviewed = catalog_row(None, white, None, None);
+        assert!(!row_is_reviewed(&unreviewed));
+        assert_eq!(archive_accuracy_text(&unreviewed), None);
+    }
+
+    #[test]
+    fn result_filter_matches_the_profile_point_of_view() {
+        let white_row = catalog_row(None, Some(PieceColour::White), None, None);
+        let black_row = catalog_row(None, Some(PieceColour::Black), None, None);
+        // White won, so black's player result is a loss.
+        assert_eq!(row_result(&white_row, &[]), PlayerResult::Win);
+        assert_eq!(row_result(&black_row, &[]), PlayerResult::Loss);
+
+        let mut filter = ArchiveFilter {
+            result: ArchiveResult::Wins,
+            ..Default::default()
+        };
+        assert!(filter.matches(&white_row, &[]));
+        assert!(!filter.matches(&black_row, &[]));
+        filter.result = ArchiveResult::Losses;
+        assert!(!filter.matches(&white_row, &[]));
+        assert!(filter.matches(&black_row, &[]));
+    }
+
+    #[test]
+    fn pgn_rows_resolve_their_side_from_linked_usernames_and_stay_neutral_otherwise() {
+        let mut pgn = catalog_row(None, None, None, None);
+        pgn.url = "pgn://abc".into();
+        pgn.platform = Platform::ChessCom;
+        pgn.white = "Ibra1006i".into();
+        pgn.black = "Opponent".into();
+        pgn.result = "1-0".into();
+
+        assert_eq!(row_source(&pgn), ArchiveSource::Pgn);
+        assert_eq!(row_result(&pgn, &[]), PlayerResult::Unknown);
+
+        let accounts = vec![linked(1, None)];
+        assert_eq!(resolved_colour(&pgn, &accounts), Some(PieceColour::White));
+        assert_eq!(row_result(&pgn, &accounts), PlayerResult::Win);
+
+        let mut draw = pgn.clone();
+        draw.result = "1/2-1/2".into();
+        assert_eq!(row_result(&draw, &accounts), PlayerResult::Draw);
+
+        let mut no_match = pgn.clone();
+        no_match.white = "Someone".into();
+        no_match.black = "Else".into();
+        assert_eq!(row_result(&no_match, &accounts), PlayerResult::Unknown);
+    }
+
+    #[test]
+    fn source_and_search_filters_narrow_the_archive() {
+        let mut pgn = catalog_row(None, Some(PieceColour::White), None, None);
+        pgn.url = "pgn://abc".into();
+        pgn.opening = "Sicilian Defence".into();
+        let mut lichess = catalog_row(None, Some(PieceColour::White), None, None);
+        lichess.platform = Platform::Lichess;
+        lichess.url = "https://lichess.org/abc".into();
+        lichess.white = "Magnus".into();
+        lichess.time_class = Some(TimeClass::Blitz);
+
+        assert_eq!(row_source(&pgn), ArchiveSource::Pgn);
+        assert_eq!(row_source(&lichess), ArchiveSource::Lichess);
+
+        let mut filter = ArchiveFilter {
+            source: ArchiveSource::Pgn,
+            ..Default::default()
+        };
+        assert!(filter.matches(&pgn, &[]));
+        assert!(!filter.matches(&lichess, &[]));
+
+        filter.source = ArchiveSource::Lichess;
+        assert!(!filter.matches(&pgn, &[]));
+        assert!(filter.matches(&lichess, &[]));
+
+        filter.source = ArchiveSource::All;
+        filter.search = "  magnus ".into();
+        assert!(filter.matches(&lichess, &[]));
+        assert!(!filter.matches(&pgn, &[]));
+
+        filter.search = "sicilian".into();
+        assert!(filter.matches(&pgn, &[]));
+        assert!(!filter.matches(&lichess, &[]));
+
+        filter.search.clear();
+        filter.time_class = Some(TimeClass::Blitz);
+        assert!(filter.matches(&lichess, &[]));
+        assert!(!filter.matches(&pgn, &[]));
+    }
+
+    #[test]
+    fn reviewed_only_filter_uses_stored_accuracies() {
+        let reviewed = catalog_row(None, Some(PieceColour::White), Some(82.0), None);
+        let plain = catalog_row(None, Some(PieceColour::White), None, None);
+        let filter = ArchiveFilter {
+            reviewed_only: true,
+            ..Default::default()
+        };
+        assert!(filter.matches(&reviewed, &[]));
+        assert!(!filter.matches(&plain, &[]));
+    }
+
+    #[test]
+    fn view_sorts_by_date_newest_or_oldest_and_rebuilds_on_change() {
+        let mut state = AccountsUi::default();
+        let mut a = catalog_row(None, Some(PieceColour::White), None, None);
+        a.id = 1;
+        a.played_at = Some(100);
+        let mut b = catalog_row(None, Some(PieceColour::White), None, None);
+        b.id = 2;
+        b.played_at = Some(300);
+        let mut c = catalog_row(None, Some(PieceColour::White), None, None);
+        c.id = 3;
+        c.played_at = Some(200);
+        state.rows = vec![a, b, c];
+        state.refresh_view(&[]);
+        assert_eq!(state.visible, vec![1, 2, 0]);
+        state.filter.sort = ArchiveSort::Oldest;
+        state.refresh_view(&[]);
+        assert_eq!(state.visible, vec![0, 2, 1]);
+        state.filter.search = "nobody".into();
+        state.refresh_view(&[]);
+        assert!(state.visible.is_empty());
+    }
+
+    #[test]
+    fn visible_row_range_skips_offscreen_rows() {
+        let clip = Rect::from_min_max(pos2(0.0, 100.0), pos2(400.0, 300.0));
+        // Pitch 104: rows 0..3 intersect y=100..300 partially/fully.
+        let range = visible_row_range(clip, 0.0, 104.0, 100);
+        assert_eq!(range, 0..3);
+        let range = visible_row_range(clip, 1000.0, 104.0, 100);
+        assert_eq!(range, 0..0);
+        let range = visible_row_range(clip, 0.0, 104.0, 0);
+        assert_eq!(range, 0..0);
+        let range = visible_row_range(clip, 0.0, 0.0, 10);
+        assert_eq!(range, 0..0);
+    }
+
+    #[test]
+    fn buffer_expands_the_visible_range_without_leaving_the_rows() {
+        assert_eq!(buffered_range(0..0, 100, 4), 0..0);
+        assert_eq!(buffered_range(0..0, 0, 4), 0..0);
+        assert_eq!(buffered_range(10..12, 100, 4), 6..16);
+        assert_eq!(buffered_range(0..3, 100, 4), 0..7);
+        assert_eq!(buffered_range(97..100, 100, 4), 93..100);
+        assert_eq!(buffered_range(0..5, 2, 4), 0..2);
+    }
+
+    #[test]
+    fn truncate_keeps_short_names_and_marks_cut_names() {
+        assert_eq!(truncate("short", 10), "short");
+        assert_eq!(truncate("exactly", 7), "exactly");
+        assert_eq!(truncate("abcdef", 4), "abc…");
+        assert_eq!(truncate("", 3), "");
+        let cut = truncate("ééééé", 3);
+        assert_eq!(cut, "éé…");
+        assert!(cut.chars().count() <= 3);
+        assert!(truncate("a much longer name", 8).chars().count() <= 8);
     }
 }
