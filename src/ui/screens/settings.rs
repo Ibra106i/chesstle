@@ -397,9 +397,9 @@ fn about(app: &mut App, ui: &mut egui::Ui) {
             "Privacy",
             &[
                 "Chesstle stores your profiles, games, reviews, themes and settings in a local SQLite database on this machine. There is no telemetry, analytics, advertising or crash reporting.",
-                "Network requests happen only when you start a sync for a linked Chess.com or Lichess account, and only to api.chess.com or lichess.org. Nothing is fetched at launch.",
-                "An optional Lichess token is stored in plain text in the local profile settings, never logged, and sent only in the Authorization header to lichess.org.",
-                "Delete a profile to remove its games, reviews and settings. To remove everything, close Chesstle and delete its application data directory, including chess-trainer.sqlite.",
+                "Games work offline. Optional account sign-in with Clerk, optional Lichess login and the Chess.com/Lichess imports are the only network features, and nothing is fetched at launch.",
+                "Account tokens are kept in the system credential store (with an owner-only file fallback), never in the database, never logged, and sent only to the service that issued them. Signing out or disconnecting removes them.",
+                "Automatic backups are written to the backups folder in the app data directory and the last seven are kept. Export or import a profile from Settings > Data, or delete the active profile's local data there.",
                 "This summary is a draft for legal review. The full text lives in docs/PRIVACY.md.",
             ][..],
         )
@@ -1277,42 +1277,207 @@ fn account(app: &mut App, ui: &mut egui::Ui) {
 
     ui.add_space(widgets::GAP);
 
+    let Some(p) = profile.clone() else {
+        return;
+    };
+    let busy = app.auth.job.is_some();
+    let waiting_label = app.auth.waiting_label.clone();
+    let signed_in = app
+        .db
+        .get_setting(p.id, crate::app::auth::CLERK_SUBJECT_KEY)
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let clerk_signed_in = !signed_in.is_empty();
+    let email = app
+        .db
+        .get_setting(p.id, crate::app::auth::CLERK_EMAIL_KEY)
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let display = app
+        .db
+        .get_setting(p.id, crate::app::auth::CLERK_NAME_KEY)
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let lichess_user = app
+        .db
+        .get_setting(p.id, crate::app::auth::LICHESS_USER_KEY)
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let configured = crate::auth::clerk_configured();
+    let expired_prompt = app.auth.expired_prompt;
+    let error = app.auth.error.clone();
+
     widgets::card(ui, &theme, 20.0, |ui| {
-        widgets::section_label(ui, &theme, "Lichess token");
+        widgets::section_label(ui, &theme, "Account");
         ui.add_space(8.0);
-        ui.label(
-            RichText::new(
-                "An optional personal API token raises import limits. It is stored locally and never logged.",
+        if clerk_signed_in {
+            if !display.trim().is_empty() {
+                ui.label(
+                    RichText::new(display.trim())
+                        .font(fonts::heading(16.0))
+                        .color(theme.text.c()),
+                );
+                ui.add_space(2.0);
+            }
+            if !email.trim().is_empty() {
+                ui.label(
+                    RichText::new(email.trim())
+                        .font(FontId::proportional(11.5))
+                        .color(theme.text_dim.c()),
+                );
+                ui.add_space(2.0);
+            }
+            ui.label(
+                RichText::new("Signed in. Your games and settings stay on this computer.")
+                    .font(FontId::proportional(11.0))
+                    .color(theme.text_dim.c()),
+            );
+        } else if configured {
+            ui.label(
+                RichText::new(
+                    "Sign in to link an account to this profile. It is optional; everything works offline without it and nothing is uploaded.",
+                )
+                .font(FontId::proportional(11.5))
+                .color(theme.text_dim.c()),
+            );
+        } else {
+            ui.label(
+                RichText::new("Account sign-in is not configured in this build.")
+                    .font(FontId::proportional(11.5))
+                    .color(theme.text_dim.c()),
+            );
+        }
+
+        if expired_prompt {
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new(
+                    "Your account session has expired. Sign in again to refresh it. You can keep playing locally in the meantime.",
+                )
+                .font(FontId::proportional(11.5))
+                .color(theme.text.c()),
+            );
+        }
+
+        if let Some(label) = waiting_label {
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(label)
+                        .font(FontId::proportional(11.5))
+                        .color(theme.text_dim.c()),
+                );
+                if widgets::button(ui, &theme, "Cancel", ButtonKind::Ghost).clicked() {
+                    app.cancel_auth();
+                }
+            });
+        }
+
+        if configured && !clerk_signed_in && !busy {
+            ui.add_space(10.0);
+            let mut create_new = app.auth.create_new_on_sign_in;
+            if widgets::toggle(
+                ui,
+                &theme,
+                &mut create_new,
+                "Create a new local profile instead of keeping this profile's games",
             )
-            .font(FontId::proportional(11.5))
-            .color(theme.text_dim.c()),
-        );
-        ui.add_space(8.0);
-        widgets::chip(
-            ui,
-            &theme,
-            "token field enabled with the Lichess importer",
-            theme.text_dim.c(),
-        );
+            .changed()
+            {
+                app.auth.create_new_on_sign_in = create_new;
+            }
+        }
+
+        ui.add_space(10.0);
+        ui.add_enabled_ui(!busy, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                if configured && !clerk_signed_in {
+                    let label = if expired_prompt {
+                        "Sign in again"
+                    } else {
+                        "Sign in or create account"
+                    };
+                    if widgets::button(ui, &theme, label, ButtonKind::Primary).clicked() {
+                        app.begin_clerk_sign_in(ui.ctx());
+                    }
+                }
+                if clerk_signed_in {
+                    if widgets::button(ui, &theme, "Sign out", ButtonKind::Secondary).clicked() {
+                        app.sign_out_clerk(p.id);
+                    }
+                    if widgets::button(ui, &theme, "Manage or delete account", ButtonKind::Ghost)
+                        .clicked()
+                        && let Some(cfg) = crate::auth::ClerkConfig::from_env()
+                    {
+                        let url = cfg.account_portal_url();
+                        if crate::auth::open_browser(&url).is_err() {
+                            app.toast("Could not open your browser.", true);
+                        }
+                    }
+                }
+            });
+        });
+        if clerk_signed_in {
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(
+                    "Manage or delete account opens Clerk's hosted page. Deleting local data is a separate action in Settings > Data.",
+                )
+                .font(FontId::proportional(10.5))
+                .color(theme.text_dim.c()),
+            );
+        }
+
+        if let Some(err) = error {
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new(err)
+                    .font(FontId::proportional(11.5))
+                    .color(theme.text.c()),
+            );
+        }
     });
 
     ui.add_space(widgets::GAP);
 
     widgets::card(ui, &theme, 20.0, |ui| {
-        widgets::section_label(ui, &theme, "Storage");
-        ui.add_space(6.0);
-        widgets::mono(
-            ui,
-            &theme,
-            &crate::app::data_dir().display().to_string(),
-            11.0,
-            Some(theme.text_dim.c()),
-        );
-        ui.add_space(6.0);
+        widgets::section_label(ui, &theme, "Lichess account");
+        ui.add_space(8.0);
+        let connected = !lichess_user.trim().is_empty();
+        if connected {
+            ui.label(
+                RichText::new(format!("Connected as {}", lichess_user.trim()))
+                    .font(fonts::heading(15.0))
+                    .color(theme.text.c()),
+            );
+            ui.add_space(4.0);
+        }
         ui.label(
-            RichText::new("Database, thumbnails and engine assets live here.")
-                .font(FontId::proportional(11.0))
-                .color(theme.text_dim.c()),
+            RichText::new(
+                "Connect Lichess to import your games without pasting a token. The access token is kept in the system credential store, never logged, and revoked here when you disconnect.",
+            )
+            .font(FontId::proportional(11.5))
+            .color(theme.text_dim.c()),
         );
+        ui.add_space(10.0);
+        ui.add_enabled_ui(!busy, |ui| {
+            ui.horizontal(|ui| {
+                if !connected
+                    && widgets::button(ui, &theme, "Continue with Lichess", ButtonKind::Secondary)
+                        .clicked()
+                {
+                    app.begin_lichess_sign_in(ui.ctx());
+                }
+                if connected
+                    && widgets::button(ui, &theme, "Disconnect", ButtonKind::Secondary).clicked()
+                {
+                    app.disconnect_lichess(p.id);
+                }
+            });
+        });
     });
 }
