@@ -251,10 +251,7 @@ impl PuzzlesUi {
     }
 
     fn sync_pieces(&mut self, app: &App) {
-        if self.pieces_rev != Some(app.pieces_revision) {
-            self.pieces.set_sources(app.piece_sources());
-            self.pieces_rev = Some(app.pieces_revision);
-        }
+        board::sync_pieces(&mut self.pieces, &mut self.pieces_rev, app);
     }
 
     fn query(&self) -> PuzzleQuery {
@@ -998,6 +995,7 @@ struct Pending {
 pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     app.ensure_puzzle_pack();
     let theme = app.theme().clone();
+    let board_theme = app.board_theme();
     let animate = !app.perf.reduced_motion;
     let importing = app.puzzle_import_job.is_some();
 
@@ -1138,7 +1136,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         let board_w = (total_w * 0.56).clamp(340.0, 600.0);
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(vec2(board_w, 0.0), Layout::top_down(Align::Min), |ui| {
-                draw_board_card(&mut state, &theme, ui, &mut pending, animate);
+                draw_board_card(&mut state, &theme, &board_theme, ui, &mut pending, animate);
             });
             ui.add_space(widgets::GAP);
             ui.vertical(|ui| {
@@ -1146,7 +1144,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
             });
         });
     } else {
-        draw_board_card(&mut state, &theme, ui, &mut pending, animate);
+        draw_board_card(&mut state, &theme, &board_theme, ui, &mut pending, animate);
         ui.add_space(widgets::GAP);
         draw_side_cards(&mut state, &theme, ui, &mut pending);
     }
@@ -1328,6 +1326,7 @@ fn draw_mistake_banner(state: &mut PuzzlesUi, pending: &mut Pending, theme: &The
 fn draw_board_card(
     state: &mut PuzzlesUi,
     theme: &Theme,
+    board_theme: &Theme,
     ui: &mut Ui,
     pending: &mut Pending,
     animate: bool,
@@ -1403,7 +1402,13 @@ fn draw_board_card(
         });
         ui.add_space(8.0);
 
-        let side = (ui.available_width() - 8.0).min(520.0);
+        let window = ui.ctx().content_rect();
+        let side = crate::theme::fit_board_side(
+            window.width(),
+            window.height(),
+            ui.available_width() - 8.0,
+            f32::MAX,
+        );
         let overlay = overlay_for(play, state.hint.as_deref(), animate);
         let mode = if play.status == PlayStatus::Playing {
             Mode::Play {
@@ -1417,7 +1422,7 @@ fn draw_board_card(
             ui.add_space(pad);
             let (_, action) = board::show(
                 ui,
-                theme,
+                board_theme,
                 &mut state.pieces,
                 &play.game,
                 state.flip,

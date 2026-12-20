@@ -38,7 +38,9 @@ impl Rgba {
     pub fn mix(self, other: Self, t: f32) -> Self {
         let t = t.clamp(0.0, 1.0);
         let blend = |a: u8, b: u8| -> u8 {
-            (a as f32 + (b as f32 - a as f32) * t).round().clamp(0.0, 255.0) as u8
+            (a as f32 + (b as f32 - a as f32) * t)
+                .round()
+                .clamp(0.0, 255.0) as u8
         };
         Self([
             blend(self.0[0], other.0[0]),
@@ -119,8 +121,16 @@ pub const LIVE_MARGIN_Y: f32 = 12.0;
 pub const LIVE_GAP: f32 = 24.0;
 pub const LIVE_STRIP_H: f32 = 48.0;
 pub const LIVE_STRIP_GAP: f32 = 12.0;
+/// Player-strip typography and spacing. The two-line text block is
+/// 20 + 2 + 16 = 38 px tall, centered inside the 48 px strip with 5 px above
+/// and below, and sits 10 px right of the 36 px avatar.
+pub const LIVE_STRIP_NAME_SIZE: f32 = 15.0;
+pub const LIVE_STRIP_NAME_LINE_H: f32 = 20.0;
+pub const LIVE_STRIP_SUB_SIZE: f32 = 12.0;
+pub const LIVE_STRIP_SUB_LINE_H: f32 = 16.0;
 /// Vertical gap between the player's name and the rating / strength line.
-pub const LIVE_STRIP_LINE_GAP: f32 = 4.0;
+pub const LIVE_STRIP_LINE_GAP: f32 = 2.0;
+pub const LIVE_STRIP_AVATAR_GAP: f32 = 10.0;
 pub const LIVE_PANEL_PCT: f32 = 28.0;
 pub const LIVE_PANEL_MIN: f32 = 320.0;
 pub const LIVE_PANEL_MAX: f32 = 460.0;
@@ -151,28 +161,53 @@ pub fn live_panel_width(window_w: f32) -> f32 {
     (window_w * LIVE_PANEL_PCT / 100.0).clamp(LIVE_PANEL_MIN, LIVE_PANEL_MAX)
 }
 
-/// Resolve the live-game geometry for a window. The board is sized from the
-/// height first; if the full side panel would make the board smaller than
-/// that, the panel collapses to icons so the board keeps its full size. Only
-/// when even an icon panel cannot fit does the board shrink.
-/// Returns `(board_side, panel_width, panel_collapsed)`.
-pub fn live_layout(window_w: f32, window_h: f32) -> (f32, f32, bool) {
-    let vertical = (window_h
-        - 2.0 * LIVE_STRIP_H
-        - 2.0 * LIVE_STRIP_GAP
-        - 2.0 * LIVE_MARGIN_Y)
-        .max(0.0);
+/// The single board-size function for every full-size board in the app.
+///
+/// Sized from the window height first (two 48 px player strips, two 12 px
+/// gaps and two 12 px margins), rounded down to an 8 px step. If the full
+/// side panel would make the board smaller than that, the panel collapses to
+/// icons so the board keeps its full size; only when even an icon panel
+/// cannot fit does the board shrink.
+pub fn board_side(window_w: f32, window_h: f32) -> f32 {
+    let vertical =
+        (window_h - 2.0 * LIVE_STRIP_H - 2.0 * LIVE_STRIP_GAP - 2.0 * LIVE_MARGIN_Y).max(0.0);
     let target = (vertical / LIVE_BOARD_STEP).floor() * LIVE_BOARD_STEP;
     let panel = live_panel_width(window_w);
     let room_full = window_w - RAIL_SLOT_W - panel - 2.0 * LIVE_GAP;
     if room_full >= target {
-        return (target, panel, false);
+        return target;
     }
-    let room_collapsed =
-        window_w - RAIL_SLOT_W - LIVE_PANEL_COLLAPSED - 2.0 * LIVE_GAP;
+    let room_collapsed = window_w - RAIL_SLOT_W - LIVE_PANEL_COLLAPSED - 2.0 * LIVE_GAP;
     let board = room_collapsed.min(target).max(0.0);
-    let board = (board / LIVE_BOARD_STEP).floor() * LIVE_BOARD_STEP;
-    (board, LIVE_PANEL_COLLAPSED, true)
+    (board / LIVE_BOARD_STEP).floor() * LIVE_BOARD_STEP
+}
+
+/// The same shared [`board_side`], capped to the room a card layout gives it.
+///
+/// Screens with their own multi-column card layout call this rather than
+/// inventing a fourth clamp; the result stays on the same 8 px step.
+pub fn fit_board_side(window_w: f32, window_h: f32, max_w: f32, max_h: f32) -> f32 {
+    let target = board_side(window_w, window_h);
+    let cap = max_w.min(max_h).max(0.0);
+    let side = target.min(cap);
+    (side / LIVE_BOARD_STEP).floor() * LIVE_BOARD_STEP
+}
+
+/// Resolve the full-bleed game geometry for a window: the shared
+/// [`board_side`] plus the side-panel width and whether it collapses.
+/// Returns `(board_side, panel_width, panel_collapsed)`.
+pub fn live_layout(window_w: f32, window_h: f32) -> (f32, f32, bool) {
+    let board = board_side(window_w, window_h);
+    let panel = live_panel_width(window_w);
+    let vertical =
+        (window_h - 2.0 * LIVE_STRIP_H - 2.0 * LIVE_STRIP_GAP - 2.0 * LIVE_MARGIN_Y).max(0.0);
+    let target = (vertical / LIVE_BOARD_STEP).floor() * LIVE_BOARD_STEP;
+    let room_full = window_w - RAIL_SLOT_W - panel - 2.0 * LIVE_GAP;
+    if room_full >= target {
+        (board, panel, false)
+    } else {
+        (board, LIVE_PANEL_COLLAPSED, true)
+    }
 }
 
 /// The one and only Chesstle theme.
@@ -346,19 +381,46 @@ impl Theme {
         let shift = reach * height * 0.16;
         // Narrow, tightly-fallen silver sweeps: black stays dominant and the
         // silver reads as glossy liquid ribbons rather than a grey wash.
-        paint_band(-height * 0.10 + shift * 0.45, (width * 0.16).max(110.0), self.streak, 0.72, 4.6);
+        paint_band(
+            -height * 0.10 + shift * 0.45,
+            (width * 0.16).max(110.0),
+            self.streak,
+            0.72,
+            4.6,
+        );
         // Brighter narrow specular ribbon riding the diagonal, leaning toward
         // the pointer.
-        paint_band(-height * 0.20 + shift, (width * 0.048).max(32.0), self.sheen_bright, 1.0, 4.2);
+        paint_band(
+            -height * 0.20 + shift,
+            (width * 0.048).max(32.0),
+            self.sheen_bright,
+            1.0,
+            4.2,
+        );
         // Faint counter-ribbon on the other side, drifting opposite so the
         // sheen reads as layered liquid.
-        paint_band(height * 0.20 - shift * 0.55, (width * 0.05).max(34.0), self.streak, 0.5, 4.8);
+        paint_band(
+            height * 0.20 - shift * 0.55,
+            (width * 0.05).max(34.0),
+            self.streak,
+            0.5,
+            4.8,
+        );
         // A hair-thin secondary gleam just below the main ribbon.
-        paint_band(-height * 0.275 + shift * 0.8, (width * 0.016).max(12.0), self.sheen_bright, 0.62, 5.0);
+        paint_band(
+            -height * 0.275 + shift * 0.8,
+            (width * 0.016).max(12.0),
+            self.sheen_bright,
+            0.62,
+            5.0,
+        );
 
         // Soft silver bloom that sits at the top-left by default and follows
         // the cursor, like light on mercury.
-        let home = egui::pos2(rect.left() + width * 0.10, rect.top() + rect.height() * 0.04);
+        let home = egui::pos2(
+            rect.left() + width * 0.10,
+            rect.top() + rect.height() * 0.04,
+        );
         let target = egui::pos2(
             rect.left() + width * (0.5 + 0.42 * cx),
             rect.top() + rect.height() * (0.5 + 0.42 * cy),
@@ -368,7 +430,10 @@ impl Theme {
         let bloom_radius = (width * 0.34).max(260.0);
         let mut bloom = egui::Mesh::default();
         const RING: usize = 20;
-        bloom.colored_vertex(bloom_centre, self.streak.with_alpha((20.0 * bloom_weight).round() as u8));
+        bloom.colored_vertex(
+            bloom_centre,
+            self.streak.with_alpha((20.0 * bloom_weight).round() as u8),
+        );
         for i in 0..RING {
             let a = std::f32::consts::TAU * i as f32 / RING as f32;
             bloom.colored_vertex(
@@ -558,6 +623,19 @@ mod tests {
         assert!(board >= 600.0, "board {board} must be at least 600 px");
         assert!((320.0..=460.0).contains(&panel));
         assert!(!collapsed);
+    }
+
+    #[test]
+    fn board_side_is_identical_for_live_and_review_at_three_window_sizes() {
+        for (w, h) in [(1366.0, 768.0), (1818.0, 1075.0), (1859.0, 1128.0)] {
+            let (live_board, _, _) = super::live_layout(w, h);
+            let review_board = super::board_side(w, h);
+            assert_eq!(live_board, review_board, "live and review must share board size");
+            assert_eq!(review_board % 8.0, 0.0, "board must be a multiple of 8 px");
+        }
+        assert!(super::board_side(1818.0, 1075.0) >= 880.0);
+        assert!(super::board_side(1859.0, 1128.0) >= 880.0);
+        assert!(super::board_side(1366.0, 768.0) >= 600.0);
     }
 
     #[test]

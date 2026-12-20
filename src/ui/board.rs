@@ -5,7 +5,9 @@
 //! the game, never its own copy of it: every move you can see is a move that
 //! exists in `chess_core::Game`.
 
-use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, pos2, vec2};
+use egui::{
+    Align2, Color32, CornerRadius, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, pos2, vec2,
+};
 
 use crate::assets::fonts;
 use crate::assets::pieces::PieceArt;
@@ -426,7 +428,12 @@ pub fn show(
         } else if let Some(home) = cell_of(rect, square, grid, snap.from) {
             snapping_from = Some(snap.from);
             let centre = snap.start + (home.center() - snap.start) * slide_ease(t);
-            snap_draw = Some((snap.piece.0, snap.piece.1, centre, is_light_square(snap.from)));
+            snap_draw = Some((
+                snap.piece.0,
+                snap.piece.1,
+                centre,
+                is_light_square(snap.from),
+            ));
             ui.ctx().request_repaint();
         } else {
             state.snap_back = None;
@@ -472,9 +479,7 @@ pub fn show(
             let light = (col + row) % 2 == 0;
             let piece = chess_core::piece_at(game.board(), sq);
             let hidden = overlay.blindfold
-                || (state.drag_piece.is_some()
-                    && state.drag_from == Some(sq)
-                    && dragging)
+                || (state.drag_piece.is_some() && state.drag_from == Some(sq) && dragging)
                 || sliding_from_to == Some(sq)
                 || snapping_from == Some(sq)
                 || piece.is_none();
@@ -844,6 +849,20 @@ fn resolve(game: &Game, from: Square, to: Square, state: &mut BoardState) -> Opt
     }
 }
 
+/// Keep a screen's piece cache in step with the profile's selected piece set.
+/// Storing just the revision keeps this O(1) on every frame, and bumping the
+/// revision when the set changes makes every open board re-render at once.
+pub fn sync_pieces(
+    pieces: &mut PieceArt,
+    revision: &mut Option<u64>,
+    app: &crate::app::App,
+) {
+    if *revision != Some(app.pieces_revision) {
+        pieces.set_sources(app.piece_sources());
+        *revision = Some(app.pieces_revision);
+    }
+}
+
 /// Paint a read-only board thumbnail into `rect`: no interaction, hover,
 /// highlights or coordinates. The Game Catalog draws a game's final position
 /// with it, so the artwork matches the main board.
@@ -1090,9 +1109,9 @@ fn build_square_shapes(
     shapes
 }
 
-/// Whether a piece needs a faint contrast halo on a square of this tone:
-/// white pieces on light squares, black pieces on dark squares.
-fn needs_halo(colour: Color, light_square: bool) -> bool {
+/// Whether a piece needs the outlined texture variant on a square of this
+/// tone: white pieces on light squares, black pieces on dark squares.
+fn needs_outline(colour: Color, light_square: bool) -> bool {
     (colour == Color::White) == light_square
 }
 
@@ -1102,8 +1121,9 @@ fn is_light_square(sq: Square) -> bool {
     (sq.file() as usize + sq.rank() as usize) % 2 == 1
 }
 
-/// Painted layers for one piece: the optional contrast halo (when the piece
-/// sits on a similarly-toned square) followed by the piece artwork itself.
+/// Painted layer for one piece: the outlined texture variant on similarly
+/// toned squares (outline baked in, no separate halo layer), otherwise the
+/// plain artwork texture.
 fn piece_shapes(
     pieces: &mut PieceArt,
     ctx: &egui::Context,
@@ -1115,21 +1135,19 @@ fn piece_shapes(
 ) -> Vec<Shape> {
     let target = square * 0.94;
     let px = target * ppp;
-    let Some(texture_id) = pieces.texture(ctx, colour, role, px).map(|t| t.id()) else {
+    let outlined = square_light.is_some_and(|light| needs_outline(colour, light));
+    let texture_id = if outlined {
+        pieces.outlined(ctx, colour, role, px)
+    } else {
+        pieces.texture(ctx, colour, role, px)
+    }
+    .map(|t| t.id());
+    let Some(texture_id) = texture_id else {
         return Vec::new();
-    };
-    let halo_id = match square_light {
-        Some(light) if needs_halo(colour, light) => pieces.halo(ctx, colour, role, px).map(|h| h.id()),
-        _ => None,
     };
     let image = Rect::from_center_size(cell.center(), vec2(target, target));
     let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-    let mut shapes = Vec::with_capacity(2);
-    if let Some(halo_id) = halo_id {
-        shapes.push(Shape::image(halo_id, image, uv, Color32::WHITE));
-    }
-    shapes.push(Shape::image(texture_id, image, uv, Color32::WHITE));
-    shapes
+    vec![Shape::image(texture_id, image, uv, Color32::WHITE)]
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1390,11 +1408,11 @@ mod tests {
     }
 
     #[test]
-    fn piece_halos_follow_square_tone() {
-        assert!(needs_halo(Color::White, true));
-        assert!(!needs_halo(Color::White, false));
-        assert!(needs_halo(Color::Black, false));
-        assert!(!needs_halo(Color::Black, true));
+    fn piece_outlines_follow_square_tone() {
+        assert!(needs_outline(Color::White, true));
+        assert!(!needs_outline(Color::White, false));
+        assert!(needs_outline(Color::Black, false));
+        assert!(!needs_outline(Color::Black, true));
         assert!(!is_light_square(Square::A1));
         assert!(is_light_square(Square::H1));
         assert!(is_light_square(Square::A8));

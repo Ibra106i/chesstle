@@ -362,10 +362,7 @@ impl TrainingUi {
     }
 
     fn sync_pieces(&mut self, app: &App) {
-        if self.pieces_rev != Some(app.pieces_revision) {
-            self.pieces.set_sources(app.piece_sources());
-            self.pieces_rev = Some(app.pieces_revision);
-        }
+        board::sync_pieces(&mut self.pieces, &mut self.pieces_rev, app);
     }
 
     fn recompute_due(&mut self, now: i64) {
@@ -1606,10 +1603,7 @@ impl EndgamesUi {
     }
 
     fn sync_pieces(&mut self, app: &App) {
-        if self.pieces_rev != Some(app.pieces_revision) {
-            self.pieces.set_sources(app.piece_sources());
-            self.pieces_rev = Some(app.pieces_revision);
-        }
+        board::sync_pieces(&mut self.pieces, &mut self.pieces_rev, app);
     }
 
     fn load(&mut self, drill: &'static crate::learn::endgames::DrillDef, app: &mut App) {
@@ -1794,6 +1788,7 @@ impl EndgamesUi {
 /// Screen entry point.
 pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     let theme = app.theme().clone();
+    let board_theme = app.board_theme();
     let profile_name = app
         .profiles
         .iter()
@@ -1942,7 +1937,14 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         });
         ui.add_space(widgets::GAP);
         ui.allocate_ui_with_layout(vec2(centre_w, body_h), Layout::top_down(Align::Min), |ui| {
-            draw_centre(ui, &theme, &mut state, &mut pending, body_h);
+            draw_centre(
+                ui,
+                &theme,
+                &board_theme,
+                &mut state,
+                &mut pending,
+                body_h,
+            );
         });
         ui.add_space(widgets::GAP);
         ui.allocate_ui_with_layout(vec2(right_w, body_h), Layout::top_down(Align::Min), |ui| {
@@ -1963,6 +1965,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
 
 fn draw_endgames(app: &mut App, ui: &mut Ui, theme: &crate::theme::Theme) {
     use crate::learn::endgames::{self, DrillDef, DrillMode};
+    let board_theme = app.board_theme();
     let mut state = std::mem::take(&mut app.endgames);
     state.sync_pieces(app);
     state.poll(app);
@@ -2095,14 +2098,20 @@ fn draw_endgames(app: &mut App, ui: &mut Ui, theme: &crate::theme::Theme) {
                     widgets::chip(ui, theme, current_drill.theme, theme.text_dim.c());
                 });
                 ui.add_space(8.0);
-                let side = (ui.available_width() - 8.0).min(520.0);
+                let window = ui.ctx().content_rect();
+                let side = crate::theme::fit_board_side(
+                    window.width(),
+                    window.height(),
+                    ui.available_width() - 8.0,
+                    f32::MAX,
+                );
                 let overlay = BoardOverlay::default();
                 ui.horizontal(|ui| {
                     let pad = ((ui.available_width() - side) * 0.5).max(0.0);
                     ui.add_space(pad);
                     let (_, action) = board::show(
                         ui,
-                        theme,
+                        &board_theme,
                         &mut state.pieces,
                         &game,
                         state.flip,
@@ -2495,6 +2504,7 @@ enum TreeRow {
 fn draw_centre(
     ui: &mut Ui,
     theme: &crate::theme::Theme,
+    board_theme: &crate::theme::Theme,
     state: &mut TrainingUi,
     pending: &mut Pending,
     body_h: f32,
@@ -2527,9 +2537,13 @@ fn draw_centre(
     }
 
     let game = state.current_game();
-    let side = (ui.available_width() - 8.0)
-        .min((body_h - 190.0).max(220.0))
-        .clamp(220.0, 620.0);
+    let window = ui.ctx().content_rect();
+    let side = crate::theme::fit_board_side(
+        window.width(),
+        window.height(),
+        ui.available_width() - 8.0,
+        (body_h - 190.0).max(220.0),
+    );
 
     let user_to_move = state.session.as_ref().is_some_and(|s| {
         s.is_active() && s.user_to_move() && !matches!(s.mode, TrainerMode::Learn)
@@ -2585,7 +2599,7 @@ fn draw_centre(
             ui.add_space(pad);
             let (_, action) = board::show(
                 ui,
-                theme,
+                board_theme,
                 &mut state.pieces,
                 &game,
                 state.flip,

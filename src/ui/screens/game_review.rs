@@ -28,7 +28,7 @@ use crate::review::accuracy::AccuracyConfig;
 use crate::review::pipeline::{
     BatchReview, GradedMove, ReviewConfig, ReviewOutcome, ReviewRun, RunState, SearchBudget,
 };
-use crate::review::{self, Classification, Judgement, PositionEval, Thresholds};
+use crate::review::{self, Classification, ClassificationInput, PositionEval, Rules, Thresholds};
 use crate::ui::{board, widgets};
 
 /// Seconds between autoplay plies on the review board.
@@ -95,6 +95,9 @@ pub struct ViewMove {
     pub best_uci: Option<String>,
     pub best_san: Option<String>,
     pub comment: String,
+    /// MultiPV lines before the move, when this session or the stored pass
+    /// still has them. The retry helper feeds these into the same classifier.
+    pub alternatives: Vec<review::Line>,
 }
 
 impl ViewMove {
@@ -145,6 +148,7 @@ impl ViewMove {
             best_uci: m.best_uci.clone(),
             best_san: m.best_san.clone(),
             comment: m.comment.clone(),
+            alternatives: m.alternatives.clone(),
         }
     }
 }
@@ -225,6 +229,15 @@ impl ReviewView {
             let accuracy = row
                 .accuracy
                 .or_else(|| win_loss.map(|loss| config.move_accuracy(loss)));
+            let alternatives = row
+                .alternatives
+                .iter()
+                .map(|alt| review::Line {
+                    uci: alt.uci.clone(),
+                    score: Score::Cp(review::cp_from_expectation(alt.win)),
+                    pv: vec![alt.uci.clone()],
+                })
+                .collect();
             moves.push(ViewMove {
                 ply: moves.len(),
                 uci,
@@ -238,6 +251,7 @@ impl ReviewView {
                 best_uci,
                 best_san,
                 comment: row.comment.clone().unwrap_or_default(),
+                alternatives,
             });
             walk.play(mv).map_err(|e| e.to_string())?;
             fens.push(walk.fen());
@@ -831,10 +845,7 @@ impl ReviewScreen {
     }
 
     pub fn sync_pieces(&mut self, app: &App) {
-        if self.pieces_rev != Some(app.pieces_revision) {
-            self.pieces.set_sources(app.piece_sources());
-            self.pieces_rev = Some(app.pieces_revision);
-        }
+        board::sync_pieces(&mut self.pieces, &mut self.pieces_rev, app);
     }
 
     /// Open one stored game off the UI thread: a full pass is read back,
@@ -1753,22 +1764,34 @@ fn judge_attempt(view: &ReviewView, retry: &RetryState, info: &SearchInfo) -> Op
         .and_then(|m| chess_core::parse_uci(view.position_at(m.ply).position(), &m.uci))
         .and_then(chess_core::move_to);
     let is_recapture = is_capture && chess_core::move_to(mv).is_some_and(|to| Some(to) == prev_to);
-    let judgement = Judgement {
-        played_uci: attempt_uci,
-        best_uci: graded.best_uci.clone(),
-        alternatives: Vec::new(),
-        before: graded.cp_before.map(Score::Cp),
-        after: Some(score),
-        in_book: false,
-        sacrifice: review::is_sacrifice(before.position(), mv),
-        legal_moves,
-        is_recapture,
-        capture_excluded: false,
-        prev_loss: None,
-        time_pressure: false,
-        ply: graded.ply,
+    let played_pv = if info.pv.is_empty() {
+        None
+    } else {
+        let mut pv = Vec::with_capacity(info.pv.len() + 1);
+        pv.push(attempt_uci.clone());
+        pv.extend(info.pv.iter().cloned());
+        Some(pv)
     };
-    let class = judgement.classification_with(&view.thresholds)?;
+    let (judgement, class) = review::classify_move(
+        ClassificationInput {
+            position: before.position(),
+            mv,
+            played_uci: &attempt_uci,
+            best_uci: graded.best_uci.clone(),
+            alternatives: graded.alternatives.clone(),
+            before: graded.cp_before.map(Score::Cp),
+            after: Some(score),
+            in_book: false,
+            legal_moves,
+            is_recapture,
+            prev_loss: None,
+            time_pressure: false,
+            ply: graded.ply,
+            played_pv: played_pv.as_deref(),
+        },
+        &view.thresholds,
+        &Rules::load_default(),
+    )?;
     let loss = judgement.loss().unwrap_or(0.0);
     let note = review::commentary::note(before.position(), mv, &judgement, class);
     let paragraphs = note
@@ -2198,7 +2221,9 @@ fn review_body(
     let rail_w = (total_w * 0.34).clamp(320.0, 430.0);
     let left_w = (total_w - rail_w - widgets::GAP).max(340.0);
     let body_h = (ui.available_height() - 8.0).max(430.0);
-    let board_side = (left_w.min(body_h - 280.0)).clamp(230.0, 700.0);
+    let window = ui.ctx().content_rect();
+    let board_side = crate::theme::board_side(window.width(), window.height());
+    let board_theme = app.board_theme();
 
     let mut goto: Option<usize> = None;
     let mut focus = screen.focus;
@@ -2217,6 +2242,7 @@ fn review_body(
             board_card(
                 ui,
                 theme,
+                &board_theme,
                 screen,
                 board_side,
                 animate_badges,
@@ -2236,37 +2262,42 @@ fn review_body(
         ui.vertical(|ui| {
             ui.set_width(rail_w);
             let locale = app.locale;
-            egui::ScrollArea::vertical()
+            let rail_scroll = egui::ScrollArea::vertical()
                 .id_salt("review-rail")
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    report_card(
-                        ui,
-                        theme,
-                        screen,
-                        locale,
-                        &mut focus,
-                        &mut goto,
-                        &mut open_free,
-                    );
-                    ui.add_space(widgets::GAP);
-                    moment_card(ui, theme, screen, &mut focus, &mut goto, &mut retry_start);
-                    ui.add_space(widgets::GAP);
-                    move_list_card(ui, theme, screen, &mut focus, &mut goto);
-                    ui.add_space(widgets::GAP);
-                    explorer_card(ui, theme, screen);
-                    ui.add_space(widgets::GAP);
-                    lines_card(ui, theme, screen);
-                    ui.add_space(widgets::GAP);
-                    detail_card(
-                        ui,
-                        theme,
-                        screen,
-                        focus,
-                        &mut overlay_best,
-                        &mut retry_start,
-                    );
-                });
+                .auto_shrink([false, false]);
+            #[cfg(feature = "capture-tool")]
+            let rail_scroll = match crate::capture::review_rail_offset() {
+                Some(offset) => rail_scroll.vertical_scroll_offset(offset),
+                None => rail_scroll,
+            };
+            rail_scroll.show(ui, |ui| {
+                report_card(
+                    ui,
+                    theme,
+                    screen,
+                    locale,
+                    &mut focus,
+                    &mut goto,
+                    &mut open_free,
+                );
+                ui.add_space(widgets::GAP);
+                moment_card(ui, theme, screen, &mut focus, &mut goto, &mut retry_start);
+                ui.add_space(widgets::GAP);
+                move_list_card(ui, theme, screen, &mut focus, &mut goto);
+                ui.add_space(widgets::GAP);
+                explorer_card(ui, theme, screen);
+                ui.add_space(widgets::GAP);
+                lines_card(ui, theme, screen);
+                ui.add_space(widgets::GAP);
+                detail_card(
+                    ui,
+                    theme,
+                    screen,
+                    focus,
+                    &mut overlay_best,
+                    &mut retry_start,
+                );
+            });
         });
     });
 
@@ -2343,6 +2374,7 @@ fn review_body(
 fn board_card(
     ui: &mut egui::Ui,
     theme: &crate::theme::Theme,
+    board_theme: &crate::theme::Theme,
     screen: &mut ReviewScreen,
     side: f32,
     animate_badges: bool,
@@ -2451,7 +2483,7 @@ fn board_card(
             ui.add_space((ui.available_width() - side).max(0.0) / 2.0);
             let (response, action) = board::show(
                 ui,
-                theme,
+                board_theme,
                 &mut screen.pieces,
                 &game,
                 *flip,
@@ -2919,49 +2951,133 @@ fn report_card(
             });
         });
         ui.add_space(6.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_top(|ui| {
             accuracy_ring(ui, theme, "White", view.accuracy_white, theme.text.c());
-            ui.add_space(4.0);
+            ui.add_space(2.0);
             accuracy_ring(ui, theme, "Black", view.accuracy_black, theme.text_dim.c());
-            ui.add_space(8.0);
-            ui.vertical(|ui| {
-                for white in [true, false] {
-                    let counts = view.counts(white);
-                    ui.horizontal_wrapped(|ui| {
-                        widgets::chip(
-                            ui,
-                            theme,
-                            if white { "White" } else { "Black" },
-                            theme.text_dim.c(),
-                        );
-                        for (index, class) in Classification::ALL.iter().enumerate() {
-                            let count = counts[index];
-                            if count == 0 {
-                                continue;
-                            }
-                            let badge = crate::ui::badges::badge(ui, *class, 15.0);
-                            let response = widgets::chip(
-                                ui,
-                                theme,
-                                &format!("{} {count}", class.label()),
-                                crate::ui::badges::colour(*class),
-                            );
-                            if (response.clicked() || badge.clicked())
-                                && let Some(mv) = view
-                                    .moves
-                                    .iter()
-                                    .find(|m| m.is_white() == white && m.class == Some(*class))
-                            {
-                                *focus = Some(mv.ply);
-                                *goto = Some(mv.ply + 1);
-                            }
-                        }
-                    });
-                    ui.add_space(3.0);
-                }
-            });
+            ui.add_space(6.0);
+            classification_table(ui, theme, view, focus, goto);
         });
     });
+}
+
+/// All ten move classes as a two-colour count table, zeros included.
+///
+/// A row is clickable when that colour has at least one such move; the click
+/// focuses the first matching move and jumps the board to it. A zero row stays
+/// visible so the table always contains the same ten classes.
+fn classification_table(
+    ui: &mut egui::Ui,
+    theme: &crate::theme::Theme,
+    view: &ReviewView,
+    focus: &mut Option<usize>,
+    goto: &mut Option<usize>,
+) {
+    let counts_white = view.counts(true);
+    let counts_black = view.counts(false);
+    let width = ui.available_width().max(120.0);
+    let row_h = 15.5;
+    let header_h = 14.0;
+    let (rect, _) = ui.allocate_exact_size(vec2(width, header_h + row_h * 10.0), Sense::hover());
+    let painter = ui.painter().clone();
+    let label_x = rect.left() + 18.0;
+    let white_right = rect.right() - 40.0;
+    let black_right = rect.right() - 4.0;
+    painter.text(
+        pos2(label_x, rect.top() + header_h * 0.5),
+        Align2::LEFT_CENTER,
+        "Class",
+        fonts::mono(8.5),
+        theme.text_dim.c(),
+    );
+    painter.text(
+        pos2(white_right, rect.top() + header_h * 0.5),
+        Align2::RIGHT_CENTER,
+        "White",
+        fonts::mono(8.5),
+        theme.text_dim.c(),
+    );
+    painter.text(
+        pos2(black_right, rect.top() + header_h * 0.5),
+        Align2::RIGHT_CENTER,
+        "Black",
+        fonts::mono(8.5),
+        theme.text_dim.c(),
+    );
+
+    let mut target: Option<(bool, usize)> = None;
+    for (index, class) in Classification::ALL.iter().enumerate() {
+        let top = rect.top() + header_h + index as f32 * row_h;
+        let row_rect = egui::Rect::from_min_size(pos2(rect.left(), top), vec2(width, row_h));
+        let count_white = counts_white[index];
+        let count_black = counts_black[index];
+        let clickable = count_white > 0 || count_black > 0;
+        let response = ui.interact(
+            row_rect,
+            ui.scope_id().with(("class-row", class.label())),
+            if clickable {
+                Sense::click()
+            } else {
+                Sense::hover()
+            },
+        );
+        if response.hovered() && clickable {
+            painter.rect_filled(
+                row_rect,
+                egui::CornerRadius::same(2),
+                theme.text.with_alpha(10),
+            );
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        let centre = pos2(rect.left() + 7.0, top + row_h * 0.5);
+        crate::ui::badges::paint_badge(&painter, centre, 12.5, *class, 1.0);
+        painter.text(
+            pos2(label_x, centre.y),
+            Align2::LEFT_CENTER,
+            class.label(),
+            FontId::proportional(10.0),
+            crate::ui::badges::colour(*class),
+        );
+        painter.text(
+            pos2(white_right, centre.y),
+            Align2::RIGHT_CENTER,
+            count_white.to_string(),
+            fonts::mono(10.0),
+            if count_white > 0 {
+                theme.text.c()
+            } else {
+                theme.text_dim.c()
+            },
+        );
+        painter.text(
+            pos2(black_right, centre.y),
+            Align2::RIGHT_CENTER,
+            count_black.to_string(),
+            fonts::mono(10.0),
+            if count_black > 0 {
+                theme.text.c()
+            } else {
+                theme.text_dim.c()
+            },
+        );
+        if response.clicked() {
+            if count_white > 0 {
+                target = Some((true, index));
+            } else if count_black > 0 {
+                target = Some((false, index));
+            }
+        }
+    }
+    if let Some((white, index)) = target
+        && let Some(class) = Classification::ALL.get(index)
+        && let Some(mv) = view
+            .moves
+            .iter()
+            .find(|m| m.is_white() == white && m.class == Some(*class))
+    {
+        *focus = Some(mv.ply);
+        *goto = Some(mv.ply + 1);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -3908,7 +4024,9 @@ fn free_board(
     let rail_w = (total_w * 0.36).clamp(300.0, 470.0);
     let left_w = (total_w - rail_w - widgets::GAP).max(320.0);
     let body_h = (ui.available_height() - 8.0).max(420.0);
-    let side = (left_w.min(body_h - 200.0)).clamp(220.0, 660.0);
+    let window = ui.ctx().content_rect();
+    let side = crate::theme::board_side(window.width(), window.height());
+    let board_theme = app.board_theme();
 
     let locale = app.locale;
     let mut after_change = false;
@@ -3989,7 +4107,7 @@ fn free_board(
                     let free = &mut screen.free;
                     let (_, action) = board::show(
                         ui,
-                        theme,
+                        &board_theme,
                         &mut screen.pieces,
                         &game,
                         flip,

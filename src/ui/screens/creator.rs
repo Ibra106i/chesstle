@@ -125,6 +125,7 @@ pub struct CreatorUi {
     board: BoardState,
     preview_board: BoardState,
     pieces: PieceArt,
+    pieces_rev: Option<u64>,
     arrow_from: String,
     arrow_to: String,
     arrow_colour: char,
@@ -154,6 +155,7 @@ impl Default for CreatorUi {
             board: BoardState::default(),
             preview_board: BoardState::default(),
             pieces: PieceArt::new(),
+            pieces_rev: None,
             arrow_from: String::new(),
             arrow_to: String::new(),
             arrow_colour: 'G',
@@ -547,10 +549,12 @@ fn selected_game(lesson: &Lesson) -> crate::chess_core::Game {
 
 pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     let theme = app.theme().clone();
+    let board_theme = app.board_theme();
     if app.creator.is_none() {
         app.creator = Some(CreatorUi::default());
     }
     let mut state = app.creator.take().expect("creator state");
+    board::sync_pieces(&mut state.pieces, &mut state.pieces_rev, app);
     let events = std::mem::take(&mut app.creator_events);
     for event in events {
         apply_note_event(app, &mut state, event);
@@ -1072,10 +1076,16 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                                         .selected_move
                                         .or_else(|| lesson.moves.len().checked_sub(1)),
                                 );
-                                let side = (board_w - 24.0).clamp(260.0, 440.0);
+                                let window = ui.ctx().content_rect();
+                                let side = crate::theme::fit_board_side(
+                                    window.width(),
+                                    window.height(),
+                                    board_w - 24.0,
+                                    f32::MAX,
+                                );
                                 let (_, action) = board::show(
                                     ui,
-                                    &theme,
+                                    &board_theme,
                                     &mut state.pieces,
                                     &game,
                                     false,
@@ -1840,10 +1850,16 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                             let game = preview.display_game();
                             let overlay =
                                 move_overlay(&preview.lesson, preview.step.checked_sub(1));
-                            let side = 280.0;
+                            let window = ui.ctx().content_rect();
+                            let side = crate::theme::fit_board_side(
+                                window.width(),
+                                window.height(),
+                                280.0,
+                                f32::MAX,
+                            );
                             let (_, _) = board::show(
                                 ui,
-                                &theme,
+                                &board_theme,
                                 &mut state.pieces,
                                 &game,
                                 false,

@@ -42,6 +42,7 @@ pub struct LessonPlayerUi {
     pub total_lessons: usize,
     board: BoardState,
     pieces: crate::assets::pieces::PieceArt,
+    pieces_rev: Option<u64>,
     card: SrsCard,
     saved_complete: bool,
     last_step_saved: usize,
@@ -73,6 +74,7 @@ impl LessonPlayerUi {
             total_lessons: 0,
             board: BoardState::default(),
             pieces: crate::assets::pieces::PieceArt::new(),
+            pieces_rev: None,
             card: SrsCard::default(),
             saved_complete: false,
             last_step_saved: 0,
@@ -472,10 +474,12 @@ fn overlay_for(session: &Session, app: &App) -> BoardOverlay {
 
 pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     let theme = app.theme().clone();
+    let board_theme = app.board_theme();
     if app.lesson_player.is_none() {
         app.lesson_player = Some(LessonPlayerUi::new(0));
     }
     let mut state = app.lesson_player.take().expect("lesson state");
+    board::sync_pieces(&mut state.pieces, &mut state.pieces_rev, app);
     load(app, &mut state);
     if let Some(job) = state.load_job.as_mut()
         && let Some(result) = job.poll()
@@ -593,7 +597,13 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
 
     let total = ui.available_width();
     let board_w = (total * 0.54).clamp(360.0, 640.0);
-    let side = (board_w - 24.0).clamp(280.0, 560.0);
+    let window = ui.ctx().content_rect();
+    let side = crate::theme::fit_board_side(
+        window.width(),
+        window.height(),
+        board_w - 24.0,
+        f32::MAX,
+    );
     let detail_w = (total - board_w - widgets::GAP - 24.0).max(280.0);
 
     let mut session = state.session.take().expect("session");
@@ -620,7 +630,6 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                     }
                     _ => Mode::Locked,
                 };
-                let board_theme = theme.clone();
                 ui.horizontal(|ui| {
                     let pad = ((ui.available_width() - side) * 0.5).max(0.0);
                     ui.add_space(pad);

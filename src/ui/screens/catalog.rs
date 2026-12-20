@@ -248,6 +248,7 @@ struct Actions {
 pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     let _span = tracing::trace_span!("catalog_draw").entered();
     let theme = app.theme().clone();
+    let board_theme = app.board_theme();
     let profile = app.active_profile;
     let locale = app.locale;
     let mut state = std::mem::take(&mut app.catalog_ui);
@@ -285,10 +286,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
             }
         }
     }
-    if state.pieces_rev != Some(app.pieces_revision) {
-        state.pieces.set_sources(app.piece_sources());
-        state.pieces_rev = Some(app.pieces_revision);
-    }
+    board::sync_pieces(&mut state.pieces, &mut state.pieces_rev, app);
 
     let chesscom = state
         .rows
@@ -409,9 +407,9 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         if state.visible.is_empty() {
             no_matches_card(ui, &theme, locale, &state, &mut actions);
         } else if state.view_grid {
-            draw_grid(ui, &theme, &mut state, &mut actions);
+            draw_grid(ui, &theme, &board_theme, &mut state, &mut actions);
         } else {
-            draw_list(ui, &theme, &mut state, &mut actions);
+            draw_list(ui, &theme, &board_theme, &mut state, &mut actions);
         }
     }
 
@@ -985,7 +983,13 @@ fn visible_row_range(clip: Rect, top: f32, pitch: f32, count: usize) -> std::ops
     if last <= first { 0..0 } else { first..last }
 }
 
-fn draw_list(ui: &mut Ui, theme: &Theme, state: &mut CatalogUi, actions: &mut Actions) {
+fn draw_list(
+    ui: &mut Ui,
+    theme: &Theme,
+    board_theme: &Theme,
+    state: &mut CatalogUi,
+    actions: &mut Actions,
+) {
     let _span = tracing::trace_span!("catalog_list").entered();
     let CatalogUi {
         rows,
@@ -1038,7 +1042,7 @@ fn draw_list(ui: &mut Ui, theme: &Theme, state: &mut CatalogUi, actions: &mut Ac
                 let start = shakmaty::Board::new();
                 board::thumbnail(
                     child.painter(),
-                    theme,
+                    board_theme,
                     pieces,
                     child.ctx(),
                     &start,
@@ -1052,7 +1056,7 @@ fn draw_list(ui: &mut Ui, theme: &Theme, state: &mut CatalogUi, actions: &mut Ac
                 let board = replay.map(|r| &r.board).unwrap_or(&start);
                 board::thumbnail(
                     child.painter(),
-                    theme,
+                    board_theme,
                     pieces,
                     child.ctx(),
                     board,
@@ -1225,7 +1229,13 @@ fn draw_list(ui: &mut Ui, theme: &Theme, state: &mut CatalogUi, actions: &mut Ac
     }
 }
 
-fn draw_grid(ui: &mut Ui, theme: &Theme, state: &mut CatalogUi, actions: &mut Actions) {
+fn draw_grid(
+    ui: &mut Ui,
+    theme: &Theme,
+    board_theme: &Theme,
+    state: &mut CatalogUi,
+    actions: &mut Actions,
+) {
     let _span = tracing::trace_span!("catalog_grid").entered();
     let CatalogUi {
         rows,
@@ -1298,7 +1308,7 @@ fn draw_grid(ui: &mut Ui, theme: &Theme, state: &mut CatalogUi, actions: &mut Ac
                             let start = shakmaty::Board::new();
                             board::thumbnail(
                                 ui.painter(),
-                                theme,
+                                board_theme,
                                 pieces,
                                 ui.ctx(),
                                 &start,
@@ -1312,7 +1322,7 @@ fn draw_grid(ui: &mut Ui, theme: &Theme, state: &mut CatalogUi, actions: &mut Ac
                             let board = replay.map(|r| &r.board).unwrap_or(&start);
                             board::thumbnail(
                                 ui.painter(),
-                                theme,
+                                board_theme,
                                 pieces,
                                 ui.ctx(),
                                 board,
