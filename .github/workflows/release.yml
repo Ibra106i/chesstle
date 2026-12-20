@@ -1,5 +1,21 @@
 name: release
 
+# Tag-triggered release builds for Chesstle (Windows, Linux, macOS).
+#
+# v1 has NO telemetry or analytics server and therefore consumes no Supabase
+# or telemetry credentials. If a future build adds an external service again,
+# keep its URL/keys in repository secrets or variables (never commit them) and
+# read them here as ${{ secrets.NAME }} / ${{ vars.NAME }}.
+#
+# Build-time legal/feedback URLs default to this GitHub repository. Override
+# them with repository variables when the public pages live elsewhere:
+#   CHESSTLE_SOURCE_URL, CHESSTLE_ISSUES_URL, CHESSTLE_FEEDBACK_URL,
+#   CHESSTLE_UPDATE_FEED_URL, CHESSTLE_CONTACT_EMAIL
+# Optional Windows code signing is controlled by repository variable
+#   CHESSTLE_SIGN_WINDOWS=true
+# plus secrets WINDOWS_SIGNING_PFX_BASE64 and WINDOWS_SIGNING_PFX_PASSWORD.
+# Without it artefacts are unsigned (see README "SmartScreen and signing").
+
 on:
   push:
     tags:
@@ -8,6 +24,13 @@ on:
 
 permissions:
   contents: write
+
+env:
+  CHESSTLE_SOURCE_URL: ${{ vars.CHESSTLE_SOURCE_URL || format('{0}/{1}', github.server_url, github.repository) }}
+  CHESSTLE_ISSUES_URL: ${{ vars.CHESSTLE_ISSUES_URL || format('{0}/{1}/issues/new', github.server_url, github.repository) }}
+  CHESSTLE_FEEDBACK_URL: ${{ vars.CHESSTLE_FEEDBACK_URL || format('{0}/{1}/issues/new', github.server_url, github.repository) }}
+  CHESSTLE_UPDATE_FEED_URL: ${{ vars.CHESSTLE_UPDATE_FEED_URL || format('https://api.github.com/repos/{0}/releases/latest', github.repository) }}
+  CHESSTLE_CONTACT_EMAIL: ${{ vars.CHESSTLE_CONTACT_EMAIL || '[contact email to be filled in]' }}
 
 jobs:
   linux:
@@ -31,7 +54,7 @@ jobs:
           curl -L -o /tmp/appimagetool-x86_64.AppImage \
             https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
           chmod +x /tmp/appimagetool-x86_64.AppImage
-      - name: Package Linux artefacts
+      - name: Package Linux artefacts (portable tar.gz, deb, AppImage)
         run: |
           python3 scripts/package.py --platform linux \
             --binary target/release/chess-trainer \
@@ -64,11 +87,23 @@ jobs:
           $version = python -c "import tomllib; print(tomllib.load(open('Cargo.toml','rb'))['package']['version'])"
           $sha = git rev-parse --short=7 HEAD
           "CHESSTLE_VERSION_STAMP=$version+$sha" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-      - name: Fetch Stockfish 19 for Windows
+      - name: Fetch Stockfish Windows builds (AVX2, SSE4.1, generic)
         run: python scripts/fetch_stockfish.py --platform windows-x86-64 --out-dir engine/windows-x86-64
       - name: Release build
         run: cargo build --release --bin chess-trainer
-      - name: Package Windows artefacts
+      - name: Ensure NSIS is available
+        shell: pwsh
+        run: |
+          $candidates = @(
+            (Join-Path ${env:ProgramFiles(x86)} "NSIS\makensis.exe"),
+            (Join-Path $env:ProgramFiles "NSIS\makensis.exe")
+          ) | Where-Object { $_ -and (Test-Path $_) }
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue) -and $candidates.Count -eq 0) {
+            choco install nsis -y --no-progress
+          }
+          Get-Command makensis -ErrorAction SilentlyContinue | Out-String | Write-Host
+      - name: Package Windows artefacts (unsigned)
+        if: ${{ vars.CHESSTLE_SIGN_WINDOWS != 'true' }}
         shell: pwsh
         run: |
           python scripts/package.py --platform windows `
@@ -76,6 +111,41 @@ jobs:
             --engine-dir engine/windows-x86-64 `
             --out dist --formats zip,installer `
             --stamp "$env:CHESSTLE_VERSION_STAMP"
+      # Single optional signing step. Replace the signtool calls with SignPath
+      # Foundation's GitHub action if you sign through SignPath instead; see
+      # README "SmartScreen and signing" for eligibility and cost.
+      - name: Package and sign Windows artefacts (optional)
+        if: ${{ vars.CHESSTLE_SIGN_WINDOWS == 'true' }}
+        shell: pwsh
+        env:
+          SIGNING_PFX_B64: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 }}
+          SIGNING_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PFX_PASSWORD }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not $env:SIGNING_PFX_B64 -or -not $env:SIGNING_PFX_PASSWORD) {
+            throw "CHESSTLE_SIGN_WINDOWS=true but WINDOWS_SIGNING_PFX_BASE64 / WINDOWS_SIGNING_PFX_PASSWORD secrets are missing."
+          }
+          $pfx = Join-Path $env:RUNNER_TEMP "chesstle-signing.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGNING_PFX_B64))
+          function Invoke-Sign([string]$path) {
+            & signtool sign /fd SHA256 /td SHA256 /tr "http://timestamp.digicert.com" /f $pfx /p $env:SIGNING_PFX_PASSWORD $path
+            if ($LASTEXITCODE -ne 0) { throw "signtool failed for $path" }
+          }
+          try {
+            # Sign the app binary first so both the portable zip and the
+            # installer embed the signed executable, then sign the installer.
+            Invoke-Sign "target\release\chess-trainer.exe"
+            python scripts/package.py --platform windows `
+              --binary target/release/chess-trainer.exe `
+              --engine-dir engine/windows-x86-64 `
+              --out dist --formats zip,installer `
+              --stamp "$env:CHESSTLE_VERSION_STAMP"
+            $installer = Get-ChildItem "dist\windows\Chesstle-*-setup.exe" | Select-Object -First 1
+            if (-not $installer) { throw "installer not produced" }
+            Invoke-Sign $installer.FullName
+          } finally {
+            Remove-Item -Force -ErrorAction SilentlyContinue $pfx
+          }
       - name: Checksums
         shell: pwsh
         run: |
@@ -128,12 +198,42 @@ jobs:
     needs: [linux, windows, macos]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: release-assets
           merge-multiple: true
-      - name: Publish GitHub release
+      - name: Render release notes from template
+        run: |
+          python3 - <<'PY'
+          import datetime
+          import os
+          import pathlib
+          import re
+
+          tag = os.environ.get("GITHUB_REF_NAME", "")
+          version = tag[1:] if tag.startswith("v") else tag
+          template = pathlib.Path(".github/RELEASE_NOTES_TEMPLATE.md").read_text(encoding="utf-8")
+          assets = sorted(p for p in pathlib.Path("release-assets").iterdir() if p.is_file())
+          lines = [
+              f"- `{p.name}` ({p.stat().st_size / (1024 * 1024):.1f} MiB)"
+              for p in assets
+          ]
+          notes = (
+              template.replace("{{VERSION}}", version)
+              .replace("{{TAG}}", tag)
+              .replace("{{DATE}}", datetime.date.today().isoformat())
+              .replace("{{REPOSITORY}}", os.environ.get("GITHUB_REPOSITORY", ""))
+              .replace("{{ASSETS}}", "\n".join(lines))
+          )
+          pathlib.Path("release-notes.md").write_text(notes, encoding="utf-8")
+          print(notes)
+          PY
+      - name: Create draft GitHub release
         uses: softprops/action-gh-release@v2
         with:
+          draft: true
+          prerelease: true
+          name: "Chesstle ${{ github.ref_name }} Beta"
+          body_path: release-notes.md
           files: release-assets/*
-          generate_release_notes: true
