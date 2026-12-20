@@ -1,6 +1,6 @@
 # Third-party notices
 
-Chess Trainer itself is licensed under the GNU General Public License v3.0
+Chesstle itself is licensed under the GNU General Public License v3.0
 (see `LICENSE`). This file lists everything the app ships or drives that comes
 from someone else, with the licence it arrives under.
 
@@ -185,15 +185,17 @@ plays in the Lesson Player like any imported `.course`.
 
 Every crate compiled into the binary is declared in `Cargo.toml` with its
 upstream version. Their licences are MIT, Apache-2.0, BSD-3-Clause, MPL-2.0,
-Unlicense or Zlib; run
+Unlicense or Zlib; the exact per-crate name, version, author, licence and link
+for every package in `Cargo.lock` is generated into `docs/CREDITS.md` and
+`assets/credits/manifest.json` (bundled into the app and shown under Settings >
+Credits) by:
 
 ```sh
-cargo install cargo-license --locked
-cargo license
+python3 scripts/make_credits.py
 ```
 
-to print the exact set for a given build. `Cargo.lock` pins the resolution, so
-the report is reproducible.
+`Cargo.lock` pins the resolution, so the report is reproducible. Re-run the
+script after any dependency change so the bundled manifest stays complete.
 
 egui, eframe and epaint are MIT or Apache-2.0, dual-licensed.
 
@@ -209,10 +211,21 @@ egui, eframe and epaint are MIT or Apache-2.0, dual-licensed.
   <https://github.com/official-stockfish/Stockfish/tree/sf_19>. The binary is
   redistributed unmodified, so that tag is the exact source for this build.
 - It runs as a separate process and is driven over the UCI text protocol on a
-  pipe. On platforms without a bundled build, Chess Trainer falls back to a
+  pipe. On platforms without a bundled build, Chesstle falls back to a
   Stockfish already installed on the machine.
+
+## Sounds and icons
+
+No third-party audio files or icon fonts are bundled. Move, capture, check and
+alert sounds are generated as short WAV files in code by `src/sound.rs` and are
+covered by Chesstle's GPL-3.0 licence. The interface icons and brand mark in
+`assets/icons` are bespoke work for Chesstle under the same licence. Every
+third-party component, including all 44 Lichess piece sets and 27 board themes,
+is listed with its author, licence and link in `assets/credits/manifest.json`
+and `docs/CREDITS.md`, and shown in-app under Settings > Credits.
 
 ## Assets still to come
 
-Sound files are not part of this build. Any new dataset will be added to this
-file with its source, licence, date and build script before it ships.
+Any new dataset or bundled asset will be added to `scripts/make_credits.py`
+(with source, licence, date and build script) before it ships, so the manifest
+and credits screen stay complete.
