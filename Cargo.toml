@@ -3,6 +3,9 @@ name = "chess-trainer"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+capture-tool = []
+
 [[bin]]
 name = "build_opening_pack"
 path = "tools/build_opening_pack.rs"
@@ -39,6 +42,7 @@ ureq = { version = "3.6.0", default-features = false, features = ["rustls", "jso
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 sha2 = "0.11.3"
 flate2 = "1.1"
+uuid = { version = "1.29", features = ["v4"] }
 
 [lints.cargo]
 # shakmaty-syzygy is part of the specified stack and is wired in with the

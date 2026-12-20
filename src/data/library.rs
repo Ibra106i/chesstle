@@ -17,7 +17,7 @@ use rusqlite::{OptionalExtension, params};
 use shakmaty::Color;
 
 use super::{Db, now};
-use crate::import::{GameFacts, ImportFilters, ImportedGame, Platform, PlayerResult, TimeClass};
+use crate::import::{GameFacts, ImportFilters, ImportedGame, Platform, TimeClass};
 
 /// One username linked to a profile.
 #[derive(Clone, Debug, PartialEq)]
@@ -196,8 +196,6 @@ impl SyncRun {
 #[derive(Clone, Debug)]
 pub struct FilterRow {
     pub id: i64,
-    pub white: String,
-    pub black: String,
     pub white_elo: Option<i64>,
     pub black_elo: Option<i64>,
     pub result: String,
@@ -236,22 +234,6 @@ impl GameFacts for FilterRow {
     }
     fn opening(&self) -> Option<&str> {
         self.opening.as_deref()
-    }
-}
-
-impl FilterRow {
-    pub fn title(&self) -> String {
-        format!("{} vs {}", self.white, self.black)
-    }
-
-    /// The result from the player's side, which is what a result filter means.
-    pub fn player_result(&self) -> PlayerResult {
-        match (self.player_colour, self.result.as_str()) {
-            (Some(Color::White), "1-0") | (Some(Color::Black), "0-1") => PlayerResult::Win,
-            (_, "1/2-1/2") => PlayerResult::Draw,
-            (Some(Color::White), "0-1") | (Some(Color::Black), "1-0") => PlayerResult::Loss,
-            _ => PlayerResult::Unknown,
-        }
     }
 }
 
@@ -556,10 +538,11 @@ impl Db {
     ///
     /// The PGN is not loaded: lists show the header, and a game's moves are
     /// read only when it opens.
+    #[cfg(test)]
     pub fn library(&self, profile_id: i64, limit: u32) -> Result<Vec<FilterRow>> {
         self.cached(("library", profile_id, limit as i64), |conn| {
             let mut stmt = conn.prepare(
-                "SELECT id, white, black, white_elo, black_elo, result, time_class,
+                "SELECT id, white_elo, black_elo, result, time_class,
                         player_colour, played_at, rated, eco, opening
                  FROM games WHERE profile_id = ?1 AND url IS NOT NULL
                  ORDER BY COALESCE(played_at, imported_at) DESC, id DESC LIMIT ?2",
@@ -640,7 +623,7 @@ impl Db {
     /// The stored games a queue could be built from, with their review state.
     fn review_candidates(&self, profile_id: i64, unreviewed_only: bool) -> Result<Vec<FilterRow>> {
         let sql = if unreviewed_only {
-            "SELECT g.id, g.white, g.black, g.white_elo, g.black_elo, g.result,
+            "SELECT g.id, g.white_elo, g.black_elo, g.result,
                     g.time_class, g.player_colour, g.played_at, g.rated, g.eco, g.opening
              FROM games g
              WHERE g.profile_id = ?1
@@ -650,7 +633,7 @@ impl Db {
                )
              ORDER BY COALESCE(g.played_at, g.imported_at) DESC, g.id DESC"
         } else {
-            "SELECT g.id, g.white, g.black, g.white_elo, g.black_elo, g.result,
+            "SELECT g.id, g.white_elo, g.black_elo, g.result,
                     g.time_class, g.player_colour, g.played_at, g.rated, g.eco, g.opening
              FROM games g
              WHERE g.profile_id = ?1
@@ -849,25 +832,23 @@ impl Db {
 }
 
 fn row_to_filter(r: &rusqlite::Row<'_>) -> rusqlite::Result<FilterRow> {
-    let time_class: Option<String> = r.get(6)?;
-    let colour: Option<String> = r.get(7)?;
+    let time_class: Option<String> = r.get(4)?;
+    let colour: Option<String> = r.get(5)?;
     Ok(FilterRow {
         id: r.get(0)?,
-        white: r.get(1)?,
-        black: r.get(2)?,
-        white_elo: r.get(3)?,
-        black_elo: r.get(4)?,
-        result: r.get::<_, Option<String>>(5)?.unwrap_or_default(),
+        white_elo: r.get(1)?,
+        black_elo: r.get(2)?,
+        result: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
         time_class: time_class.as_deref().and_then(TimeClass::parse),
         player_colour: colour.as_deref().and_then(|c| match c {
             "white" => Some(Color::White),
             "black" => Some(Color::Black),
             _ => None,
         }),
-        played_at: r.get(8)?,
-        rated: r.get::<_, i64>(9)? != 0,
-        eco: r.get(10)?,
-        opening: r.get(11)?,
+        played_at: r.get(6)?,
+        rated: r.get::<_, i64>(7)? != 0,
+        eco: r.get(8)?,
+        opening: r.get(9)?,
     })
 }
 
@@ -1478,7 +1459,7 @@ mod tests {
         let game_id = db.conn().last_insert_rowid();
 
         let mut db = db;
-        db.migrate().unwrap();
+        db.migrate(false).unwrap();
 
         let accounts = db.linked_accounts(profile).unwrap();
         assert_eq!(accounts.len(), 1);

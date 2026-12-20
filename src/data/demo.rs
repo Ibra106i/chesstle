@@ -9,7 +9,7 @@ use rusqlite::{OptionalExtension, params};
 
 use crate::data::{Db, NewGame, ReviewInput, ReviewMoveInput, now};
 
-const PROFILE_NAME: &str = "Demo profile (sample data)";
+pub(crate) const DEMO_PROFILE_NAME: &str = "Demo profile (sample data)";
 
 /// Seed the fixture once per database, and apply the harness theme choice.
 pub(crate) fn prepare_harness(db: &mut Db) -> Result<()> {
@@ -51,7 +51,7 @@ fn seed_demo(db: &mut Db) -> Result<i64> {
     db.conn.execute(
         "UPDATE profiles SET name = ?1, avatar = ?2, chesscom_rating = 1320, lichess_rating = 1415
          WHERE id = ?3",
-        params![PROFILE_NAME, "Knight", profile],
+        params![DEMO_PROFILE_NAME, "Knight", profile],
     )?;
 
     let base = 1_768_003_200i64; // 2026-01-10, fixed for reproducible screenshots

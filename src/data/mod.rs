@@ -32,7 +32,7 @@ pub mod vision;
 pub use ratings::RatingCurve;
 
 /// Schema version applied by [`Db::migrate`]. Bump alongside a new step.
-pub const SCHEMA_VERSION: i64 = 12;
+pub const SCHEMA_VERSION: i64 = 13;
 
 /// Step 11 schema: puzzle pack metadata, personal puzzle rating and band
 /// mastery, personalised mistake puzzles with SRS state, MultiPV alternatives
@@ -295,10 +295,27 @@ pub struct Db {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Profile {
     pub id: i64,
+    /// Stable public identifier (UUID) independent of the internal row id.
+    pub uuid: String,
     pub name: String,
     pub avatar: String,
     pub chesscom_rating: Option<u32>,
     pub lichess_rating: Option<u32>,
+    /// External account subject (for example a Clerk `sub`) linked later.
+    pub linked_account_id: Option<String>,
+    pub created_at: i64,
+}
+
+impl Profile {
+    /// Name shown beside the board. The debug harness profile keeps its
+    /// sample-data label in menus, but players never see it across the board.
+    pub fn player_name(&self) -> &str {
+        if self.name == crate::data::demo::DEMO_PROFILE_NAME {
+            "Demo player"
+        } else {
+            &self.name
+        }
+    }
 }
 
 impl Db {
@@ -307,6 +324,13 @@ impl Db {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).context("creating database directory")?;
         }
+        // A brand-new file has no user data yet. Remember that before SQLite
+        // creates it so the bootstrap profile from V1 can be removed and the
+        // first-run welcome screen can be shown.
+        let fresh_file = !path.exists()
+            || std::fs::metadata(path)
+                .map(|m| m.len() == 0)
+                .unwrap_or(false);
         let mut conn = Connection::open(path).context("opening database")?;
         Self::configure(&conn)?;
         Self::install_trace(&mut conn);
@@ -315,7 +339,7 @@ impl Db {
             query_cache: RefCell::new(HashMap::new()),
             cache_generation: Cell::new(mutation_generation()),
         };
-        db.migrate()?;
+        db.migrate(fresh_file)?;
         Ok(db)
     }
 
@@ -330,7 +354,7 @@ impl Db {
             query_cache: RefCell::new(HashMap::new()),
             cache_generation: Cell::new(mutation_generation()),
         };
-        db.migrate()?;
+        db.migrate(false)?;
         Ok(db)
     }
 
@@ -424,7 +448,7 @@ impl Db {
         &self.conn
     }
 
-    fn migrate(&mut self) -> Result<()> {
+    fn migrate(&mut self, fresh_file: bool) -> Result<()> {
         crate::ui_thread_guard!("Db::migrate (schema)");
         let version: i64 = self
             .conn
@@ -469,7 +493,41 @@ impl Db {
         if version < 12 {
             tx.execute_batch(V12)?;
         }
+        if version < 13 {
+            tx.execute_batch(V13)?;
+        }
+        // Existing data from releases before profiles had stable ids keeps
+        // everything under one local profile with a clear name. A brand-new
+        // installation starts with no profile so the welcome screen can ask
+        // how the player wants to begin.
+        if version > 0 && version < 13 {
+            tx.execute(
+                "UPDATE profiles SET name = 'Default profile'
+                 WHERE id = (SELECT MIN(id) FROM profiles)",
+                [],
+            )?;
+        }
+        if version == 0 && fresh_file {
+            tx.execute("DELETE FROM profiles", [])?;
+        }
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        // Backfill stable public ids for every profile that lacks one.
+        let missing: Vec<i64> = {
+            let mut stmt = tx.prepare(
+                "SELECT id FROM profiles WHERE uuid IS NULL OR uuid = '' ORDER BY id",
+            )?;
+            let rows = stmt
+                .query_map([], |r| r.get::<_, i64>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            rows
+        };
+        for id in missing {
+            let uuid = uuid::Uuid::new_v4().to_string();
+            tx.execute(
+                "UPDATE profiles SET uuid = ?1 WHERE id = ?2",
+                params![uuid, id],
+            )?;
+        }
         tx.commit()?;
         Ok(())
     }
@@ -478,21 +536,59 @@ impl Db {
 
     pub fn profiles(&self) -> Result<Vec<Profile>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, name, avatar, chesscom_rating, lichess_rating
+            "SELECT id, uuid, name, avatar, chesscom_rating, lichess_rating,
+                    linked_account_id, created_at
              FROM profiles ORDER BY id",
         )?;
         let rows = stmt
             .query_map([], |r| {
                 Ok(Profile {
                     id: r.get(0)?,
-                    name: r.get(1)?,
-                    avatar: r.get(2)?,
-                    chesscom_rating: r.get(3)?,
-                    lichess_rating: r.get(4)?,
+                    uuid: r.get(1)?,
+                    name: r.get(2)?,
+                    avatar: r.get(3)?,
+                    chesscom_rating: r.get(4)?,
+                    lichess_rating: r.get(5)?,
+                    linked_account_id: r.get(6)?,
+                    created_at: r.get(7)?,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
+    }
+
+    pub fn profile_by_uuid(&self, uuid: &str) -> Result<Option<Profile>> {
+        Ok(self
+            .profiles()?
+            .into_iter()
+            .find(|p| p.uuid == uuid))
+    }
+
+    pub fn profile_by_linked_account(&self, subject: &str) -> Result<Option<Profile>> {
+        Ok(self
+            .profiles()?
+            .into_iter()
+            .find(|p| p.linked_account_id.as_deref() == Some(subject)))
+    }
+
+    /// Link an external account subject to a local profile. The local data
+    /// stays exactly where it is; nothing is uploaded or rewritten.
+    pub fn link_profile_account(&self, id: i64, subject: &str) -> Result<()> {
+        let subject = subject.trim();
+        anyhow::ensure!(!subject.is_empty(), "Account subject cannot be empty");
+        self.conn.execute(
+            "UPDATE profiles SET linked_account_id = ?1 WHERE id = ?2",
+            params![subject, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn unlink_profile_account(&self, id: i64) -> Result<()> {
+        self.conn.execute(
+            "UPDATE profiles SET linked_account_id = NULL WHERE id = ?1",
+            params![id],
+        )?;
+        Ok(())
     }
 
     pub fn profile_count(&self) -> Result<i64> {
@@ -504,9 +600,11 @@ impl Db {
     pub fn create_profile(&self, name: &str, avatar: &str) -> Result<i64> {
         let name = name.trim();
         anyhow::ensure!(!name.is_empty(), "Profile name cannot be empty");
+        let uuid = uuid::Uuid::new_v4().to_string();
         self.conn.execute(
-            "INSERT INTO profiles (name, avatar, created_at) VALUES (?1, ?2, ?3)",
-            params![name, avatar, now()],
+            "INSERT INTO profiles (name, avatar, created_at, uuid)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![name, avatar, now(), uuid],
         )?;
         Ok(self.conn.last_insert_rowid())
     }
@@ -1242,6 +1340,10 @@ impl GameSummary {
 }
 
 pub(crate) fn now() -> i64 {
+    #[cfg(feature = "capture-tool")]
+    if let Some(fixed) = crate::capture::fixed_now() {
+        return fixed;
+    }
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
@@ -1596,6 +1698,15 @@ pub fn parse_date(text: &str) -> Option<i64> {
     Some(days_from_civil(year, month, day) * 86_400)
 }
 
+/// V13: stable public profile ids, optional linked account subject and
+/// creation time access. Existing rows are backfilled in Rust after the
+/// transaction adds the columns, because UUID generation belongs there.
+const V13: &str = r#"
+ALTER TABLE profiles ADD COLUMN uuid TEXT;
+ALTER TABLE profiles ADD COLUMN linked_account_id TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_profiles_uuid ON profiles(uuid);
+"#;
+
 /// Step 7 schema: importing, syncing and the persistent review queue.
 ///
 /// The games table already carried `platform`, `external_id`, `url` and
@@ -1781,11 +1892,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("db.sqlite");
         {
-            let _db = Db::open(&path).unwrap();
+            let db = Db::open(&path).unwrap();
+            // A brand-new file starts empty so the welcome screen runs.
+            assert_eq!(db.profile_count().unwrap(), 0);
         }
         let db = Db::open(&path).unwrap();
-        // Seed profile inserted exactly once.
-        assert_eq!(db.profile_count().unwrap(), 1);
+        // Reopening never seeds another profile.
+        assert_eq!(db.profile_count().unwrap(), 0);
     }
 
     #[test]
@@ -1794,6 +1907,72 @@ mod tests {
         let profiles = db.profiles().unwrap();
         assert_eq!(profiles.len(), 1);
         assert_eq!(profiles[0].name, "Player");
+        assert!(!profiles[0].uuid.is_empty());
+        assert!(profiles[0].linked_account_id.is_none());
+    }
+
+    #[test]
+    fn existing_profiles_migrate_to_default_profile_with_uuid() {
+        let path = std::env::temp_dir().join(format!(
+            "chesstle-v13-migration-{}.sqlite",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE profiles (
+                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                     name TEXT NOT NULL,
+                     avatar TEXT NOT NULL DEFAULT '',
+                     chesscom_rating INTEGER,
+                     lichess_rating INTEGER,
+                     created_at INTEGER NOT NULL
+                 );
+                 INSERT INTO profiles (name, avatar, created_at)
+                 VALUES ('Demo profile (sample data)', 'Knight', 100);
+                 CREATE TABLE settings (
+                     profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+                     key TEXT NOT NULL,
+                     value TEXT NOT NULL,
+                     PRIMARY KEY (profile_id, key)
+                 );
+                 CREATE TABLE blob_settings (
+                     profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+                     key TEXT NOT NULL,
+                     value BLOB NOT NULL,
+                     PRIMARY KEY (profile_id, key)
+                 );
+                 CREATE TABLE themes (
+                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                     profile_id INTEGER REFERENCES profiles(id) ON DELETE CASCADE,
+                     name TEXT NOT NULL, json TEXT NOT NULL,
+                     builtin INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL
+                 );
+                 CREATE TABLE linked_accounts (
+                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                     profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+                     platform TEXT NOT NULL, username TEXT NOT NULL,
+                     last_sync_at INTEGER, created_at INTEGER NOT NULL,
+                     UNIQUE (profile_id, platform, username)
+                 );
+                 INSERT INTO settings VALUES (1, 'ui.route', 'review');
+                 PRAGMA user_version = 12;",
+            )
+            .unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        let profiles = db.profiles().unwrap();
+        assert_eq!(profiles.len(), 1);
+        assert_eq!(profiles[0].name, "Default profile");
+        assert_eq!(profiles[0].id, 1);
+        assert_eq!(profiles[0].created_at, 100);
+        assert_eq!(profiles[0].uuid.len(), 36);
+        assert_eq!(
+            db.get_setting(1, "ui.route").unwrap().as_deref(),
+            Some("review")
+        );
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
