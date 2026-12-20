@@ -2840,7 +2840,7 @@ fn review_graph(
     );
     let painter = ui.painter();
     let cr = egui::CornerRadius::same(8);
-    painter.rect_filled(rect, cr, theme.bg.c().gamma_multiply(1.7));
+    painter.rect_filled(rect, cr, theme.surface_2.c());
     painter.rect_stroke(
         rect,
         cr,
@@ -2869,18 +2869,55 @@ fn review_graph(
         );
     }
 
-    let accent = theme.text_dim.c();
+    // Win/loss shading: white's advantage sits above the midline in the good
+    // token, black's advantage below it in the bad token.
+    let good = theme.good.with_alpha(64);
+    let bad = theme.bad.with_alpha(64);
     let mid = y_at(0.5);
-    for (i, value) in series.iter().enumerate() {
-        let x = x_at(i);
-        let y = y_at(*value);
-        if (mid - y).abs() > 0.5 {
-            painter.line_segment(
-                [pos2(x, mid), pos2(x, y)],
-                Stroke::new(2.5, accent.gamma_multiply(0.22)),
+    for i in 0..n.saturating_sub(1) {
+        let (v0, v1) = (series[i], series[i + 1]);
+        let (x0, x1) = (x_at(i), x_at(i + 1));
+        let (y0, y1) = (y_at(v0), y_at(v1));
+        let fill = |poly: Vec<egui::Pos2>, colour: egui::Color32| {
+            if poly.len() >= 3 {
+                painter.add(egui::Shape::convex_polygon(poly, colour, Stroke::NONE));
+            }
+        };
+        if v0 >= 0.5 && v1 >= 0.5 {
+            fill(
+                vec![
+                    pos2(x0, mid),
+                    pos2(x0, y0),
+                    pos2(x1, y1),
+                    pos2(x1, mid),
+                ],
+                good,
             );
+        } else if v0 <= 0.5 && v1 <= 0.5 {
+            fill(
+                vec![
+                    pos2(x0, mid),
+                    pos2(x0, y0),
+                    pos2(x1, y1),
+                    pos2(x1, mid),
+                ],
+                bad,
+            );
+        } else {
+            // The segment crosses the midline: split it at the crossing so
+            // each side keeps its own semantic colour.
+            let t = ((0.5 - v0) / (v1 - v0)).clamp(0.0, 1.0);
+            let xc = x0 + (x1 - x0) * t;
+            if v0 > 0.5 {
+                fill(vec![pos2(x0, mid), pos2(x0, y0), pos2(xc, mid)], good);
+                fill(vec![pos2(xc, mid), pos2(x1, y1), pos2(x1, mid)], bad);
+            } else {
+                fill(vec![pos2(x0, mid), pos2(x0, y0), pos2(xc, mid)], bad);
+                fill(vec![pos2(xc, mid), pos2(x1, y1), pos2(x1, mid)], good);
+            }
         }
     }
+    let accent = theme.text.c();
     let points: Vec<egui::Pos2> = (0..n).map(|i| pos2(x_at(i), y_at(series[i]))).collect();
     painter.add(egui::Shape::line(points, Stroke::new(1.6, accent)));
 
@@ -3186,43 +3223,56 @@ fn key_moments_list(
         );
         return;
     }
-    for ply in moments {
+    for (index, ply) in moments.into_iter().enumerate() {
         let Some(mv) = view.moves.get(ply) else {
             continue;
         };
-        ui.horizontal(|ui| {
-            let label = format!("{} {}", mv.move_label(), mv.san);
-            if widgets::button(ui, theme, &label, widgets::ButtonKind::Ghost).clicked() {
-                actions.focus = Some(mv.ply);
-                actions.goto = Some(mv.ply + 1);
-            }
-            if let Some(class) = mv.class {
-                let badge = crate::ui::badges::badge(ui, class, 16.0);
-                let chip =
-                    widgets::chip(ui, theme, class.label(), crate::ui::badges::colour(class));
-                if badge.clicked() || chip.clicked() {
+        if index > 0 {
+            ui.add_space(4.0);
+        }
+        let frame = egui::Frame::NONE
+            .fill(theme.surface_2.c())
+            .stroke(Stroke::new(1.0, theme.border.c()))
+            .corner_radius(egui::CornerRadius::same(8))
+            .inner_margin(egui::Margin::symmetric(8, 4));
+        frame.show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let label = format!("{} {}", mv.move_label(), mv.san);
+                if widgets::button(ui, theme, &label, widgets::ButtonKind::Ghost).clicked() {
                     actions.focus = Some(mv.ply);
                     actions.goto = Some(mv.ply + 1);
                 }
-            }
-            if let Some(loss) = mv.win_loss {
-                ui.label(
-                    RichText::new(format!("-{:.0}%", loss * 100.0))
-                        .font(fonts::mono(10.5))
-                        .color(theme.text_dim.c()),
-                );
-            }
-            if let Some(best) = &mv.best_san {
-                ui.label(
-                    RichText::new(format!("best {best}"))
-                        .font(fonts::mono(10.0))
-                        .color(theme.text_dim.c()),
-                );
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if widgets::button(ui, theme, "Retry", widgets::ButtonKind::Secondary).clicked() {
-                    actions.retry_start = Some(mv.ply);
+                if let Some(class) = mv.class {
+                    let badge = crate::ui::badges::badge(ui, class, 16.0);
+                    let chip =
+                        widgets::chip(ui, theme, class.label(), crate::ui::badges::colour(class));
+                    if badge.clicked() || chip.clicked() {
+                        actions.focus = Some(mv.ply);
+                        actions.goto = Some(mv.ply + 1);
+                    }
                 }
+                if let Some(loss) = mv.win_loss {
+                    ui.label(
+                        RichText::new(format!("-{:.0}%", loss * 100.0))
+                            .font(fonts::mono(10.5))
+                            .color(theme.text_dim.c()),
+                    );
+                }
+                if let Some(best) = &mv.best_san {
+                    ui.label(
+                        RichText::new(format!("best {best}"))
+                            .font(fonts::mono(10.0))
+                            .color(theme.text_dim.c()),
+                    );
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if widgets::button(ui, theme, "Retry", widgets::ButtonKind::Secondary)
+                        .clicked()
+                    {
+                        actions.retry_start = Some(mv.ply);
+                    }
+                });
             });
         });
     }
