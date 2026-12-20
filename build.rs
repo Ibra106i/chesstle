@@ -39,8 +39,29 @@ fn main() {
         Ok(value) if !value.trim().is_empty() => value.trim().to_string(),
         _ => match git_short_sha() {
             Some(sha) => format!("{version}+{sha}"),
-            None => version,
+            None => version.clone(),
         },
     };
     println!("cargo:rustc-env=CHESSTLE_VERSION_STAMP={stamp}");
+    embed_windows_resources(&version);
 }
+
+/// Attach the app icon and version information to the Windows executable.
+#[cfg(windows)]
+fn embed_windows_resources(version: &str) {
+    println!("cargo:rerun-if-changed=assets/icons/brand.ico");
+    let mut res = winresource::WindowsResource::new();
+    res.set_icon("assets/icons/brand.ico");
+    res.set("ProductName", "Chesstle");
+    res.set("FileDescription", "Chesstle chess trainer");
+    res.set("CompanyName", "Chesstle");
+    res.set("LegalCopyright", "Chesstle contributors");
+    res.set("ProductVersion", &format!("{version} Beta"));
+    res.set("FileVersion", version);
+    if let Err(e) = res.compile() {
+        println!("cargo:warning=failed to embed Windows resources: {e}");
+    }
+}
+
+#[cfg(not(windows))]
+fn embed_windows_resources(_version: &str) {}

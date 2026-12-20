@@ -1,5 +1,8 @@
 //! Chesstle: native desktop application entry point.
 
+// No console window for release builds on Windows.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod app;
 mod assets;
 mod auth;

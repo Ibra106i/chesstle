@@ -48,6 +48,9 @@ ring = "0.17"
 getrandom = "0.2"
 keyring = "4.2"
 
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
 [lints.cargo]
 # shakmaty-syzygy is part of the specified stack and is wired in with the
 # tablebase work in Step 6; it is intentionally not imported yet.
@@ -65,5 +68,10 @@ opt-level = 3
 
 [profile.release]
 opt-level = 3
-lto = "thin"
+# Full LTO across the dependency graph keeps the shipped binary small.
+lto = true
 codegen-units = 1
+# Strip debuginfo only: panic backtraces stay readable in local crash reports.
+strip = "debuginfo"
+# Unwind (not abort) so a panic in a background job is caught and recorded.
+panic = "unwind"
