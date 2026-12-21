@@ -93,7 +93,16 @@ fn main() -> eframe::Result<()> {
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size(size)
         .with_min_inner_size([1080.0, 700.0])
-        .with_title("Chesstle");
+        .with_title("Chesstle")
+        // Wayland app id matches chesstle.desktop so the launcher icon is found.
+        .with_app_id("chesstle");
+    // Taskbar/window-switcher icon; eframe persistence is off, so app_id above
+    // does not move any storage location.
+    if let Ok(icon) =
+        eframe::icon_data::from_png_bytes(include_bytes!("../assets/icons/brand-256.png"))
+    {
+        viewport = viewport.with_icon(icon);
+    }
     if undecorated {
         viewport = viewport
             .with_decorations(false)

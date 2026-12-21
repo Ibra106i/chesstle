@@ -227,6 +227,7 @@ def build_deb(stage: pathlib.Path, out_dir: pathlib.Path, stamp: str) -> pathlib
         "Comment=Local desktop chess trainer\n"
         "Exec=chesstle\n"
         "Icon=chesstle\n"
+        "StartupWMClass=chesstle\n"
         "Terminal=false\n"
         "Categories=Game;BoardGame;\n",
         encoding="utf-8",
@@ -282,6 +283,7 @@ def appdir_for_linux(stage: pathlib.Path, out_dir: pathlib.Path) -> pathlib.Path
         "Comment=Local desktop chess trainer\n"
         "Exec=chess-trainer\n"
         "Icon=chesstle\n"
+        "StartupWMClass=chess-trainer\n"
         "Terminal=false\n"
         "Categories=Game;BoardGame;\n",
         encoding="utf-8",
@@ -385,7 +387,10 @@ def build_app_bundle(stage: pathlib.Path, out_dir: pathlib.Path, stamp: str) -> 
         "</dict>\n</plist>\n",
         encoding="utf-8",
     )
-    make_icns(ROOT / "assets" / "icons" / "brand-256.png", resources / "Chesstle.icns")
+    icns_source = ROOT / "assets" / "icons" / "brand-1024.png"
+    if not icns_source.is_file():
+        icns_source = ROOT / "assets" / "icons" / "brand-256.png"
+    make_icns(icns_source, resources / "Chesstle.icns")
     return app
 
 

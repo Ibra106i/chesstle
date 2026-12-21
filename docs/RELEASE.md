@@ -74,6 +74,12 @@ Windows resources (icon, `ProductName`, `FileDescription`, `CompanyName`,
 `codegen-units = 1`, `strip = "debuginfo"` and `panic = "unwind"` (not
 `panic = "abort"`, so the crash panic hook can run).
 
+App icons all come from the wordmark in `assets/icons/brand-source.webp`.
+Run `python3 scripts/make_icons.py` after replacing it to regenerate
+`brand-1024.png` (macOS `.icns` source), `brand-256.png` (Linux hicolor icon,
+AppImage icon and the in-app window icon set in `src/main.rs`) and `brand.ico`
+(Windows exe resource, NSIS installer and shortcuts).
+
 ## Windows installer (NSIS)
 
 Script: [`packaging/windows/chesstle.nsi`](../packaging/windows/chesstle.nsi).
