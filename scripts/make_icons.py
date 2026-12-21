@@ -2,8 +2,9 @@
 """Regenerate the Chesstle app icons from the wordmark source image.
 
 Reads assets/icons/brand-source.webp (or --source PATH), trims the off-white
-margin around the lockup, centres it on a square canvas of the same off-white
-and writes the files the packagers use:
+margin around the lockup, centres it on a rounded-square canvas of the same
+off-white (transparent outside the rounded corners) and writes the files the
+packagers use:
 
   assets/icons/brand-1024.png   master (macOS .icns, future sizes)
   assets/icons/brand-256.png    Linux hicolor icon, AppImage icon, runtime icon
@@ -20,7 +21,7 @@ import argparse
 import pathlib
 import sys
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 ICONS = ROOT / "assets" / "icons"
@@ -29,6 +30,19 @@ ICONS = ROOT / "assets" / "icons"
 ICO_SIZES = [(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)]
 # Fraction of the square canvas the lockup spans horizontally.
 LOCKUP_WIDTH_FRACTION = 0.86
+# Corner radius of the rounded-square tile, as a fraction of the icon size.
+CORNER_RADIUS_FRACTION = 0.2
+
+
+def rounded_mask(size: int, radius_fraction: float, supersample: int = 8) -> Image.Image:
+    """Anti-aliased rounded-square alpha mask (L mode); corners become transparent."""
+    big = size * supersample
+    radius = round(big * radius_fraction)
+    mask = Image.new("L", (big, big), 0)
+    ImageDraw.Draw(mask).rounded_rectangle(
+        (0, 0, big - 1, big - 1), radius=radius, fill=255
+    )
+    return mask.resize((size, size), Image.LANCZOS)
 
 
 def content_bbox(im: Image.Image, threshold: int = 48) -> tuple[int, int, int, int]:
@@ -86,6 +100,7 @@ def main(argv: list[str]) -> int:
 
     master = Image.new("RGBA", (size, size), bg)
     master.alpha_composite(resized, ((size - target_w) // 2, (size - target_h) // 2))
+    master.putalpha(rounded_mask(size, CORNER_RADIUS_FRACTION))
     master.save(ICONS / "brand-1024.png", optimize=True)
 
     master.resize((256, 256), Image.LANCZOS).save(ICONS / "brand-256.png", optimize=True)
