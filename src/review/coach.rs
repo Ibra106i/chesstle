@@ -14,7 +14,10 @@ use shakmaty::{Chess, Position, Square};
 use crate::engine::{Score, SearchInfo};
 
 use super::commentary::{self, Note};
-use super::{Classification, Judgement, Line, PositionEval, captures_equal_or_lesser};
+use super::{
+    Classification, ClassificationInput, Line, PositionEval, Rules, Thresholds, classify_move,
+    played_pv_from_eval,
+};
 
 /// MultiPV width for the live coach. Three lines is enough to tell "best"
 /// from "only good move" without spending the whole second on analysis.
@@ -98,8 +101,6 @@ pub struct MoveRecord {
     pub in_book: bool,
     /// The clock was under thirty seconds when the move was played.
     pub time_pressure: bool,
-    /// The move leaves real material en prise.
-    pub sacrifice: bool,
     /// The move captured a piece, so the opponent's reply can be a recapture.
     pub captured: bool,
 }
@@ -354,12 +355,7 @@ impl CoachState {
         let Some(mv) = crate::chess_core::parse_uci(position, &record.uci) else {
             return;
         };
-        let played_pv = before_eval
-            .lines
-            .iter()
-            .find(|l| l.uci.eq_ignore_ascii_case(&record.uci))
-            .map(|l| l.pv.clone())
-            .unwrap_or_else(|| vec![record.uci.clone()]);
+        let played_pv = played_pv_from_eval(&before_eval, &record.uci);
         let legal_moves = position.legal_moves().len();
         let is_capture = super::is_capture(mv);
         let prev_record = self
@@ -392,24 +388,26 @@ impl CoachState {
         } else {
             None
         };
-        let sacrifice = record.sacrifice
-            && super::is_true_sacrifice(position, mv, &played_pv, &super::Rules::load_default());
-        let judgement = Judgement {
-            played_uci: record.uci.clone(),
-            best_uci: before_eval.best_uci().map(str::to_string),
-            alternatives: before_eval.lines.clone(),
-            before: Some(before),
-            after: Some(after),
-            in_book: record.in_book,
-            sacrifice,
-            legal_moves,
-            is_recapture,
-            capture_excluded: captures_equal_or_lesser(mv),
-            prev_loss,
-            time_pressure: record.time_pressure,
-            ply: record.ply,
-        };
-        let Some(class) = judgement.classification() else {
+        let Some((judgement, class)) = classify_move(
+            ClassificationInput {
+                position,
+                mv,
+                played_uci: &record.uci,
+                best_uci: before_eval.best_uci().map(str::to_string),
+                alternatives: before_eval.lines.clone(),
+                before: Some(before),
+                after: Some(after),
+                in_book: record.in_book,
+                legal_moves,
+                is_recapture,
+                prev_loss,
+                time_pressure: record.time_pressure,
+                ply: record.ply,
+                played_pv: played_pv.as_deref(),
+            },
+            &Thresholds::default(),
+            &Rules::load_default(),
+        ) else {
             return;
         };
         let Some(note) = commentary::note(position, mv, &judgement, class) else {
@@ -570,7 +568,6 @@ mod tests {
             to: Some(shakmaty::Square::E4),
             in_book: false,
             time_pressure: false,
-            sacrifice: false,
             captured: false,
         });
         coach.cover(1);
@@ -664,7 +661,6 @@ mod tests {
             to: Some(shakmaty::Square::F7),
             in_book: false,
             time_pressure: false,
-            sacrifice: false,
             captured: false,
         });
         let mut with_blunder = history.clone();

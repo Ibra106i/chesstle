@@ -607,7 +607,7 @@
     "expected_class": "Best"
   },
   {
-    "name": "byrne_fischer_be6_is_a_queen_sacrifice",
+    "name": "byrne_fischer_be6_is_a_defended_bishop_exchange",
     "fen": "r3r1k1/pp3pbp/1qp3p1/2B5/2BP2b1/Q1n2N2/P4PPP/3R1K1R b - - 3 17",
     "moves": [
       "Nf3",
@@ -646,51 +646,48 @@
     ],
     "san": "Be6",
     "move": "g4e6",
-    "before": "cp:280",
-    "after": "cp:-316",
+    "before": "cp:210",
+    "after": "cp:-219",
     "alternatives": [
       {
         "uci": "g4e6",
-        "score": "cp:280",
+        "score": "cp:210",
         "pv": [
           "g4e6",
-          "c5b6",
-          "e6c4",
-          "f1g1",
-          "c3e2",
-          "g1f1",
-          "e2d4",
-          "f1g1",
-          "d4e2",
-          "g1f1",
-          "e2c3"
+          "a3c3",
+          "b6c5",
+          "d4c5",
+          "g7c3",
+          "c4e6"
         ]
       },
       {
-        "uci": "a2a3",
-        "score": "cp:0",
-        "pv": []
+        "uci": "c3b5",
+        "score": "cp:-102",
+        "pv": [
+          "c3b5",
+          "c4f7",
+          "g8h8",
+          "c5b6",
+          "b5a3",
+          "b6c5"
+        ]
       }
     ],
     "pv": [
       "g4e6",
-      "c5b6",
-      "e6c4",
-      "f1g1",
-      "c3e2",
-      "g1f1",
-      "e2d4",
-      "f1g1",
-      "d4e2",
-      "g1f1",
-      "e2c3"
+      "a3c3",
+      "b6c5",
+      "d4c5",
+      "g7c3",
+      "c4e6"
     ],
     "legal_moves": 20,
     "is_recapture": false,
     "in_book": false,
     "prev_loss": null,
-    "expected_sacrifice": true,
-    "expected_class": "Brilliant"
+    "expected_sacrifice": false,
+    "expected_class": "Great"
   },
   {
     "name": "opera_qb8_check_is_a_mating_queen_sacrifice",
@@ -729,12 +726,12 @@
     ],
     "san": "Qb8+",
     "move": "b3b8",
-    "before": "cp:9980",
-    "after": "cp:-9990",
+    "before": "mate:2",
+    "after": "mate:-1",
     "alternatives": [
       {
         "uci": "b3b8",
-        "score": "cp:9980",
+        "score": "mate:2",
         "pv": [
           "b3b8",
           "d7b8",
@@ -742,9 +739,16 @@
         ]
       },
       {
-        "uci": "a2a3",
-        "score": "cp:300",
-        "pv": []
+        "uci": "b3b7",
+        "score": "cp:316",
+        "pv": [
+          "b3b7",
+          "f7f6",
+          "b7c8",
+          "e8e7",
+          "g5e3",
+          "a7a6"
+        ]
       }
     ],
     "pv": [
@@ -774,39 +778,48 @@
     ],
     "san": "Nxe5",
     "move": "f3e5",
-    "before": "cp:100",
-    "after": "cp:-500",
+    "before": "cp:192",
+    "after": "cp:-182",
     "alternatives": [
       {
         "uci": "f3e5",
-        "score": "cp:100",
+        "score": "cp:192",
         "pv": [
           "f3e5",
-          "g4d1",
-          "c4f7",
-          "e8e7",
-          "c3d5"
+          "d6e5",
+          "d1g4",
+          "f8h6",
+          "g4f3",
+          "g8f6"
         ]
       },
       {
-        "uci": "a2a3",
-        "score": "cp:0",
-        "pv": []
+        "uci": "d2d4",
+        "score": "cp:119",
+        "pv": [
+          "d2d4",
+          "b8c6",
+          "d4e5",
+          "g4f3",
+          "d1f3",
+          "c6e5"
+        ]
       }
     ],
     "pv": [
       "f3e5",
-      "g4d1",
-      "c4f7",
-      "e8e7",
-      "c3d5"
+      "d6e5",
+      "d1g4",
+      "f8h6",
+      "g4f3",
+      "g8f6"
     ],
     "legal_moves": 20,
     "is_recapture": false,
     "in_book": false,
     "prev_loss": null,
     "expected_sacrifice": true,
-    "expected_class": "Great"
+    "expected_class": "Brilliant"
   },
   {
     "name": "queen_sacrificed_on_e5_and_lost",
@@ -910,7 +923,7 @@
     "expected_class": "Blunder"
   },
   {
-    "name": "castling_allows_knight_sacrifice",
+    "name": "castling_does_not_sacrifice_a_knight",
     "fen": "r1bqk2r/pppp1ppp/2n5/8/1bBPn3/2N2N2/PP3PPP/R1BQK2R w KQkq - 0 8",
     "moves": [
       "e4",
@@ -930,42 +943,46 @@
     ],
     "san": "O-O",
     "move": "e1g1",
-    "before": "cp:80",
-    "after": "cp:-100",
+    "before": "cp:-35",
+    "after": "cp:68",
     "alternatives": [
       {
         "uci": "e1g1",
-        "score": "cp:80",
+        "score": "cp:-35",
         "pv": [
           "e1g1",
           "b4c3",
           "d4d5",
-          "c3f6",
-          "f1e1"
+          "c6e5",
+          "d1e2",
+          "e8g8"
         ]
       },
       {
-        "uci": "a2a3",
-        "score": "cp:0",
-        "pv": []
+        "uci": "d1b3",
+        "score": "cp:-70",
+        "pv": [
+          "d1b3"
+        ]
       }
     ],
     "pv": [
       "e1g1",
       "b4c3",
       "d4d5",
-      "c3f6",
-      "f1e1"
+      "c6e5",
+      "d1e2",
+      "e8g8"
     ],
     "legal_moves": 20,
     "is_recapture": false,
     "in_book": false,
     "prev_loss": null,
-    "expected_sacrifice": true,
-    "expected_class": "Brilliant"
+    "expected_sacrifice": false,
+    "expected_class": "Best"
   },
   {
-    "name": "immortal_game_qf6_queen_sacrifice_mate",
+    "name": "immortal_game_qf6_sacrifice_from_already_mating_position",
     "fen": "r1bk2nr/p2p1pNp/n2B4/1p1NP2P/6P1/3P1Q2/P1P1K3/q5b1 w - - 1 22",
     "moves": [
       "e4",
@@ -1013,12 +1030,12 @@
     ],
     "san": "Qf6+",
     "move": "f3f6",
-    "before": "cp:200",
-    "after": "cp:-1000",
+    "before": "mate:2",
+    "after": "mate:-1",
     "alternatives": [
       {
         "uci": "f3f6",
-        "score": "cp:200",
+        "score": "mate:2",
         "pv": [
           "f3f6",
           "g8f6",
@@ -1026,9 +1043,16 @@
         ]
       },
       {
-        "uci": "a2a3",
-        "score": "cp:0",
-        "pv": []
+        "uci": "f3f7",
+        "score": "mate:4",
+        "pv": [
+          "f3f7",
+          "a1e1",
+          "e2e1",
+          "g1f2",
+          "e1f2",
+          "c8b7"
+        ]
       }
     ],
     "pv": [
@@ -1041,7 +1065,7 @@
     "in_book": false,
     "prev_loss": null,
     "expected_sacrifice": true,
-    "expected_class": "Brilliant"
+    "expected_class": "Best"
   },
   {
     "name": "quiet_queen_sacrifice_qxh7",
@@ -1234,7 +1258,7 @@
     "expected_class": "Blunder"
   },
   {
-    "name": "queen_sacrifice_pv_ends_before_three_plies",
+    "name": "queen_sacrifice_short_pv_is_still_a_sacrifice",
     "fen": "r1bqkbnr/pppp1ppp/2n5/4p2Q/4P3/8/PPPP1PPP/RNB1KBNR w KQkq - 2 3",
     "moves": [
       "e4",
@@ -1244,20 +1268,27 @@
     ],
     "san": "Qxe5+",
     "move": "h5e5",
-    "before": "cp:0",
-    "after": "cp:800",
+    "before": "cp:-37",
+    "after": "cp:660",
     "alternatives": [
       {
-        "uci": "d2d4",
-        "score": "cp:0",
-        "pv": []
+        "uci": "f1c4",
+        "score": "cp:-37",
+        "pv": [
+          "f1c4",
+          "g7g6"
+        ]
       },
       {
-        "uci": "h5e5",
-        "score": "cp:0",
+        "uci": "b1c3",
+        "score": "cp:-85",
         "pv": [
-          "h5e5",
-          "c6e5"
+          "b1c3",
+          "g8f6",
+          "h5d1",
+          "d7d5",
+          "e4d5",
+          "f6d5"
         ]
       }
     ],
@@ -1269,7 +1300,7 @@
     "is_recapture": false,
     "in_book": false,
     "prev_loss": null,
-    "expected_sacrifice": false,
+    "expected_sacrifice": true,
     "expected_class": "Blunder"
   },
   {
@@ -1371,7 +1402,7 @@
     "expected_class": "Best"
   },
   {
-    "name": "quiet_queen_sacrifice_truncated_pv_is_not_sacrifice",
+    "name": "quiet_queen_sacrifice_truncated_pv_is_still_a_sacrifice",
     "fen": "rnbqkb1r/ppp1pppp/5n2/3p4/3P4/3Q4/PPP1PPPP/RNB1KBNR w KQkq - 2 3",
     "moves": [
       "d4",
@@ -1381,20 +1412,27 @@
     ],
     "san": "Qxh7",
     "move": "d3h7",
-    "before": "cp:0",
-    "after": "cp:800",
+    "before": "cp:-45",
+    "after": "cp:740",
     "alternatives": [
       {
         "uci": "g1f3",
-        "score": "cp:0",
-        "pv": []
+        "score": "cp:-45",
+        "pv": [
+          "g1f3",
+          "c7c5"
+        ]
       },
       {
-        "uci": "d3h7",
-        "score": "cp:0",
+        "uci": "e2e3",
+        "score": "cp:-47",
         "pv": [
-          "d3h7",
-          "f6h7"
+          "e2e3",
+          "c7c5",
+          "g1f3",
+          "b8c6",
+          "f1e2",
+          "c5c4"
         ]
       }
     ],
@@ -1406,7 +1444,7 @@
     "is_recapture": false,
     "in_book": false,
     "prev_loss": null,
-    "expected_sacrifice": false,
+    "expected_sacrifice": true,
     "expected_class": "Blunder"
   },
   {

@@ -11,13 +11,8 @@ mistake_max = 0.20
 miss_winning_at = 0.75
 great_gap = 0.15
 
-[brilliant]
-max_loss = 0.02
-win_before_max = 0.75
-win_after_min = 0.45
-sacrifice_min_pawns = 3
-sacrifice_min_consecutive_plies = 3
-sacrifice_max_plies = 16
+# Brilliant tuning lives in one place: the BRILLIANT_* constants in
+# src/review/mod.rs (win-percent points and pawn values).
 
 [great]
 max_loss = 0.02

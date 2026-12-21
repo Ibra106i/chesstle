@@ -538,10 +538,16 @@ impl PgnTags {
 
     /// Today's date in the PGN `YYYY.MM.DD` form.
     pub fn dated(mut self) -> Self {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        #[cfg(feature = "capture-tool")]
+        let captured = crate::capture::fixed_now_secs_u64();
+        #[cfg(not(feature = "capture-tool"))]
+        let captured: Option<u64> = None;
+        let now = captured.unwrap_or_else(|| {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0)
+        });
         self.date = pgn_date_from_unix(now);
         self
     }

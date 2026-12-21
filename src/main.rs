@@ -6,6 +6,8 @@
 mod app;
 mod assets;
 mod auth;
+#[cfg(feature = "capture-tool")]
+mod capture;
 mod chess_core;
 mod data;
 mod engine;
@@ -55,6 +57,10 @@ fn main() -> eframe::Result<()> {
     if perf::harness::maybe_run() {
         return Ok(());
     }
+    #[cfg(feature = "capture-tool")]
+    if let Some(code) = capture::maybe_run_headless() {
+        std::process::exit(code);
+    }
 
     // Record panics locally so the next launch can offer to send the report.
     // Nothing is uploaded from the hook itself.
@@ -63,6 +69,13 @@ fn main() -> eframe::Result<()> {
     // The screenshot harness captures one viewport, so a taller window is how a
     // long column gets checked in one image. Ignored unless a shot run is on.
     let mut size = [1440.0, 920.0];
+    #[cfg_attr(not(feature = "capture-tool"), allow(unused_mut))]
+    let mut undecorated = false;
+    #[cfg(feature = "capture-tool")]
+    if let Some(capture_size) = capture::window_size() {
+        size = capture_size;
+        undecorated = true;
+    }
     if std::env::var_os("CT_SHOT_DIR").is_some()
         && let Ok(custom) = std::env::var("CT_SHOT_SIZE")
         && let Some((w, h)) = custom.split_once('x')
@@ -77,11 +90,18 @@ fn main() -> eframe::Result<()> {
     if let Some(ppp) = app::shot::pixels_per_point() {
         size = [size[0] * ppp, size[1] * ppp];
     }
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_inner_size(size)
+        .with_min_inner_size([1080.0, 700.0])
+        .with_title("Chesstle");
+    if undecorated {
+        viewport = viewport
+            .with_decorations(false)
+            .with_min_inner_size(size)
+            .with_active(true);
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size(size)
-            .with_min_inner_size([1080.0, 700.0])
-            .with_title("Chesstle"),
+        viewport,
         renderer: eframe::Renderer::Glow,
         // egui already feathers its own 2D shapes; MSAA quadruples the swap
         // chain cost for no visible gain. The UI uses no depth or stencil.

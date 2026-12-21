@@ -1004,7 +1004,7 @@ fn row(
 }
 
 /// The engine a batch runs on: one thread in low-CPU mode, the profile's hash.
-fn prepare_engine(app: &mut App) {
+pub(crate) fn prepare_engine(app: &mut App) {
     let threads = if app.queue.low_cpu {
         1
     } else {

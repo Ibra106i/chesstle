@@ -19,8 +19,8 @@ use shakmaty::Position;
 use super::accuracy::{AccuracyConfig, GameAccuracy};
 use super::commentary::{self, Note};
 use super::{
-    Classification, Judgement, Line, PositionEval, Rules, Thresholds, captures_equal_or_lesser,
-    is_capture, is_true_sacrifice,
+    Classification, ClassificationInput, Line, PositionEval, Rules, Thresholds, classify_move,
+    is_capture, played_pv_from_eval,
 };
 
 /// The score of a position the rules have already settled, or `None` when
@@ -817,42 +817,36 @@ impl ReviewRun {
                 .played_extra
                 .get(mv.ply)
                 .and_then(|p| p.clone())
-                .or_else(|| {
-                    before_eval
-                        .lines
-                        .iter()
-                        .find(|l| l.uci.eq_ignore_ascii_case(&mv.uci))
-                        .map(|l| l.pv.clone())
-                })
-                .unwrap_or_else(|| vec![mv.uci.clone()]);
+                .or_else(|| played_pv_from_eval(before_eval, &mv.uci));
             let legal_moves = position.legal_moves().len();
             let is_cap = is_capture(mv_played);
             let to_sq = crate::chess_core::move_to(mv_played);
             let is_recapture = is_cap && to_sq.is_some() && to_sq == prev_to && prev_captured;
-            // A plain recapture is never a sacrifice.
-            let sacrifice = !is_recapture
-                && !captures_equal_or_lesser(mv_played)
-                && is_true_sacrifice(position, mv_played, &played_pv, &rules);
-            let judgement = Judgement {
-                played_uci: mv.uci.clone(),
-                best_uci: best_uci.clone(),
-                alternatives: before_eval.lines.clone(),
-                before: Some(before),
-                after: Some(after),
-                in_book: mv.in_book,
-                sacrifice,
-                legal_moves,
-                is_recapture,
-                capture_excluded: captures_equal_or_lesser(mv_played),
-                prev_loss,
-                time_pressure: false,
-                ply: mv.ply,
-            };
-            let class = judgement.classification_with_rules(&self.config.thresholds, &rules);
-            let Some(class) = class else {
+            let Some((judgement, class)) = classify_move(
+                ClassificationInput {
+                    position,
+                    mv: mv_played,
+                    played_uci: &mv.uci,
+                    best_uci: best_uci.clone(),
+                    alternatives: before_eval.lines.clone(),
+                    before: Some(before),
+                    after: Some(after),
+                    in_book: mv.in_book,
+                    legal_moves,
+                    is_recapture,
+                    prev_loss,
+                    time_pressure: false,
+                    ply: mv.ply,
+                    played_pv: played_pv.as_deref(),
+                },
+                &self.config.thresholds,
+                &rules,
+            ) else {
                 losses.push(None);
                 continue;
             };
+            let sacrifice = judgement.sacrifice;
+            let played_pv = played_pv.unwrap_or_default();
             let loss = judgement.loss().unwrap_or(0.0);
             losses.push(Some(loss));
             prev_loss = Some(loss);
@@ -1059,6 +1053,108 @@ mod tests {
 
     fn pgn() -> &'static str {
         "[Event \"Review\"]\n[White \"Player\"]\n[Black \"Stockfish 19\"]\n[Result \"0-1\"]\n\n1. e4 e5 0-1\n"
+    }
+
+    #[test]
+    fn post_game_pipeline_and_live_coach_classify_the_same_position_identically() {
+        use crate::review::coach::{CoachState, MoveRecord};
+
+        // Legal's Mate before 5.Nxe5, with the same MultiPV lines and PV in
+        // both paths. The live coach gets the PV from the before-position
+        // search, exactly as the post-game pass does.
+        let start_fen = "rn1qkbnr/ppp2p1p/3p2p1/4p3/2B1P1b1/2N2N2/PPPP1PPP/R1BQK2R w KQkq - 0 5";
+        let pgn = "[SetUp \"1\"]\n[FEN \"rn1qkbnr/ppp2p1p/3p2p1/4p3/2B1P1b1/2N2N2/PPPP1PPP/R1BQK2R w KQkq - 0 5\"]\n[Result \"*\"]\n\n5. Nxe5 dxe5 *\n";
+        let before_lines = vec![
+            SearchInfo {
+                depth: 18,
+                multipv: 1,
+                score: Some(Score::Cp(192)),
+                pv: vec![
+                    "f3e5".into(),
+                    "d6e5".into(),
+                    "d1g4".into(),
+                    "f8h6".into(),
+                    "g4f3".into(),
+                    "g8f6".into(),
+                ],
+                ..SearchInfo::default()
+            },
+            SearchInfo {
+                depth: 18,
+                multipv: 2,
+                score: Some(Score::Cp(119)),
+                pv: vec![
+                    "d2d4".into(),
+                    "b8c6".into(),
+                    "d4e5".into(),
+                    "g4f3".into(),
+                    "d1f3".into(),
+                    "c6e5".into(),
+                ],
+                ..SearchInfo::default()
+            },
+        ];
+        let after_lines = vec![SearchInfo {
+            depth: 18,
+            multipv: 1,
+            score: Some(Score::Cp(-182)),
+            pv: vec!["d6e5".into(), "d1g4".into(), "f8h6".into()],
+            ..SearchInfo::default()
+        }];
+        let final_lines = vec![SearchInfo {
+            depth: 18,
+            multipv: 1,
+            score: Some(Score::Cp(182)),
+            pv: vec!["d1g4".into(), "g8f6".into()],
+            ..SearchInfo::default()
+        }];
+
+        // Path 1: post-game pipeline, driven through the same search replies.
+        let mut run = ReviewRun::from_pgn(7, pgn, ReviewConfig::default()).unwrap();
+        assert_eq!(run.fens[0], start_fen);
+        run.attach_engine(engine());
+        let mut next_id = 1u64;
+        for lines in [&before_lines, &after_lines, &final_lines] {
+            let id = next_id;
+            next_id += 1;
+            run.began(id);
+            for info in lines.iter() {
+                run.feed(id, info);
+            }
+            assert!(run.finished(id));
+        }
+        assert_eq!(run.state, RunState::Done);
+        let outcome = run.outcome.as_ref().expect("graded game");
+        let pipeline_class = outcome.moves[0].class;
+        assert_eq!(pipeline_class, Classification::Brilliant);
+        assert!(outcome.moves[0].sacrifice);
+
+        // Path 2: live coach, same before/after evaluations and played record.
+        let mut coach = CoachState::new();
+        coach.begin(0, 1);
+        for info in before_lines.iter() {
+            coach.feed(info);
+        }
+        assert!(coach.finish(1));
+        coach.record(MoveRecord {
+            ply: 0,
+            fen_before: start_fen.into(),
+            uci: "f3e5".into(),
+            san: "Nxe5".into(),
+            to: Some(shakmaty::Square::E5),
+            in_book: false,
+            time_pressure: false,
+            captured: true,
+        });
+        coach.cover(1);
+        coach.begin(1, 2);
+        for info in after_lines.iter() {
+            coach.feed(info);
+        }
+        assert!(coach.finish(2));
+        let live = coach.report_at(0).expect("live report");
+        assert_eq!(live.class, pipeline_class);
+        assert_eq!(live.class, Classification::Brilliant);
     }
 
     #[test]

@@ -15,7 +15,7 @@ use rusqlite::params;
 use shakmaty::Color;
 
 use super::Db;
-use crate::import::{Platform, PlayerResult, TimeClass};
+use crate::import::{GameFacts, Platform, PlayerResult, TimeClass};
 
 /// One catalog game as the list needs it.
 #[derive(Clone, Debug, PartialEq)]
@@ -182,6 +182,36 @@ struct RawRow {
     accuracy_white: Option<f64>,
     accuracy_black: Option<f64>,
     queue_state: Option<String>,
+}
+
+impl GameFacts for CatalogRow {
+    fn played_at(&self) -> Option<i64> {
+        self.played_at
+    }
+    fn rated(&self) -> bool {
+        self.rated
+    }
+    fn time_class(&self) -> Option<TimeClass> {
+        self.time_class
+    }
+    fn colour(&self) -> Option<Color> {
+        self.player_colour
+    }
+    fn result(&self) -> &str {
+        &self.result
+    }
+    fn white_elo(&self) -> Option<i64> {
+        self.white_elo
+    }
+    fn black_elo(&self) -> Option<i64> {
+        self.black_elo
+    }
+    fn eco(&self) -> Option<&str> {
+        self.eco.as_deref()
+    }
+    fn opening(&self) -> Option<&str> {
+        (!self.opening.is_empty()).then_some(self.opening.as_str())
+    }
 }
 
 impl Db {

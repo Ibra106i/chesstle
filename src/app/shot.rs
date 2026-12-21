@@ -417,7 +417,10 @@ fn open_with_e4(app: &mut crate::app::App) {
     app.live = Some(state);
 }
 
-fn save_png(image: &Arc<egui::ColorImage>, path: &std::path::Path) -> anyhow::Result<()> {
+pub(crate) fn save_png(
+    image: &Arc<egui::ColorImage>,
+    path: &std::path::Path,
+) -> anyhow::Result<()> {
     let [w, h] = [image.width() as u32, image.height() as u32];
     let mut rgba = Vec::with_capacity((w * h * 4) as usize);
     for px in image.pixels() {

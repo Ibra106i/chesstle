@@ -125,6 +125,29 @@ pub struct Clock {
     ticking: Option<(Color, Instant)>,
 }
 
+#[cfg(feature = "capture-tool")]
+fn clock_now() -> Instant {
+    crate::capture::fixed_instant().unwrap_or_else(Instant::now)
+}
+
+#[cfg(not(feature = "capture-tool"))]
+fn clock_now() -> Instant {
+    Instant::now()
+}
+
+#[cfg(feature = "capture-tool")]
+fn clock_elapsed(since: Instant) -> std::time::Duration {
+    if let Some(now) = crate::capture::fixed_instant() {
+        return now.saturating_duration_since(since);
+    }
+    since.elapsed()
+}
+
+#[cfg(not(feature = "capture-tool"))]
+fn clock_elapsed(since: Instant) -> std::time::Duration {
+    since.elapsed()
+}
+
 impl Clock {
     pub fn new(control: TimeControl) -> Self {
         Self {
@@ -142,7 +165,7 @@ impl Clock {
     /// Time left for `colour` right now, including the elapsed part of a
     /// running clock. Negative means the flag has fallen.
     pub fn remaining(&self, colour: Color) -> i64 {
-        self.remaining_at(colour, Instant::now())
+        self.remaining_at(colour, clock_now())
     }
 
     /// Deterministic form of [`Clock::remaining`], for tests.
@@ -171,7 +194,7 @@ impl Clock {
                     Color::White => self.white_ms,
                     Color::Black => self.black_ms,
                 };
-                base - since.elapsed().as_millis() as i64
+                base - clock_elapsed(since).as_millis() as i64
             }
             _ => match colour {
                 Color::White => self.white_ms,
@@ -183,7 +206,7 @@ impl Clock {
     /// Store the elapsed part of the running clock and stop it.
     fn settle(&mut self) {
         if let Some((side, since)) = self.ticking.take() {
-            let elapsed = since.elapsed().as_millis() as i64;
+            let elapsed = clock_elapsed(since).as_millis() as i64;
             match side {
                 Color::White => self.white_ms -= elapsed,
                 Color::Black => self.black_ms -= elapsed,
@@ -197,7 +220,7 @@ impl Clock {
             return;
         }
         self.settle();
-        self.ticking = Some((colour, Instant::now()));
+        self.ticking = Some((colour, clock_now()));
     }
 
     /// The move is complete: stop the mover's clock and add its increment.

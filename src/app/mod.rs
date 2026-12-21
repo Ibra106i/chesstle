@@ -500,6 +500,9 @@ pub struct App {
     /// Custom bot builder state, kept so a half-finished bot survives a route
     /// change. Cleared when the profile changes.
     pub builder: Option<crate::ui::screens::bot_builder::BuilderState>,
+    /// The bot whose details are open in the ladder side panel. A custom bot
+    /// belongs to one profile, so this resets on a profile switch.
+    pub ladder_selected: Option<i64>,
     /// The new-game sheet, when it is open.
     pub setup: Option<GameSetup>,
     /// Real audio output through the system player.
@@ -724,6 +727,7 @@ impl App {
             opponent: None,
             calibration: None,
             builder: None,
+            ladder_selected: None,
             setup: None,
             sound,
             pieces_custom,
@@ -1255,6 +1259,12 @@ impl App {
         use crate::review::pipeline::RunState;
         use crate::review::queue::{NextRequest, Phase, QueueAction};
         let _span = tracing::trace_span!("queue_pump").entered();
+        #[cfg(feature = "capture-tool")]
+        if crate::capture::is_active() && crate::capture::holds_queue() {
+            self.queue_events.clear();
+            return;
+        }
+
         // Apply a finished worker step first, even if the batch was paused
         // while the worker was busy. A stopped batch or old profile discards
         // the result via the epoch.
@@ -1641,6 +1651,7 @@ impl App {
         // A gauntlet in flight belongs to the profile that started it.
         self.calibration = None;
         self.builder = None;
+        self.ladder_selected = None;
         self.setup = None;
         // An import belongs to the profile that started it. Cancelling is
         // responsive; the join happens off this thread so the window does not
@@ -1977,6 +1988,10 @@ impl App {
             return;
         }
         self.puzzle_pack_started = true;
+        #[cfg(feature = "capture-tool")]
+        if crate::capture::is_active() {
+            return;
+        }
         if self.db_path == std::path::Path::new(":memory:") || self.shot.is_some() {
             return;
         }
@@ -2092,17 +2107,33 @@ impl App {
         self.perf_tracker.begin_frame();
         let ctx = ui.ctx().clone();
         self.tick_toasts();
+        #[cfg(feature = "capture-tool")]
+        let capture_active = crate::capture::before_draw(self);
+        #[cfg(not(feature = "capture-tool"))]
+        let capture_active = false;
         self.theme.apply(&ctx);
-        if self.shot.is_some()
-            && let Some(ppp) = shot::pixels_per_point()
-        {
+        let pinned_ppp = if self.shot.is_some() {
+            shot::pixels_per_point()
+        } else if capture_active {
+            #[cfg(feature = "capture-tool")]
+            {
+                crate::capture::pixels_per_point()
+            }
+            #[cfg(not(feature = "capture-tool"))]
+            {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some(ppp) = pinned_ppp {
             // The harness pins the scale factor so screenshots at 1.25/1.5/2
             // exercise the same HiDPI paths as a real scaled display.
             let native = ctx.native_pixels_per_point().unwrap_or(1.0);
             ctx.set_zoom_factor(ppp / native);
         }
         self.poll_engine();
-        {
+        if !capture_active {
             let mut update = std::mem::take(&mut self.engine_update);
             update.poll(self);
             self.engine_update = update;
@@ -2136,6 +2167,10 @@ impl App {
         }
 
         shell::draw(self, ui);
+        #[cfg(feature = "capture-tool")]
+        if capture_active {
+            crate::capture::after_draw(self, &ctx);
+        }
         self.perf_tracker.end_frame(&ctx, frame_start);
         if self.show_perf_overlay {
             crate::perf::draw_overlay(&ctx, &mut self.perf_tracker, &self.theme);
@@ -2616,6 +2651,7 @@ pub(crate) mod test_support {
             opponent: None,
             calibration: None,
             builder: None,
+            ladder_selected: None,
             setup: None,
             sound: SoundPlayer::new(SoundConfig::default()),
             pieces_custom: None,

@@ -308,19 +308,24 @@ fn apply_options(
         }
     };
 
-    set(process, "Threads", &options.threads.to_string());
+    #[cfg(feature = "capture-tool")]
+    let capture = crate::capture::is_active();
+    #[cfg(not(feature = "capture-tool"))]
+    let capture = false;
+    let threads = if capture { 1 } else { options.threads };
+    // The engine's own strength limiter seeds a wall-clock RNG, so a capture
+    // disables it to keep a live screenshot run reproducible. Fixture games are
+    // generated separately with fixed depth searches.
+    let limit_strength = options.limit_strength && !capture;
+    set(process, "Threads", &threads.to_string());
     set(process, "Hash", &options.hash_mb.to_string());
     set(process, "MultiPV", &options.multipv.to_string());
     set(
         process,
         "UCI_LimitStrength",
-        if options.limit_strength {
-            "true"
-        } else {
-            "false"
-        },
+        if limit_strength { "true" } else { "false" },
     );
-    if let (true, Some(elo)) = (options.limit_strength, options.elo) {
+    if let (true, Some(elo)) = (limit_strength, options.elo) {
         set(process, "UCI_Elo", &elo.to_string());
     }
     if let Some(path) = &options.syzygy {

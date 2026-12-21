@@ -41,6 +41,32 @@ pub const MISS_WINNING_AT: f64 = 0.75;
 /// count as the only good one ("great").
 pub const GREAT_GAP: f64 = 0.15;
 
+/// The complete tuning surface for the Brilliant rule. Every number the
+/// classifier uses to decide "good piece sacrifice" lives here and nowhere
+/// else. Win-percentage values are percentage points (0–100) from the mover's
+/// point of view; material values use pawns (P=1, N/B=3, R=5, Q=9).
+pub const BRILLIANT_MAX_WINPCT_LOSS: f64 = 2.0;
+pub const BRILLIANT_MIN_SACRIFICE: i32 = 3;
+pub const BRILLIANT_LENIENT_RATING: u32 = 1200;
+pub const BRILLIANT_MIN_SACRIFICE_LENIENT: i32 = 2;
+pub const BRILLIANT_MAX_WINPCT_BEFORE: f64 = 80.0;
+pub const BRILLIANT_MIN_WINPCT_AFTER: f64 = 45.0;
+
+/// Caps for the legacy material-trace diagnostic helper. These do not decide
+/// Brilliant, which uses SEE and the `BRILLIANT_*` constants above.
+pub const SACRIFICE_TRACE_MIN_CONSECUTIVE_PLIES: usize = 3;
+pub const SACRIFICE_TRACE_MAX_PLIES: usize = 16;
+
+/// The sacrifice threshold for a known player rating. The review pipeline does
+/// not carry a profile rating today, so callers pass `None` and get the strict
+/// default; the lenient branch is ready for a caller that does know it.
+pub fn brilliant_min_sacrifice(rating: Option<u32>) -> i32 {
+    match rating {
+        Some(r) if r < BRILLIANT_LENIENT_RATING => BRILLIANT_MIN_SACRIFICE_LENIENT,
+        _ => BRILLIANT_MIN_SACRIFICE,
+    }
+}
+
 /// The classification constants from `review_config.toml`.
 ///
 /// They are loaded once from the repository file with a small flat TOML
@@ -50,10 +76,6 @@ pub const GREAT_GAP: f64 = 0.15;
 /// Miss special cases.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rules {
-    pub brilliant_max_loss: f64,
-    pub brilliant_win_before_max: f64,
-    pub brilliant_win_after_min: f64,
-    pub sacrifice_min_pawns: i32,
     pub sacrifice_min_consecutive_plies: usize,
     pub sacrifice_max_plies: usize,
     pub great_max_loss: f64,
@@ -67,12 +89,8 @@ pub struct Rules {
 impl Default for Rules {
     fn default() -> Self {
         Self {
-            brilliant_max_loss: 0.02,
-            brilliant_win_before_max: 0.75,
-            brilliant_win_after_min: 0.45,
-            sacrifice_min_pawns: 3,
-            sacrifice_min_consecutive_plies: 3,
-            sacrifice_max_plies: 16,
+            sacrifice_min_consecutive_plies: SACRIFICE_TRACE_MIN_CONSECUTIVE_PLIES,
+            sacrifice_max_plies: SACRIFICE_TRACE_MAX_PLIES,
             great_max_loss: 0.02,
             great_second_gap: 0.15,
             great_recapture_swing: 0.20,
@@ -103,10 +121,6 @@ impl Rules {
                     .map_err(|_| format!("invalid number for {key}: {v}"))
             };
             match key {
-                "brilliant_max_loss" => rules.brilliant_max_loss = number(value)?,
-                "brilliant_win_before_max" => rules.brilliant_win_before_max = number(value)?,
-                "brilliant_win_after_min" => rules.brilliant_win_after_min = number(value)?,
-                "sacrifice_min_pawns" => rules.sacrifice_min_pawns = number(value)?.round() as i32,
                 "sacrifice_min_consecutive_plies" => {
                     rules.sacrifice_min_consecutive_plies = number(value)?.round().max(1.0) as usize
                 }
@@ -357,6 +371,15 @@ pub fn expectation(cp: i32) -> f64 {
     0.5 + 0.5 * (2.0 / (1.0 + (-0.00368208 * cp).exp()) - 1.0)
 }
 
+/// The centipawn score that produced `win` under [`expectation`]. Stored
+/// review rows keep alternatives as expected scores, so the retry helper uses
+/// this to rebuild the same line inputs the pipeline had.
+pub fn cp_from_expectation(win: f64) -> i32 {
+    let p = win.clamp(0.0001, 0.9999);
+    let cp = ((p / (1.0 - p)).ln() / 0.00368208).round() as i32;
+    cp.clamp(-10_000, 10_000)
+}
+
 /// One engine line: the move and its score from the side to move. `pv` keeps
 /// the rest of the principal variation for the multi-line panel.
 #[derive(Clone, Debug, PartialEq)]
@@ -409,7 +432,9 @@ pub struct Judgement {
     pub legal_moves: usize,
     /// The played move captured on the square the opponent just moved to.
     pub is_recapture: bool,
-    /// The move captured an equal or lesser piece, excluding Brilliant.
+    /// Diagnostic only: the move captured an equal or lesser piece. Brilliant
+    /// now uses SEE rather than this flag.
+    #[allow(dead_code)]
     pub capture_excluded: bool,
     /// Expected-score loss of the opponent's previous move, when known.
     pub prev_loss: Option<f64>,
@@ -580,14 +605,22 @@ impl Judgement {
             return Some(Classification::Book);
         }
 
-        // Brilliant: a sound true sacrifice that keeps a real advantage.
-        let brilliant = loss <= rules.brilliant_max_loss
+        // Brilliant: a best/near-best, genuine piece sacrifice from a position
+        // that was not already winning, keeping the mover's chances alive.
+        // `sacrifice` is the SEE-qualified flag from `is_true_sacrifice`; the
+        // remaining checks here are the cheap gates and the mate edge cases.
+        let loss_pct = loss * 100.0;
+        let before_pct = before_win * 100.0;
+        let after_pct = after_win * 100.0;
+        let mated_by_opponent = matches!(self.after, Some(Score::Mate(n)) if n > 0);
+        let brilliant = loss_pct <= BRILLIANT_MAX_WINPCT_LOSS
             && self.sacrifice
-            && !self.capture_excluded
-            && before_win <= rules.brilliant_win_before_max
-            && after_win >= rules.brilliant_win_after_min
+            && self.legal_moves > 1
             && !self.is_recapture
-            && !self.in_book;
+            && !self.in_book
+            && !mated_by_opponent
+            && before_pct <= BRILLIANT_MAX_WINPCT_BEFORE
+            && after_pct >= BRILLIANT_MIN_WINPCT_AFTER;
         if brilliant {
             return Some(Classification::Brilliant);
         }
@@ -884,36 +917,228 @@ pub fn sacrifice_trace(
     (trace, mate_for_mover)
 }
 
-/// A true sacrifice: along the played move's PV (up to
-/// `rules.sacrifice_max_plies`, extended until quiet), the mover's material
-/// deficit peaks at `rules.sacrifice_min_pawns` or more AND stays at least that
-/// large for `rules.sacrifice_min_consecutive_plies` consecutive plies, OR a
-/// deficit of that size appears at any traced ply and the line ends in forced
-/// mate for the mover.
-///
-/// A trade that returns material within two plies never reaches the
-/// consecutive-ply duration; a plain recapture is excluded by the review
-/// pipeline's `is_recapture` gate and by the Brilliant rule.
-pub fn is_true_sacrifice(before: &Chess, mv: Move, played_pv: &[String], rules: &Rules) -> bool {
-    let (trace, mate_for_mover) = sacrifice_trace(before, mv, played_pv, rules);
-    let min = rules.sacrifice_min_pawns.max(1);
-    let any_deficit = trace.iter().any(|point| point.deficit >= min);
-    if any_deficit && mate_for_mover {
-        return true;
+/// Static exchange gain for `side` if it starts capturing on `sq`.
+fn see_capture_gain(board: &shakmaty::Board, sq: Square, side: Color) -> i32 {
+    let Some(target) = board.piece_at(sq) else {
+        return 0;
+    };
+    if target.color == side {
+        return 0;
     }
-    let required = rules.sacrifice_min_consecutive_plies.max(1);
-    let mut run = 0usize;
-    for point in &trace {
-        if point.deficit >= min {
-            run += 1;
-            if run >= required {
-                return true;
-            }
-        } else {
-            run = 0;
+    see_recapture(board, sq, side, value(target.role))
+}
+
+fn least_valuable_attacker(
+    board: &shakmaty::Board,
+    sq: Square,
+    side: Color,
+) -> Option<(Square, shakmaty::Piece)> {
+    let mut best: Option<(Square, shakmaty::Piece)> = None;
+    for from in board.attacks_to(sq, side, board.occupied()) {
+        let Some(piece) = board.piece_at(from) else {
+            continue;
+        };
+        if best.is_none_or(|(_, b)| value(piece.role) < value(b.role)) {
+            best = Some((from, piece));
+        }
+    }
+    best
+}
+
+/// Net material gain for `side` from the capture sequence on `sq`, where the
+/// piece currently on `sq` is worth `target`. Standard SEE: each side may
+/// decline a capture that would lose material, and the least valuable attacker
+/// is used first.
+fn see_recapture(board: &shakmaty::Board, sq: Square, side: Color, target: i32) -> i32 {
+    let Some((from, piece)) = least_valuable_attacker(board, sq, side) else {
+        return 0;
+    };
+    let attacker_value = value(piece.role);
+    if piece.role == shakmaty::Role::King {
+        // A king can only take if the square is not defended; no piece can
+        // legally recapture a king.
+        let defended = !board
+            .attacks_to(sq, side.other(), board.occupied())
+            .is_empty();
+        return if defended { 0 } else { target };
+    }
+    let mut next = board.clone();
+    let _ = next.remove_piece_at(sq);
+    let _ = next.remove_piece_at(from);
+    next.set_piece_at(sq, piece);
+    let reply = see_recapture(&next, sq, side.other(), attacker_value);
+    (target - reply.max(0)).max(0)
+}
+
+/// True when the engine PV shows the initial material loss being restored
+/// within the next two plies (an even trade or a recapture).
+fn recapture_restores_within_two_plies(
+    before: &Chess,
+    mv: Move,
+    played_pv: &[String],
+    mover: Color,
+    min_sacrifice: i32,
+) -> bool {
+    let material_before = balance_for(before.board(), mover);
+    let Ok(mut pos) = before.clone().play(mv) else {
+        return false;
+    };
+    let played_uci = crate::chess_core::move_to_uci(mv);
+    let rest: &[String] = match played_pv.first() {
+        Some(first) if first.eq_ignore_ascii_case(&played_uci) => &played_pv[1..],
+        _ => played_pv,
+    };
+    let mut reached = false;
+    for uci in rest.iter().take(2) {
+        let Some(next) = crate::chess_core::parse_uci(&pos, uci) else {
+            break;
+        };
+        let Ok(next_pos) = pos.clone().play(next) else {
+            break;
+        };
+        pos = next_pos;
+        let deficit = material_before - balance_for(pos.board(), mover);
+        if deficit >= min_sacrifice {
+            reached = true;
+        } else if reached {
+            return true;
         }
     }
     false
+}
+
+/// A genuine piece sacrifice, measured with static exchange evaluation:
+///
+/// - the moved piece lands on a square where the exchange loses at least
+///   `min_sacrifice` pawns after crediting any piece it captured, or
+/// - the move leaves an already-present friendly piece newly en prise for at
+///   least that much.
+///
+/// Exclusions: a move that only answers a check, rescues a hanging piece,
+/// captures an undefended piece, or whose PV restores the material within the
+/// next two plies is never a sacrifice.
+pub fn is_true_sacrifice_with_min(
+    before: &Chess,
+    mv: Move,
+    played_pv: &[String],
+    min_sacrifice: i32,
+) -> bool {
+    is_true_sacrifice_with_min_pv(before, mv, Some(played_pv), min_sacrifice)
+}
+
+/// The shared sacrifice test. Pass `None` for `played_pv` only when the caller
+/// could not obtain a principal variation; that skips exactly the PV-dependent
+/// `recapture_restores_within_two_plies` exclusion. Every SEE-based exclusion
+/// still applies.
+pub fn is_true_sacrifice_with_min_pv(
+    before: &Chess,
+    mv: Move,
+    played_pv: Option<&[String]>,
+    min_sacrifice: i32,
+) -> bool {
+    let min_sacrifice = min_sacrifice.max(1);
+    let mover = before.turn();
+    let opponent = !mover;
+
+    // Only answering a check is excluded.
+    if before.is_check() {
+        return false;
+    }
+    let Ok(after) = before.clone().play(mv) else {
+        return false;
+    };
+    let before_board = before.board();
+    let after_board = after.board();
+    let from = mv.from();
+    let to = mv.to();
+
+    // Capturing an undefended piece is excluded.
+    if captured_role(mv).is_some() {
+        let defenders = before_board.attacks_to(to, opponent, before_board.occupied());
+        if defenders.is_empty() {
+            return false;
+        }
+    }
+
+    // Rescuing a hanging piece is excluded: a friendly piece that could be won
+    // before the move and is safe afterwards.
+    for sq in Square::ALL {
+        let Some(piece) = before_board.piece_at(sq) else {
+            continue;
+        };
+        if piece.color != mover || piece.role == shakmaty::Role::King {
+            continue;
+        }
+        if see_capture_gain(before_board, sq, opponent) <= 0 {
+            continue;
+        }
+        let now_sq = if Some(sq) == from { to } else { sq };
+        let Some(still) = after_board.piece_at(now_sq) else {
+            continue;
+        };
+        if still.color != mover {
+            continue;
+        }
+        if see_capture_gain(after_board, now_sq, opponent) <= 0 {
+            return false;
+        }
+    }
+
+    let captured_value = captured_role(mv).map(value).unwrap_or(0);
+
+    // (a) The moved piece lands on an attacked square and loses material.
+    let moved_on_board = after_board
+        .piece_at(to)
+        .is_some_and(|p| p.color == mover && p.role != shakmaty::Role::King);
+    let case_a = if moved_on_board {
+        see_capture_gain(after_board, to, opponent) - captured_value
+    } else {
+        0
+    };
+
+    // (b) An existing friendly piece becomes newly en prise.
+    let mut case_b = 0;
+    for sq in Square::ALL {
+        if sq == to {
+            continue;
+        }
+        let Some(piece) = after_board.piece_at(sq) else {
+            continue;
+        };
+        if piece.color != mover || piece.role == shakmaty::Role::King {
+            continue;
+        }
+        let Some(before_piece) = before_board.piece_at(sq) else {
+            continue;
+        };
+        if before_piece.color != mover {
+            continue;
+        }
+        if see_capture_gain(before_board, sq, opponent) > 0 {
+            continue; // already hanging, not newly en prise
+        }
+        let gain = see_capture_gain(after_board, sq, opponent);
+        if gain > 0 {
+            case_b = case_b.max(gain - captured_value);
+        }
+    }
+
+    if case_a.max(case_b) < min_sacrifice {
+        return false;
+    }
+    if let Some(played_pv) = played_pv
+        && recapture_restores_within_two_plies(before, mv, played_pv, mover, min_sacrifice)
+    {
+        return false;
+    }
+    true
+}
+
+/// A true sacrifice: the SEE-qualified piece sacrifice under the Brilliant
+/// constants. The legacy `rules` argument is kept for callers and diagnostics;
+/// Brilliant tuning lives in the `BRILLIANT_*` constants.
+pub fn is_true_sacrifice(before: &Chess, mv: Move, played_pv: &[String], _rules: &Rules) -> bool {
+    is_true_sacrifice_with_min(before, mv, played_pv, brilliant_min_sacrifice(None))
 }
 
 /// True when the move captures a piece worth the same as or less than the
@@ -926,10 +1151,71 @@ pub fn captures_equal_or_lesser(mv: Move) -> bool {
     }
 }
 
-/// True when the move offers material: a true sacrifice under the bundled
-/// rules, with the PV extension coming from forced captures.
-pub fn is_sacrifice(before: &Chess, mv: Move) -> bool {
-    is_true_sacrifice(before, mv, &[], &Rules::default())
+/// Every input to a move classification. The post-game pipeline, the live
+/// coach and the retry helper all build this and call [`classify_move`], so a
+/// category cannot drift between the paths.
+pub struct ClassificationInput<'a> {
+    pub position: &'a Chess,
+    pub mv: Move,
+    pub played_uci: &'a str,
+    pub best_uci: Option<String>,
+    /// Lines searched before the move, best first, side-to-move scores.
+    pub alternatives: Vec<Line>,
+    pub before: Option<Score>,
+    pub after: Option<Score>,
+    pub in_book: bool,
+    pub legal_moves: usize,
+    pub is_recapture: bool,
+    pub prev_loss: Option<f64>,
+    pub time_pressure: bool,
+    pub ply: usize,
+    /// The principal variation starting with the played move. `None` explicitly
+    /// skips only the PV-dependent recapture-restoration exclusion.
+    pub played_pv: Option<&'a [String]>,
+}
+
+/// The single classification path for every caller: build the sacrifice flag
+/// from the shared SEE test, assemble the `Judgement`, and apply the shared
+/// thresholds and rules.
+pub fn classify_move(
+    input: ClassificationInput<'_>,
+    thresholds: &Thresholds,
+    rules: &Rules,
+) -> Option<(Judgement, Classification)> {
+    let sacrifice = !input.is_recapture
+        && is_true_sacrifice_with_min_pv(
+            input.position,
+            input.mv,
+            input.played_pv,
+            brilliant_min_sacrifice(None),
+        );
+    let judgement = Judgement {
+        played_uci: input.played_uci.to_string(),
+        best_uci: input.best_uci,
+        alternatives: input.alternatives,
+        before: input.before,
+        after: input.after,
+        in_book: input.in_book,
+        sacrifice,
+        legal_moves: input.legal_moves,
+        is_recapture: input.is_recapture,
+        capture_excluded: captures_equal_or_lesser(input.mv),
+        prev_loss: input.prev_loss,
+        time_pressure: input.time_pressure,
+        ply: input.ply,
+    };
+    let class = judgement.classification_with_rules(thresholds, rules)?;
+    Some((judgement, class))
+}
+
+/// The played move's principal variation from a `PositionEval`, when the move
+/// was one of the search's lines. `None` means the caller has no PV for it.
+pub fn played_pv_from_eval(before_eval: &PositionEval, played_uci: &str) -> Option<Vec<String>> {
+    before_eval
+        .lines
+        .iter()
+        .find(|l| l.uci.eq_ignore_ascii_case(played_uci))
+        .map(|l| l.pv.clone())
 }
 
 /// Describe a colour as the interface spells it.
@@ -1246,15 +1532,224 @@ mod tests {
         board
     }
 
+    fn classify_position(
+        fen: &str,
+        mv_uci: &str,
+        pv: &[&str],
+        before: Score,
+        after: Score,
+    ) -> (bool, Option<Classification>) {
+        let game = crate::chess_core::Game::from_fen(fen).expect("fixture FEN");
+        let position = game.position();
+        let mv = crate::chess_core::parse_uci(position, mv_uci).expect("fixture move");
+        let pv_vec: Vec<String> = pv.iter().map(|s| s.to_string()).collect();
+        let sacrifice = is_true_sacrifice(position, mv, &pv_vec, &Rules::default());
+        let mut j = judgement(Some(before), Some(after), mv_uci, mv_uci);
+        j.sacrifice = sacrifice;
+        j.legal_moves = position.legal_moves().len();
+        j.alternatives[0].pv = pv_vec;
+        (sacrifice, j.classification())
+    }
+
     #[test]
-    fn sacrifice_detection_extends_past_checks_and_captures_until_quiet() {
-        // A move that drops material immediately with a truncated PV is
-        // extended through the available capture; a single deficit ply is not
-        // the required run of three.
+    fn quiet_equal_move_is_not_brilliant() {
+        // Game 40, ply 6: White plays the quiet central push 4.e4 in a level
+        // position (Stockfish 1s: cp 58 before, cp -65 after, i.e. a tiny gain).
+        let (sacrifice, class) = classify_position(
+            "rnb1kbnr/ppq1pppp/2p5/3p4/3P4/2P5/PP1NPPPP/R1BQKBNR w KQkq - 0 4",
+            "e2e4",
+            &["e2e4", "d5e4", "d2e4"],
+            cp(58),
+            cp(-65),
+        );
+        assert!(!sacrifice);
+        assert_eq!(class, Some(Classification::Best));
+    }
+
+    #[test]
+    fn even_trade_and_recapture_are_not_sacrifices() {
+        let rules = Rules::default();
+        let knight_trade =
+            crate::chess_core::Game::from_fen("r3k3/8/4n3/8/3N4/8/8/4K3 w - - 0 1").unwrap();
+        let mv = crate::chess_core::parse_uci(knight_trade.position(), "d4e6").unwrap();
+        assert!(!is_true_sacrifice(knight_trade.position(), mv, &[], &rules));
+
+        let recapture =
+            crate::chess_core::Game::from_fen("4k3/8/8/8/3p4/2P5/8/4K3 w - - 0 1").unwrap();
+        let mv = crate::chess_core::parse_uci(recapture.position(), "c3d4").unwrap();
+        assert!(!is_true_sacrifice(recapture.position(), mv, &[], &rules));
+    }
+
+    #[test]
+    fn knight_attacked_by_bishop_but_defended_by_pawn_is_not_a_sacrifice() {
+        // 1.Nc3?? puts the knight on c3, attacked by the a5 bishop but
+        // defended by the b2 pawn: SEE sees an even 3-for-3 exchange, not a
+        // sacrifice. Stockfish 1s: cp 0 before and after.
+        let (sacrifice, class) = classify_position(
+            "4k3/8/8/b7/8/8/1P6/1N2K3 w - - 0 1",
+            "b1c3",
+            &["b1c3", "a5d8"],
+            cp(0),
+            cp(0),
+        );
+        assert!(!sacrifice);
+        assert_ne!(class, Some(Classification::Brilliant));
+    }
+
+    #[test]
+    fn answering_check_only_is_not_a_sacrifice() {
+        // White is in check from the e8 rook; 1.Ne3 interposes and loses the
+        // knight to Rxe3+, but a move that only answers check is excluded.
+        // Stockfish 1s: cp -24 before, cp 494 after from Black's view.
+        let (sacrifice, class) = classify_position(
+            "4r1k1/8/8/8/8/8/6N1/4K3 w - - 0 1",
+            "g2e3",
+            &["g2e3", "e8e3"],
+            cp(-24),
+            cp(494),
+        );
+        assert!(!sacrifice);
+        assert_ne!(class, Some(Classification::Brilliant));
+    }
+
+    #[test]
+    fn genuine_sound_piece_sacrifice_from_roughly_equal_position_is_brilliant() {
+        // Lichess puzzle 2IgFZ: 27.Rxc8! is a rook sacrifice for a perpetual/
+        // active attack. Stockfish 1s: cp 39 before, cp -25 after from Black's
+        // view (mover still about 53.5%).
+        let pv = [
+            "c1c8", "d7c8", "e1e8", "b4f8", "e8f8", "g8f8", "b3d5", "f8e7", "d5c6", "e7d6",
+        ];
+        let (sacrifice, class) = classify_position(
+            "2r3k1/p2b1ppp/1p6/1P1n4/Pq3PP1/1B1P3P/1K6/2Q1R3 w - - 1 27",
+            "c1c8",
+            &pv,
+            cp(39),
+            cp(-25),
+        );
+        assert!(sacrifice);
+        assert_eq!(class, Some(Classification::Brilliant));
+    }
+
+    #[test]
+    fn second_genuine_sound_piece_sacrifice_from_equal_position_is_brilliant() {
+        // Lichess puzzle HoIaT: 27.Rxh5!! sacrifices the rook on an open king.
+        // Stockfish 1s: cp 0 before, cp -458 after from Black's view (White
+        // has about 84.4%).
+        let pv = [
+            "h2h5", "g6h5", "e5h5", "h7g7", "h5g4", "g7h6", "g4g5", "h6h7",
+        ];
+        let (sacrifice, class) = classify_position(
+            "3r1r2/1pp2p1k/1n2p1p1/p3Q2p/q1PP1P2/8/1P3P1R/2R2K2 w - - 4 27",
+            "h2h5",
+            &pv,
+            cp(0),
+            cp(-458),
+        );
+        assert!(sacrifice);
+        assert_eq!(class, Some(Classification::Brilliant));
+    }
+
+    #[test]
+    fn legals_mate_queen_sacrifice_is_brilliant() {
+        // Legal's Mate: 5.Nxe5!! dxe5 6.Bxf7+ Ke7 7.Qd6#. Stockfish 1s:
+        // cp 192 before, cp -182 after from Black's view.
+        let pv = ["f3e5", "d6e5", "d1g4", "f8h6", "g4f3", "g8f6"];
+        let (sacrifice, class) = classify_position(
+            "rn1qkbnr/ppp2p1p/3p2p1/4p3/2B1P1b1/2N2N2/PPPP1PPP/R1BQK2R w KQkq - 0 5",
+            "f3e5",
+            &pv,
+            cp(192),
+            cp(-182),
+        );
+        assert!(sacrifice);
+        assert_eq!(class, Some(Classification::Brilliant));
+    }
+
+    #[test]
+    fn bad_sacrifice_that_loses_is_never_brilliant() {
+        // Scholar's-mate country: 3.Qxe5+?? Nxe5 drops the queen for a pawn.
+        // Stockfish 1s: cp -37 before, cp 660 after from Black's view.
+        let game = crate::chess_core::Game::from_fen(
+            "r1bqkbnr/pppp1ppp/2n5/4p2Q/4P3/8/PPPP1PPP/RNB1KBNR w KQkq - 2 3",
+        )
+        .unwrap();
+        let position = game.position();
+        let mv = crate::chess_core::parse_uci(position, "h5e5").unwrap();
+        let pv: Vec<String> = ["h5e5", "c6e5"].iter().map(|s| s.to_string()).collect();
+        assert!(is_true_sacrifice(position, mv, &pv, &Rules::default()));
+        let mut j = judgement(Some(cp(-37)), Some(cp(660)), "h5e5", "f1c4");
+        j.sacrifice = true;
+        let class = j.classification();
+        assert_ne!(class, Some(Classification::Brilliant));
+        assert!(matches!(
+            class,
+            Some(Classification::Mistake | Classification::Blunder | Classification::Miss)
+        ));
+    }
+
+    #[test]
+    fn sacrifice_in_already_winning_position_is_not_brilliant() {
+        // Opera Game 16.Qb8+!! is mate in 2; the position was already forced
+        // mate before the sacrifice, so it is not Brilliant.
+        let game = crate::chess_core::Game::from_fen(
+            "4kb1r/p2n1ppp/4q3/4p1B1/4P3/1Q6/PPP2PPP/2KR4 w k - 0 16",
+        )
+        .unwrap();
+        let position = game.position();
+        let mv = crate::chess_core::parse_uci(position, "b3b8").unwrap();
+        let pv: Vec<String> = ["b3b8", "d7b8", "d1d8"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert!(is_true_sacrifice(position, mv, &pv, &Rules::default()));
+        let mut j = judgement(Some(Score::Mate(2)), Some(Score::Mate(-1)), "b3b8", "b3b8");
+        j.sacrifice = true;
+        j.alternatives = vec![
+            Line {
+                uci: "b3b8".into(),
+                score: Score::Mate(2),
+                pv: pv.clone(),
+            },
+            Line {
+                uci: "b3b7".into(),
+                score: cp(316),
+                pv: Vec::new(),
+            },
+        ];
+        let class = j.classification();
+        assert_ne!(class, Some(Classification::Brilliant));
+    }
+
+    #[test]
+    fn book_and_single_legal_move_and_mated_mover_never_brilliant() {
+        // A sacrifice that the opening book covers is Book, not Brilliant.
+        let mut j = judgement(Some(cp(20)), Some(cp(-20)), "d2d4", "d2d4");
+        j.sacrifice = true;
+        j.in_book = true;
+        assert_eq!(j.classification(), Some(Classification::Book));
+
+        // Only one legal move: the move cannot be a chosen sacrifice.
+        let mut j = judgement(Some(cp(20)), Some(cp(-20)), "d2d4", "d2d4");
+        j.sacrifice = true;
+        j.legal_moves = 1;
+        assert_ne!(j.classification(), Some(Classification::Brilliant));
+
+        // Forced mate against the mover is never Brilliant.
+        let mut j = judgement(Some(cp(20)), Some(Score::Mate(2)), "d2d4", "d2d4");
+        j.sacrifice = true;
+        assert_ne!(j.classification(), Some(Classification::Brilliant));
+    }
+
+    #[test]
+    fn sacrifice_detection_uses_see_and_trace_still_extends() {
+        // 1.Ne5?? drops the knight to the d6 pawn. SEE correctly calls the
+        // knight a sacrifice (3 pawns) even on a one-ply PV, while the trace
+        // helper still extends through the capture.
         let game = crate::chess_core::Game::from_fen("4k3/8/3p4/8/8/5N2/8/4K3 w - - 0 1").unwrap();
         let mv = crate::chess_core::parse_uci(game.position(), "f3e5").unwrap();
         let rules = Rules::default();
-        assert!(!is_true_sacrifice(
+        assert!(is_true_sacrifice(
             game.position(),
             mv,
             &["f3e5".into()],
@@ -1262,26 +1757,36 @@ mod tests {
         ));
         let (trace, _) = sacrifice_trace(game.position(), mv, &["f3e5".into()], &rules);
         assert!(trace.len() >= 2, "PV was not extended through the capture");
-        let mut run = 0usize;
-        let mut longest = 0usize;
-        for point in &trace {
-            if point.deficit >= 3 {
-                run += 1;
-                longest = longest.max(run);
-            } else {
-                run = 0;
-            }
-        }
-        assert!(longest < rules.sacrifice_min_consecutive_plies);
     }
 
     #[test]
-    fn sacrifice_trace_catches_byrne_be6_and_opera_qb8() {
+    fn short_pv_queen_sacrifice_is_detected_and_trace_is_capped() {
+        // White queen takes e5 and is captured; a truncated two-ply PV still
+        // shows a real SEE sacrifice, and the trace never exceeds the cap.
         let rules = Rules::load_default();
-        assert_eq!(rules.sacrifice_min_pawns, 3);
+        let board = play_san_line(&["e4", "e5", "Qh5", "Nc6"]);
+        let mv = crate::chess_core::parse_uci(&board, "h5e5").expect("Qxe5+");
+        let short_pv: Vec<String> = ["h5e5", "c6e5"].iter().map(|s| s.to_string()).collect();
+        assert!(is_true_sacrifice(&board, mv, &short_pv, &rules));
+        let long_pv: Vec<String> = ["h5e5", "c6e5", "d2d4", "e5c6", "b1c3", "d7d6"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let (trace, _) = sacrifice_trace(&board, mv, &long_pv, &rules);
+        assert!(trace.len() <= rules.sacrifice_max_plies);
+        assert!(is_true_sacrifice(&board, mv, &long_pv, &rules));
+    }
+
+    #[test]
+    fn see_rejects_byrne_be6_exchange_and_accepts_opera_qb8_sacrifice() {
+        let rules = Rules::load_default();
+        assert_eq!(BRILLIANT_MIN_SACRIFICE, 3);
         assert_eq!(rules.sacrifice_min_consecutive_plies, 3);
         assert_eq!(rules.sacrifice_max_plies, 16);
 
+        // Byrne-Fischer 17...Be6: the bishop is defended by f7, so Bxe6 fxe6
+        // is an even exchange under SEE, not a sacrifice. The material trace
+        // still records the tactical sequence.
         let byrne = play_san_line(&[
             "Nf3", "Nf6", "c4", "g6", "Nc3", "Bg7", "d4", "O-O", "Bf4", "d5", "Qb3", "dxc4",
             "Qxc4", "c6", "e4", "Nbd7", "Rd1", "Nb6", "Qc5", "Bg4", "Bg5", "Na4", "Qa3", "Nxc3",
@@ -1298,10 +1803,10 @@ mod tests {
         assert!(trace.len() <= rules.sacrifice_max_plies);
         let peak = trace.iter().map(|p| p.deficit).max().unwrap_or(0);
         assert!(peak >= 9, "Be6 deficit trace: {trace:?}");
-        assert!(trace.iter().filter(|p| p.deficit >= 3).count() >= 3);
         assert!(!mate);
-        assert!(is_true_sacrifice(&byrne, mv, &pv, &rules));
+        assert!(!is_true_sacrifice(&byrne, mv, &pv, &rules));
 
+        // Opera Game 16.Qb8+!! is a genuine queen sacrifice.
         let opera = play_san_line(&[
             "e4", "e5", "Nf3", "d6", "d4", "Bg4", "dxe5", "Bxf3", "Qxf3", "dxe5", "Bc4", "Nf6",
             "Qb3", "Qe7", "Nc3", "c6", "Bg5", "b5", "Nxb5", "cxb5", "Bxb5+", "Nbd7", "O-O-O",
@@ -1317,24 +1822,6 @@ mod tests {
         assert!(peak >= 9, "Qb8+ deficit trace: {trace:?}");
         assert!(mate, "Qb8+ line must end in mate for the mover");
         assert!(is_true_sacrifice(&opera, mv, &pv, &rules));
-    }
-
-    #[test]
-    fn sacrifice_rule_rejects_short_temporary_deficit_and_caps_trace_length() {
-        let rules = Rules::load_default();
-        // White queen takes e5 and is captured; the truncated two-ply PV
-        // shows a big deficit for only one ply, so it is not a sacrifice.
-        let board = play_san_line(&["e4", "e5", "Qh5", "Nc6"]);
-        let mv = crate::chess_core::parse_uci(&board, "h5e5").expect("Qxe5+");
-        let short_pv: Vec<String> = ["h5e5", "c6e5"].iter().map(|s| s.to_string()).collect();
-        assert!(!is_true_sacrifice(&board, mv, &short_pv, &rules));
-        let long_pv: Vec<String> = ["h5e5", "c6e5", "d2d4", "e5c6", "b1c3", "d7d6"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
-        let (trace, _) = sacrifice_trace(&board, mv, &long_pv, &rules);
-        assert!(trace.len() <= rules.sacrifice_max_plies);
-        assert!(is_true_sacrifice(&board, mv, &long_pv, &rules));
     }
 
     #[test]
@@ -1428,9 +1915,8 @@ mod tests {
                 let to_sq = crate::chess_core::move_to(played_mv);
                 let is_recapture = is_cap && to_sq.is_some() && to_sq == prev_to && prev_captured;
                 let played_pv = vec![entry.uci.clone()];
-                let sacrifice = !is_recapture
-                    && !captures_equal_or_lesser(played_mv)
-                    && is_true_sacrifice(&position, played_mv, &played_pv, &rules);
+                let sacrifice =
+                    !is_recapture && is_true_sacrifice(&position, played_mv, &played_pv, &rules);
                 let in_book = crate::learn::options::is_theory(&ucis);
                 let alternatives = match &best_move {
                     Some(best) => vec![Line {

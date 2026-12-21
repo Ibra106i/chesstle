@@ -14,7 +14,7 @@
 use shakmaty::attacks::{bishop_attacks, rook_attacks};
 use shakmaty::{Bitboard, Board, Chess, Color, Move, Position, Role, Square};
 
-use super::{Classification, Judgement, Score, colour_name, is_sacrifice};
+use super::{Classification, Judgement, Score, colour_name};
 
 /// The tactical and positional themes the coach recognises.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -384,7 +384,7 @@ pub fn note(before: &Chess, mv: Move, j: &Judgement, class: Classification) -> O
         (loss * 100.0).max(0.0)
     );
 
-    let sacrifice_note = if is_sacrifice(before, mv) && loss <= super::EXCELLENT_MAX {
+    let sacrifice_note = if j.sacrifice && loss <= super::EXCELLENT_MAX {
         Some("The move leaves material en prise on purpose.")
     } else {
         None

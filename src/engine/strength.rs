@@ -200,6 +200,10 @@ impl Rng {
 
     /// Seed from the clock, for in-game variation between moves.
     pub fn from_entropy() -> Self {
+        #[cfg(feature = "capture-tool")]
+        if let Some(seed) = crate::capture::next_rng_seed() {
+            return Self::new(seed);
+        }
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos() as u64)

@@ -210,6 +210,16 @@ impl EngineManager {
 
     /// Submit a search. The id is allocated here so callers cannot collide.
     pub fn analyze(&mut self, role: EngineRole, mut request: AnalyzeRequest) -> Option<u64> {
+        #[cfg(feature = "capture-tool")]
+        if crate::capture::is_active()
+            && let Some(ms) = request.movetime_ms.take()
+        {
+            // Windowed captures must be reproducible: a time-based search
+            // varies with machine load, so the capture driver trades it for a
+            // fixed node budget (single-threaded, see worker::apply_options).
+            let nodes = ms.saturating_mul(200).clamp(40_000, 600_000);
+            request.nodes = Some(request.nodes.map_or(nodes, |n| n.min(nodes)));
+        }
         request.id = self.next_id;
         let id = request.id;
         self.next_id += 1;
