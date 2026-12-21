@@ -23,9 +23,13 @@ import stat
 import subprocess
 import sys
 import tarfile
-import tomllib
 import urllib.request
 import zipfile
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10 (the Ubuntu 22.04 release runner)
+    import tomli as tomllib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import make_notices  # noqa: E402
