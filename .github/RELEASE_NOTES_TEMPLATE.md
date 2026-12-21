@@ -39,8 +39,8 @@ prefilled GitHub issue in your browser.
 - Sound is optional: if `pw-play`, `paplay`, `aplay` or `ffplay` is unavailable
   the game still runs silently. Credential storage falls back to an owner-only
   file when no system keyring is available.
-- Linux test results for this release: see `docs/CLEAN_VM_TEST.md` (fill in the
-  distros actually tested before un-drafting the release).
+- Linux test results for this release: see `docs/CLEAN_VM_TEST.md` (edit this
+  section once the distros actually tested are recorded).
 
 ### macOS
 

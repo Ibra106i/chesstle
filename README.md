@@ -84,8 +84,8 @@ gracefully when optional desktop pieces are missing: sound uses whichever of
 tokens fall back to an owner-only file when no system keyring is available.
 
 `.github/workflows/release.yml` runs Linux, Windows and macOS jobs on `v*` tags
-(or manual dispatch), writes per-platform `SHA256SUMS-*.txt`, and creates a
-**draft** GitHub Release with the installer, portable ZIP, AppImage, `.deb`,
+(or manual dispatch), writes per-platform `SHA256SUMS-*.txt`, and publishes a
+GitHub Release directly to the Releases tab with the installer, portable ZIP, AppImage, `.deb`,
 portable tar.gz, macOS dmg and checksums. Release notes come from
 `.github/RELEASE_NOTES_TEMPLATE.md`. Build-time URLs default to the repository
 and can be overridden with repository variables (`CHESSTLE_SOURCE_URL`,

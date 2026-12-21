@@ -113,9 +113,9 @@ by `v*` tags (or manual dispatch) and has four jobs:
    `SHA256SUMS-macos-universal.txt`.
 4. `publish`: only for `v*` tags. Downloads all artefacts, renders release notes
    from [`.github/RELEASE_NOTES_TEMPLATE.md`](../.github/RELEASE_NOTES_TEMPLATE.md)
-   and creates a **draft**, prerelease GitHub Release. Review the notes, fill in
-   the tested distros/Windows versions and any known limitations, then publish
-   manually.
+   and publishes the GitHub Release directly to the Releases tab, with the
+   Beta label in its title and notes. Edit the notes afterwards if the tested
+   distros/Windows versions or known limitations need updating.
 
 ### Build-time configuration and secrets
 
@@ -161,11 +161,14 @@ SignPath project exists.
    commit.
 3. Tag `v<version>` and push the tag (or run the workflow manually to test
    packaging without publishing).
-4. Wait for the three platform jobs; download and inspect artefacts.
-5. Verify the draft release assets and checksums; complete the clean-VM
-   checklist in [`CLEAN_VM_TEST.md`](CLEAN_VM_TEST.md) for the new build.
-6. Fill in tested OS/distro rows in the release notes, then publish the draft
-   (and mark it stable only once out of beta).
+4. Wait for the three platform jobs; the `publish` job puts the release on
+   the Releases tab as soon as they pass.
+5. Download and inspect the published assets and verify their checksums;
+   complete the clean-VM checklist in [`CLEAN_VM_TEST.md`](CLEAN_VM_TEST.md)
+   for the new build.
+6. Edit the release notes to fill in tested OS/distro rows and any known
+   limitations (the release is live from the moment the tag is pushed, so
+   check notes carefully before tagging).
 7. Record sizes/checksums and any untested platform in the release notes.
 
 ## Linux verification notes

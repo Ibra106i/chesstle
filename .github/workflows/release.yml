@@ -229,11 +229,11 @@ jobs:
           pathlib.Path("release-notes.md").write_text(notes, encoding="utf-8")
           print(notes)
           PY
-      - name: Create draft GitHub release
+      - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          draft: true
-          prerelease: true
+          draft: false
+          prerelease: false
           name: "Chesstle ${{ github.ref_name }} Beta"
           body_path: release-notes.md
           files: release-assets/*
