@@ -184,6 +184,12 @@ SignPath project exists.
   owner-only file in the app data directory when no Secret Service is present.
 - The AppImage requires FUSE on the host, or run it with
   `APPIMAGE_EXTRACT_AND_RUN=1`.
+- The release linux job builds on `ubuntu-22.04` (glibc 2.35), not
+  `ubuntu-latest`: the binary links against the runner's glibc, and a build on
+  Ubuntu 26.04 (glibc 2.43) failed to load on Ubuntu 24.04 / Zorin 18 (glibc
+  2.39) with `GLIBC_2.43 not found`. Do not move it back without checking
+  `objdump -T target/release/chess-trainer | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1`
+  stays at or below the oldest distro you claim to support.
 - Local check on Zorin OS 18.1 (Ubuntu 24.04 noble), x86-64: the release build
   (stamp `0.1.0+8eb2c81`) produced portable tar.gz (127,465,159 bytes),
   AppImage (123,562,488 bytes) and `.deb` (113,968,292 bytes); checksums
