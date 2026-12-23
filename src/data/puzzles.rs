@@ -475,15 +475,25 @@ impl Db {
 
     /// Ensure a profile has a puzzle profile row, starting at 1500.
     pub fn ensure_puzzle_profile(&self, profile_id: i64) -> Result<PuzzleProfile> {
-        self.conn.execute(
-            "INSERT OR IGNORE INTO puzzle_profile (profile_id, rating, updated_at)
-             VALUES (?1, ?2, ?3)",
-            params![
-                profile_id,
-                puzzles::round_rating(puzzles::START_RATING),
-                now()
-            ],
+        // Only write when the row is missing: an unconditional INSERT OR IGNORE
+        // still increments the mutation counter on every reload, which makes
+        // the Puzzles screen re-query its data forever.
+        let exists: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM puzzle_profile WHERE profile_id = ?1)",
+            params![profile_id],
+            |r| r.get(0),
         )?;
+        if !exists {
+            self.conn.execute(
+                "INSERT OR IGNORE INTO puzzle_profile (profile_id, rating, updated_at)
+                 VALUES (?1, ?2, ?3)",
+                params![
+                    profile_id,
+                    puzzles::round_rating(puzzles::START_RATING),
+                    now()
+                ],
+            )?;
+        }
         self.puzzle_profile(profile_id)
     }
 

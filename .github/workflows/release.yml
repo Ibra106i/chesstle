@@ -172,6 +172,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          # Build both Apple architectures so the published .dmg really is
+          # universal (Apple Silicon + Intel), not just the runner's host arch.
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
       - name: Version stamp
         run: |
           VERSION=$(python3 -c "import tomllib; print(tomllib.load(open('Cargo.toml','rb'))['package']['version'])")
@@ -179,15 +183,31 @@ jobs:
           echo "CHESSTLE_VERSION_STAMP=${VERSION}+${SHA}" >> "$GITHUB_ENV"
       - name: Fetch Stockfish 19 for macOS
         run: python3 scripts/fetch_stockfish.py --platform macos-universal --out-dir engine/macos-universal
-      - name: Release build
-        run: cargo build --release --bin chess-trainer
+      - name: Release build (x86_64 + arm64)
+        run: |
+          cargo build --release --bin chess-trainer --target x86_64-apple-darwin
+          cargo build --release --bin chess-trainer --target aarch64-apple-darwin
+      - name: Combine into a universal binary
+        run: |
+          mkdir -p target/universal
+          lipo -create \
+            target/x86_64-apple-darwin/release/chess-trainer \
+            target/aarch64-apple-darwin/release/chess-trainer \
+            -output target/universal/chess-trainer
+          # Ad-hoc sign the fat binary so Apple Silicon will execute it; this is
+          # not Developer ID signing and Gatekeeper still warns on download.
+          codesign --force --sign - target/universal/chess-trainer
+          lipo -archs target/universal/chess-trainer | tee /dev/stderr | grep -q x86_64
+          lipo -archs target/universal/chess-trainer | grep -q arm64
       - name: Package macOS artefacts
         run: |
           python3 scripts/package.py --platform macos \
-            --binary target/release/chess-trainer \
+            --binary target/universal/chess-trainer \
             --engine-dir engine/macos-universal \
             --out dist --formats app,dmg \
             --stamp "$CHESSTLE_VERSION_STAMP"
+          lipo -archs dist/macos/Chesstle.app/Contents/MacOS/chess-trainer | tee /dev/stderr | grep -q x86_64
+          lipo -archs dist/macos/Chesstle.app/Contents/MacOS/chess-trainer | grep -q arm64
       - name: Checksums
         run: |
           cd dist/macos
